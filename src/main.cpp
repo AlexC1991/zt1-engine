@@ -668,13 +668,16 @@ static void updateZoomButtons(World *world) {
   if (!g_hud || !world)
     return;
   float zoom = world->getCamera().zoom;
+  // (and greyed while a scenario keeps them so - measured 11-28, the Lab's
+  // Play original, Marine Mania tutorials 1 and 3, whose [2000] greys 1007
+  // and 1023: a click on Zoom Out did nothing; ours lit them again each frame)
   if (UiElement *in = g_hud->getElementById(1007)) {
     in->setHidden(false);
-    in->setDisabled(zoom >= HUD_ZOOM_MAX - 0.01f);
+    in->setDisabled(zoom >= HUD_ZOOM_MAX - 0.01f || g_hud->scenarioDisabled(1007));
   }
   if (UiElement *out = g_hud->getElementById(1023)) {
     out->setHidden(false);
-    out->setDisabled(zoom <= HUD_ZOOM_MIN + 0.01f);
+    out->setDisabled(zoom <= HUD_ZOOM_MIN + 0.01f || g_hud->scenarioDisabled(1023));
   }
 }
 

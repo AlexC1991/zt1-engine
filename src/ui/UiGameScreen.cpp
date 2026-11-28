@@ -2539,7 +2539,14 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
         this->gateExhibit = -1;
       if (id == 30 && open && !e.open)
         this->exhibitPagesDue = true;
+      const bool closingList = id == 30 && !open && e.open;
       e.open = open;
+      // (the list shut shuts the Show Script too: mulhab_Panel_hide 0x4682f1
+      // -> 0x4681b5, uiFind(0x29) hidden - measured 11-28, the Lab's Play
+      // original, Marine Mania tutorial 3: the tutorial's close of the list
+      // left no Show Script behind the closing dialog; ours kept it)
+      if (closingList && this->isPanelOpen(41))
+        this->setPanelOpen(41, false);
     }
 }
 
@@ -6534,8 +6541,12 @@ void UiGameScreen::drawRound(SDL_Renderer *renderer, const SDL_Rect &box,
   ZT_RenderCopy(renderer, layer, nullptr, &box);
 }
 
+// (a show tank's platform as any tank's: the list open on it, and its pick
+// there opens the Show Script beside it - refreshExhibits. measured 11-25
+// and 11-28, the Lab's Play original, Marine Mania tutorials 2 and 3: a show
+// tank's platform clicked, the Show Script over the view and the Exhibit/Show
+// List with its Tank Adjustment on the right; ours opened the script alone)
 void UiGameScreen::showExhibit(int id) {
-  if (this->fences) if (const auto *e=this->fences->exhibit(id)) if (e->show) { this->showShow(id); return; }
   this->showPanel(30, "");
   this->refreshExhibits();
   UiListBox *list = this->exhibitPanel
@@ -6697,13 +6708,18 @@ void UiGameScreen::refreshExhibits() {
     this->exhibitPagesDue = false;
     UiButton *tankTab = dynamic_cast<UiButton *>(element(4365));
     UiButton *statusTab = dynamic_cast<UiButton *>(element(4310));
-    if (tankTab)
-      tankTab->setDisabled(!ex || !ex->tank);
+    // (nothing picked yet - the list just opened - leaves the page as it
+    // is: only a land exhibit picked turns Modify Tank to Status. measured
+    // 11-28, the Lab's Play original, Marine Mania tutorial 3: the list shut,
+    // then a tank's platform clicked, Tank Adjustment again; ours had left it
+    // for Status on the list's first relisting, before the tank was picked)
+    if (tankTab && ex)
+      tankTab->setDisabled(!ex->tank);
     if (ex && ex->tank) {
       if (!this->tankPageShown && tankTab)
         tankTab->choose();
       this->tankPageShown = true;
-    } else if (tankTab && tankTab->isToggledOn() && statusTab) {
+    } else if (ex && tankTab && tankTab->isToggledOn() && statusTab) {
       statusTab->choose();
     }
     if (ex && statusTab) {

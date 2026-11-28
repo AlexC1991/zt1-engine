@@ -27,6 +27,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -118,6 +119,36 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       const Fences::Fit f = world.objectFit(file, x, y, facing);
       SDL_Log("[LiveScene] fit %s at %.3f,%.3f: %s (message %d)", file.c_str(), x, y,
               f == Fences::Fit::Ok ? "yes" : f == Fences::Fit::InTheWay ? "in the way" : "no", world.fitMessage);
+    } else if (cmd == "region") {
+      // ours: the tiles reached from a tile without crossing a fence or a
+      // tank's wall (up to 600), their bounds, and whether it reached past the
+      // zoo's wall - is a fenced area closed, and how big
+      int sx = 0, sy = 0;
+      words >> sx >> sy;
+      std::set<std::pair<int, int>> seen{{sx, sy}};
+      std::vector<std::pair<int, int>> todo{{sx, sy}};
+      bool open = false;
+      while (!todo.empty() && seen.size() < 600) {
+        auto [x, y] = todo.back();
+        todo.pop_back();
+        const std::pair<int, int> next[4] = {{x + 1, y}, {x - 1, y}, {x, y + 1}, {x, y - 1}};
+        const Fences::Edge between[4] = {{false, x + 1, y}, {false, x, y}, {true, x, y + 1}, {true, x, y}};
+        for (int k = 0; k < 4; k++) {
+          if (fences.at(between[k]) || seen.count(next[k]))
+            continue;
+          if (!map.getTile(next[k].first, next[k].second) || !fences.insideZoo(next[k].first, next[k].second)) {
+            open = true;
+            continue;
+          }
+          seen.insert(next[k]);
+          todo.push_back(next[k]);
+        }
+      }
+      int bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
+      for (auto [x, y] : seen)
+        bx0 = std::min(bx0, x), by0 = std::min(by0, y), bx1 = std::max(bx1, x), by1 = std::max(by1, y);
+      SDL_Log("[LiveScene] region from %d,%d: %zu tiles (%d,%d .. %d,%d)%s", sx, sy, seen.size(), bx0, by0, bx1, by1,
+              seen.size() >= 600 ? " - open (600 reached)" : open ? " - reaches the zoo's edge" : " - closed");
     } else if (cmd == "show") {
       // ours: a show tank's show - the species its linked home tanks offer,
       // and the show's own species, price and tricks

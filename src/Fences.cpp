@@ -463,9 +463,25 @@ void Fences::load(const ZooReader &reader, WorldMap &map) {
       e.y = p.ownerY;
     }
     p.order = this->placed++;
-    if (const Piece *old = this->at(e))
-      if (this->typeList[old->type].zooWall || this->typeList[p.type].zooWall)
+    if (const Piece *old = this->at(e)) {
+      const FenceType &was = this->typeList[old->type], &now = this->typeList[p.type];
+      if (was.zooWall || now.zooWall) {
         this->wallBehind[e] = *old;
+      } else if (was.habitatFence && !now.habitatFence) {
+        // (a decoration on a wall that parts the ground - a rope along a
+        // tank's wall - leaves the wall the edge's piece: the original keeps
+        // both entities, and only the wall parts the habitats (0x44d598).
+        // measured 11-28, the Lab's Play original, Marine Mania tutorial 3:
+        // "Polar World Tank" stands with post-and-rope on four of its wall
+        // pieces; ours kept the rope, the tank never closed and its polar
+        // bears walked out "escaped". ours: the rope kept behind it, saved
+        // with it, not drawn)
+        this->wallBehind[e] = p;
+        continue;
+      } else if (!was.habitatFence && now.habitatFence) {
+        this->wallBehind[e] = *old;
+      }
+    }
     this->edges[e] = p;
   }
   // Ground the map already shuts off (pockets behind the zoo's walls) isn't
