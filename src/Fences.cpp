@@ -2339,6 +2339,56 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
   const Edge tankEdge = found;
   float fenceDepth = -1e30f;
   any = false;
+  // A fence piece under the pointer by its picture, drawn as collect draws it
+  // (its middle at half its ends' height, facing its side, the worn or
+  // sloped art): of those hit, the nearest. measured 11-28, the Lab's Play
+  // original, Tutorial 1: the bulldozer at 350,398 took the front fence piece
+  // whose upright stands there, about 20 px over its middle; ours looked only
+  // within 20 px of the middle and missed it
+  for (const auto &kv : this->edges) {
+    const Piece &p = kv.second;
+    if (p.tank >= 0 || p.type < 0 || p.type >= static_cast<int>(this->typeList.size()))
+      continue;
+    const FenceType &t = this->typeList[p.type];
+    int ax, ay, bx, by, h0, h1;
+    this->edgeGeometry(kv.first, p, map, ax, ay, bx, by, h0, h1);
+    const float angle = p.facing * 3.14159265f / 4.0f;
+    const CompassDirection side = view.screenSide(std::sin(angle), -std::cos(angle));
+    Animation *const *set = t.art[p.gate ? 1 : 0];
+    if (!p.gate && !t.indestructible && p.life >= 0) {
+      if (p.life <= 0.0f && t.broke[0])
+        set = t.broke;
+      else if (p.life <= t.decayedLife && t.det[0])
+        set = t.det;
+    }
+    Animation *art = set[0];
+    if (h0 != h1) {
+      float s0x, s0y, s1x, s1y, dd;
+      view.worldToScreenF(static_cast<float>(ax), static_cast<float>(ay), 0, s0x, s0y, dd);
+      view.worldToScreenF(static_cast<float>(bx), static_cast<float>(by), 0, s1x, s1y, dd);
+      const bool startLeft = side == CompassDirection::NE || side == CompassDirection::NW;
+      const int hStart = ((s0x < s1x) == startLeft) ? h0 : h1, hEnd = ((s0x < s1x) == startLeft) ? h1 : h0;
+      if (Animation *slope = set[hEnd > hStart ? 1 : 2])
+        art = slope;
+    }
+    if (!art)
+      continue;
+    float sx, sy, d;
+    view.worldToScreenF((ax + bx) * 0.5f, (ay + by) * 0.5f, (h0 + h1) * 0.5f, sx, sy, d);
+    if (art->hitTestAnchored(px, py, sx, sy, side) && d > fenceDepth) {
+      fenceDepth = d;
+      found = kv.first;
+      any = true;
+    }
+  }
+  if (any) {
+    if (tankFound && fenceDepth <= nearest) {
+      found = tankEdge;
+      return true;
+    }
+    this->pieceBelowTop = 1e9f;
+    return true;
+  }
   for (const auto &kv : this->edges) {
     int ax, ay, bx, by, h0, h1;
     this->edgeGeometry(kv.first, kv.second, map, ax, ay, bx, by, h0, h1);
