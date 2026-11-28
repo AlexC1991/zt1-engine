@@ -243,6 +243,10 @@ private:
   bool resetOriginalEvents = false;
   bool exact = false, game = false;
   uint32_t language = 0, nextUnitId = 0, rating = 0;
+  // the buy panels' content filter, from 82 (loadZoo 0x453000 hands it to
+  // ui_buya_4f06a5 0x453162; saveZooDialog writes 0x638d4c's): 0 All, 1 Zoo
+  // Tycoon, 2 Dinosaur Digs, 3 Marine Mania
+  uint32_t contentFilter = 0;
   std::vector<Habitat> habitats;
   float cash = 0, admission = 49.0f;
   std::vector<ResearchRecord> research;

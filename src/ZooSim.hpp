@@ -95,6 +95,28 @@ public:
   // A purchase the zoo can afford (zoo.exe 0x4fb08c): free, or no more than
   // the cash
   bool canAfford(double cost) const { return this->unlimited || cost <= 0 || cost <= this->money; }
+  // A scenario's reset (zoo.exe 0x4c9f13): the books' months cleared, this
+  // month's begun again on nothing - the date and cash as they are
+  void clearHistory() {
+    Month now;
+    now.month = this->month();
+    now.year = this->year();
+    this->months = {now};
+    this->importedAnnual.clear();
+    this->importedTotals.clear();
+    this->dirty = true;
+  }
+  // The date back to 1 January of year 1, midnight (zoo.exe 0x58f39c, the
+  // game manager's reset: +0x1194 = 1 January 2001, the time 0)
+  void resetDate() {
+    if (this->months.empty())
+      this->months.push_back(Month{});
+    this->months.back().month = 0;
+    this->months.back().year = 1;
+    this->day = 0;
+    this->dayCount = 0;
+    this->dirty = true;
+  }
   // (dev console) the money set outright, off the books
   void setCash(double amount) {
     this->money = amount;

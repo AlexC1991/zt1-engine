@@ -31,7 +31,7 @@ inline bool updateChecks = true;  // startup checks in an official install (off:
 inline bool misnamedArt = true;   // art the original ships under a misspelt name is used (off: those animations stay missing)
 inline bool optionsWindow = true; // Game Options as a window with every setting, also on the main menu (off: the original side panel)
 inline bool tankGroundBack = true; // a tank taken away leaves the ground as it was (off: the sunken hole stays, as the original)
-inline bool noFenceOnPath = true; // fences and tank walls can't be built across a path (off: they can, as the original)
+inline bool noFenceOnPath = false; // fences and tank walls can't be built across a path (off, the default: they can, as the original - the Dinosaur Digs tutorial's exhibit crosses paving)
 inline bool modFilter = true;     // the buy panels' content filter has a Mods choice (off: All and the three packs, as the original)
 inline bool customMaps = true;    // freeform maps from mods (a map design over one of the game's maps) are listed and play (off: the game's maps only)
 inline bool infoClosesLists = false; // an information window closes the bottom bar's open list (off: the list stays open under it, as the original)
@@ -39,6 +39,7 @@ inline bool smartStack = true;   // windows that would cover one another are pla
 inline bool dragWindows = true;  // every window can be dragged by its title and keeps its place (off: only those the original lets you drag)
 inline bool suitabilityAdvice = true; // recommendations name what an unhappy animal's exhibit lacks (off: as the original, which can say "well suited")
 inline bool tankClip = true;     // a tank animal's art is cut off at the water's edge (off: as the original, its body drawn on over the wall)
+inline bool showStatus = true;   // the Show Script says why a show can't start or what it's doing, a grandstand's panel names its show (off: no such lines, as the original)
 // addition: themed celebrations through the year (Celebrations.hpp) - the
 // date shows its day, news a few days ahead, flyovers and guest colours on
 // New Year, Valentine's Day, the zoo's birthday, Halloween and Christmas
@@ -91,6 +92,7 @@ inline std::vector<Switch> &all() {
       {"smartstack", "a window opening where it would cover another open window goes beside it instead - above it, or to its left (off: where the original puts it, over the other)", &smartStack},
       {"dragwindows", "every window can be dragged by its title bar and stays where you leave it, next time too (off: only the windows the original lets you drag - Zoo Status, Recommendations, plaques, messages - and only until the game closes)", &dragWindows},
       {"suitabilityadvice", "while an animal's exhibit is less suitable than its kind wants, its Zookeeper Recommendations name each part costing it - native objects, foliage, rocks, hills, terrain - and never say the exhibit is well suited (off: as the original, which names only parts far off and can call an exhibit that angers an animal well suited)", &suitabilityAdvice},
+      {"showstatus", "the Show Script window has a line under its lists saying why its show can't start yet (no water, no home tank, no species, no tricks, no marine specialist) or what the show is doing, a trick it can't do says (unavailable), and a grandstand's window names the show tank it serves (off: none of these, as the original)", &showStatus},
       {"tankclip", "a tank animal is drawn only as far as the water goes: its art is cut off at the glass, so a big fish turning by a wall no longer shows its head and tail over it, out across the ground (off: its whole sprite, as the original drew it)", &tankClip},
       {"celebrations", "themed celebrations through the year, for looks and sound only: the date shows its day (25 Dec, Year 1), news a few days ahead, a biplane over New Year and the zoo's birthday, witches through Halloween week and guests and buildings in the Halloween colours on 31 October, Santa through Christmas week, guests in pink on Valentine's Day; the calendar, goals, books and rating are not changed (off: the original's date and its own 15 September, 31 October and 25 December events only)", &celebrations},
       {"infinitemoney", "a cheat: buy anything whatever your cash - spending still shows in the zoo's finances, but your cash never goes down, and research, conservation and marketing are always paid for (off: the zoo's money, as the original)", &infiniteMoney},

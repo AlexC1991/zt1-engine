@@ -144,7 +144,14 @@ UiAction UiScrollingRegion::handleInputs(std::vector<Input> &inputs) {
       SDL_Rect r = this->cellRect(i);
       if (SDL_PointInRect(&p, &r)) {
         this->hover = i;
-        if (input.event == InputEvent::LEFT_CLICK && i != this->selected) {
+        // (a click on the row already picked counts too: zoo.exe's list
+        // click handlers - buyobj_Objects_click 0x4e40f4, buya_Animals_click
+        // 0x4e2cf8 - run on every click, the tab's pick kept by its type.
+        // measured 11-23, the Lab's Play original, Tutorial 2: the Picnic
+        // Table, first in Zoo Scenery and clicked, is still picked when the
+        // Trash Can comes in ahead of it; ours took the Trash Can, the
+        // click on the row already lit never kept as the tab's pick)
+        if (input.event == InputEvent::LEFT_CLICK) {
           this->selected = i;
           if (this->onSelect)
             this->onSelect(i);

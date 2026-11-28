@@ -174,8 +174,9 @@ void UiImage::ensureLoaded(SDL_Renderer *renderer) {
       SDL_IOStream *source = SDL_IOFromConstMem(this->png_bytes.data(), static_cast<int>(this->png_bytes.size()));
       this->image = source ? IMG_LoadTexture_IO(renderer, source, 1) : nullptr;
     } else if (this->is_zt1_preview) {
+      this->zt1_anchor_x = this->zt1_anchor_y = -100000;
       this->image = this->resource_manager->getZt1Texture(
-          renderer, this->zt1_raw_path, this->zt1_pal_path);
+          renderer, this->zt1_raw_path, this->zt1_pal_path, &this->zt1_anchor_x, &this->zt1_anchor_y);
       // Logging suppressed to keep console clean
     } else if (this->is_file) {
       this->image = IMG_LoadTexture(renderer, this->image_path.c_str());
@@ -295,7 +296,22 @@ void UiImage::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
                            : this->computeRect(renderer, layout_rect);
 
   // --- MANUAL OVERRIDE FOR PREVIEWS ---
-  if (isPreviewId(this->id)) {
+  int artW = 0, artH = 0;
+  if (this->image != nullptr)
+    ArtScaler::querySize(this->image, &artW, &artH);
+  if (isPreviewId(this->id) && this->is_zt1_preview && this->zt1_anchor_x > -100000 && artW > 0 &&
+      artW <= TARGET_WIDTH && artH <= TARGET_HEIGHT) {
+    // The game's own picture at its box's corner by its frame's anchor: half
+    // its size less the anchor (measured 11-22, the Lab's Play original, the
+    // Tutorial & Scenario screen: the lock picture, 369 x 276 anchored at
+    // 184,136, and Seasideville Dolphin Park's, 367 x 276 at 183,136, both
+    // at the box's corner and 2 lower - ours had centred them in a 370 px
+    // box, the map 1 px right, and drawn both 2 px high)
+    dest_rect.x += artW / 2 - this->zt1_anchor_x;
+    dest_rect.y += artH / 2 - this->zt1_anchor_y;
+    dest_rect.w = artW;
+    dest_rect.h = artH;
+  } else if (isPreviewId(this->id)) {
     // Check if this is the lock crate asset - center it instead of stretching
     if (this->is_zt1_preview && isLockAsset(this->zt1_raw_path) &&
         this->image != nullptr) {

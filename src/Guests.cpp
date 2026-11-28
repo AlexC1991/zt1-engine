@@ -615,6 +615,18 @@ bool Guests::walkTo(Guest &g, int tx, int ty, float speed, bool emergency, int i
   auto step = [&](int x, int y, int nx, int ny) { return canStep(x, y, nx, ny, inside); };
   auto cost = [&](int x, int y) { return walkable(x, y) ? 1.0f : std::max(1.0f, offCost); };
   std::vector<std::pair<int, int>> tiles;
+  // (already on the tile: a step to its middle - arrived, as the original's
+  // checkArrived finds it there, not a walk that failed)
+  if (sx == tx && sy == ty) {
+    g.path.assign(1, {tx + 0.5f, ty + 0.5f});
+    g.pathAt = 0;
+    const bool walkingPace = speed == this->typeList[g.type].speed;
+    g.speed = walkingPace ? walkSpeed(g) : speed;
+    g.anim = !walkingPace && speed > this->typeList[g.type].speed * 1.2f ? "run_terror" : "walk";
+    g.animTime = 0;
+    g.reverse = false;
+    return true;
+  }
   if (!Pathfinder::find(this->map->getWidth(), this->map->getHeight(), sx, sy, tx, ty, pass, step, tiles, 20000,
                         open ? Pathfinder::Cost(cost) : Pathfinder::Cost()))
     return false;
@@ -919,6 +931,7 @@ bool Guests::positionShowSeat(Guest &g,const PlacedObjects::Object &stand,int se
 // for room at the door - ours, useBuilding's look at the entrance)
 bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool crowdedThought, int only) {
   this->seekFull = false;
+  this->seekNoRoute = false;
   if (!this->objects)
     return false;
   const auto &objs = this->objects->objects();
@@ -948,9 +961,15 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
       if (!kindOk)
         continue;
     }
+    // (its users, building +0x18c against cCapacity - buildingSlotHasRoom
+    // 0x42ac87 from findNearestOfKindB 0x4290f3: only those taken in
+    // (buildingAddUser 0x42ce0a), not those on their way - any number may
+    // set off for one stand, room looked at again at its door. measured:
+    // the Lab's Play original, a test zoo's hot dog stand with four hungry
+    // guests walking to it read +0x18c 0, 11-22)
     int users = 0;
     for (const Guest &o2 : this->list)
-      users += o2.building == static_cast<int>(i) ? 1 : 0;
+      users += o2.building == static_cast<int>(i) && o2.state == State::Using ? 1 : 0;
     if (users >= b.capacity && only < 0) {
       full = true;
       if (d < fullD)
@@ -1081,8 +1100,10 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
   }
   // (Task67_GoToBuilding::whileGoing 0x42a0ab: a route to the entrance
   // point, cNonPathCost its cost off the paths; none, the task over)
-  if (!walkTo(g, bx, by, this->typeList[g.type].speed))
+  if (!walkTo(g, bx, by, this->typeList[g.type].speed)) {
+    this->seekNoRoute = true;
     return false;
+  }
   g.guide = -1; g.tourHeard = false;
   g.building = best;
   g.slot = bestSlot;
@@ -1444,6 +1465,9 @@ void Guests::consumeItem(Guest &g, const BuildingInfo &item) {
       break;
     }
 }
+
+std::vector<std::string> Guests::sellsOf(const std::string &file) const { return infoOf(file).sells; }
+bool Guests::commerceOf(const std::string &file) const { return infoOf(file).commerce; }
 
 // zoo.exe itemTypeById 0x449f50: a held item's nameID back to its item (the
 // items/ files read first if not all known yet)
@@ -2544,10 +2568,14 @@ int Guests::findPredator(const Guest &g) const {
   if (!this->animals || !this->fences)
     return -1;
   // (a predator of guests: ZTGuest::guestPreyOf 0x4302ea -> 0x4138f0 - an
-  // animal, its +0x394 clear, its cPrey listing the man (9503, 0x41391d), not
-  // an egg (+0x395). ours: +0x394 taken as a baby - not read; not boxed)
+  // animal, not in its crate (+0x394), its cPrey listing the man (9503,
+  // 0x41391d), not an egg (+0x395); the prey test, slot 0x304 0x4391a2, takes
+  // a young one only with cBabiesAttack (type +0x3d4) and none darted asleep
+  // (+0x393) - measured 11-24: the Dinosaur Digs tutorial's newly hatched
+  // Allosaurus, loose, drove the guests' average happiness 41 to -13 in 23 s)
   auto hunts = [&](const Animals::Member &m) {
-    return !m.boxed && !m.baby && !m.egg && this->animals->types()[m.type].eatsPeople;
+    const Animals::Type &at = this->animals->types()[m.type];
+    return !m.boxed && !m.egg && !m.tranquilised && (!m.baby || at.babiesAttack) && at.eatsPeople;
   };
   const int gx = static_cast<int>(std::floor(g.x)), gy = static_cast<int>(std::floor(g.y));
   const int r = this->predatorRadius;
@@ -4046,12 +4074,20 @@ void Guests::tick(Guest &g) {
     const int hand = handFor(what);
     if (hand >= 0 && hand <= 1 && g.inventory[hand])
       return;
-    if (value >= threshold && g.building < 0 && !g.leaving && g.state != State::Fleeing && !g.puking &&
-        g.eatStep == -1 && g.state != State::Water) {
+    // (not inside a building or at its door - 0x43735c, guestAtBuildingEntrance
+    // 0x4373eb; on its way to one for something else it turns off for this:
+    // guestHungerTick 0x43ad57 asks nothing of its goal, only the water
+    // (0x410fe0), leaving (task 0x71) and a tank tile (slot 0x268); read in
+    // its C, 11-22 (the Lab's Play original: hungry guests over
+    // cHungerThreshold mostly on their way to the hot dog stand's door,
+    // +0x244, its user count +0x18c 0 meanwhile). ours: one already off
+    // for this same need keeps its way rather than starting it again)
+    if (value >= threshold && g.state != State::Using && !goingFor && !g.leaving && g.state != State::Fleeing &&
+        !g.puking && g.eatStep == -1 && g.state != State::Water) {
       think(g, wantThought);
       const bool seat = std::string(what) == "energy";
       if (!seekBuilding(g, what, seat ? this->searchRadius : 1000)) {
-        if (!this->seekFull)
+        if (!this->seekFull && !this->seekNoRoute)
           think(g, noneThought);
         // (no seat: guestFindSeat 0x5adfac sets +0x33e - the checks after
         // this one look at once)
@@ -4114,7 +4150,7 @@ void Guests::tick(Guest &g) {
       if (roll < chance) {
         g.wantsSouvenir = true;
         think(g, 10090);
-        if (!seekBuilding(g, "gift", 1000) && !this->seekFull)
+        if (!seekBuilding(g, "gift", 1000) && !this->seekFull && !this->seekNoRoute)
           think(g, 10091);
       }
     }

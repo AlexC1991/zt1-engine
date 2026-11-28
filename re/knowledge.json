@@ -4203,6 +4203,20 @@
    "provisional": false,
    "summary": "The goal's state (+4; also used as a plain getter of +4 by animalRateExhibit) - class slot 8"
   },
+  "0x40f24d": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "groundHeightInTile",
+   "provisional": false,
+   "summary": "A tile's ground height (px, 16 a level) at a point inside it (64ths), by its slope code +0x81: two flat triangles split along the diagonal whose corners are level (a saddle: the lower pair), each term (coord*16)>>6. Used by screenToGround 0x4441ab and tileToPoint 0x40f26c"
+  },
+  "0x40f26c": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "tileToPoint",
+   "provisional": false,
+   "summary": "A tile (x, y) plus an offset in 64ths -> a map point (tile*64 + offset), its height the ground there (0x40f24d + tile +0x3c * 16)"
+  },
   "0x40f4f9": {
    "by": "Claude",
    "confidence": "sure",
@@ -9166,6 +9180,13 @@
    "provisional": true,
    "summary": "Works on the keeper panel (ui/keprinfo.lyt): LayoutInfo"
   },
+  "0x4441ab": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "screenToGround",
+   "provisional": false,
+   "summary": "The map point under a screen point (the camera +0x14/+0x18 plus the mouse): searched, not solved - from 192 px above down to -192 in 4 px steps, the map point under the screen point at that height (64ths, rounded); the first whose ground (0x40f24d + tile +0x3c * 16) is within 4 px of that height is taken, else the nearest found; none on the map: the point at height 0. Lands 4 px below the cursor on flat ground. Other zooms: 0x4b0944, the same. Engine: WorldRenderer::screenToWorld"
+  },
   "0x444827": {
    "by": "zt1-engine (batty251, earlier sessions)",
    "confidence": "sure",
@@ -12111,6 +12132,27 @@
    "provisional": false,
    "summary": "ZTRubble's class slot 0x78 (taken away): every other piece on its list (+0x158) found (world slot 0x24), its list cleared, taken away (world slot 0x1c); the list freed; then the scenery's own (0x4fe778)"
   },
+  "0x48e56c": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "fenceDragMove",
+   "provisional": false,
+   "summary": "The zoo view's fence/path drag at a mouse move (from mouseEdgeScroll): the cursor's tile (screenToGround) against the pressed tile +0x3c4 and side +0x35c; fences (+0x3af): an L, first along the pressed piece's own way (+0x3d0 1: x for sides 0/4, 2: y for 2/6), the far leg's side +0x3d8/+0x3dc and a one-tile shift from where the cursor is against the pressed piece's middle, a corner piece once across it (jump table 0x48ed20), the far leg one short when it goes back over the near leg's end; pieces via setPlaceItem, the price summed. Paths: the longer leg first, fixed when the cursor first leaves the pressed tile. Re-lays only when the tile changes or the cursor moves over 16. Engine: World::layOriginalDrag"
+  },
+  "0x48eb89": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "fenceDragLegY",
+   "provisional": false,
+   "summary": "fenceDragMove's leg along y (side +0x3dc for fences)"
+  },
+  "0x48ec4b": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "fenceDragLegX",
+   "provisional": false,
+   "summary": "fenceDragMove's leg along x: from the pressed tile's x to x + n in steps of the sign, a piece at each (side +0x3d8 for fences)"
+  },
   "0x48f624": {
    "by": "batty251 (the job class tables read from memory; each job's own status text)",
    "class": "Job2_PutDownFood",
@@ -12147,6 +12189,13 @@
    "name": "jobId",
    "provisional": false,
    "summary": "Job 3 (Job3_GoHealAnimal: a keeper going to a sick animal (\"Going to heal animal\")) - returns its job number - the staff status line (statusText) by it - class slot 1 (table 0x6325e4)"
+  },
+  "0x49336d": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tileSidePoint",
+   "provisional": false,
+   "summary": "The point (64ths) of a tile's side or corner by direction: 0 (32,0) top, 1 (63,0), 2 (63,32) right, 3 (63,63), 4 (32,63) bottom, 5 (0,63), 6 (0,32) left, 7 (0,0)"
   },
   "0x49340d": {
    "by": "batty251 (the texts each uses, found with the Lab's number search)",
@@ -49291,6 +49340,141 @@
    "by": "Claude",
    "on": "2026-11-22",
    "what": "Note at 0x423354: Correction (11-22): returns hab+0xe8 = the habitat's animals' average happiness (see 0x444827), not suitability; read raw, -100..100"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-22",
+   "what": "Note at 0x442c4c: A text element's size: its text's one-line width (GetTextExtent, 0x62d33c) + 2 when outlined (+0xd4, colour +0x340 not -30001) against helpTypeSetting 0x442d19's widest (UI manager +0x164 short 200 / +0x168 long 400); wider, it is word-wrapped by DrawText (0x62d254, DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS) at min(widest, one-line x 3 / 5) (0x443057); then +0x4c/+0x50 = size + 2 x margins +0x84/+0x88. Tooltips' wrap (ours UiGameScreen::drawTooltip)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x4441ab screenToGround"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x40f24d groundHeightInTile"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x49336d tileSidePoint"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x40f26c tileToPoint"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x48e56c fenceDragMove"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x48ec4b fenceDragLegX"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Named 0x48eb89 fenceDragLegY"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4ded90: Fence hover side (0x4e04a9): the cursor's 64ths in its tile, x < y: left (6) if y <= 64 - x else bottom (4); else top (0) if y <= 64 - x else right (2) -> zoo view +0x35c. The press (0x48f44b) keeps the tile under it in +0x3b8 and +0x3c4 (+0x3b8 moved on for sides 2 and 4) and +0x3af = fence. Measured 11-24, DD tutorial: 440,452 -> tile 33,41 side 2; 645,345 -> 40,41 side 6; ours the same after porting 0x4441ab"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x477147: Field types (measured 11-24, scn19.zoo v82 and the code): +0x1a0 takings, +0x1a4 last month's takings, +0x1a8 this month's, +0x1b0 upkeep are FLOATS (fadd at 0x42d903, 0x4842e7); order after the users: +0x19c, +0x1a4, +0x1a8, +0x194, +0x198, +0x180 (FILETIME), +0x1b0, +0x188. Engine: SaveGame loadOriginalWorld / writer"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x450dbf: ZTBuilding slot 0x134 (scenario reset, from scenarioStart 0x4c9f8a): zeroes +0x19c, +0x18c, +0x190, +0x194, +0x198, +0x1a0, +0x1a4, +0x1a8, +0x1b0, then 0x450edd (opening time). Engine: startScenario's resetdate"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4fb175: The pointer's price label: moneyToText 0x40eca1 called with its third argument 0 (pushed at 0x4fb1c1) - no thousands separators, '-$2800'"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x5b0f51: Measured 11-24 (DD tutorial): a latching view toggle (Hide/Show Guests 1068, Foliage 1066, Buildings 1067) clicked off doesn't count for rule 10, clicked back on does - the observer is only told as it comes on. Engine: UiButton clickObserver"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4dab14: Construction details: element 3284 (Era) gets the type's +0x114 (cEra) as its text and is shown, or hidden when 0 (0x4dac37 -> 0x5d60c0). Fern Bush: 'Jurassic'"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4f7fbd: Measured 11-24 (DD tutorial): no path test - the original put a fern bush on a brick path and on the paved rim inside an exhibit; read live from the object list (scenery class table 0x62d950, +0x114/+0x118). Engine: World::objectFit no longer refuses paths"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x411afd: Measured 11-24 (DD tutorial, allosaurus, two fern bushes + rainforest floor in the slab exhibit): Animal Information's suitability bar ~71% (yellow); ours 73.6 by its parts"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Field ZTAnimal+0x31c = zapCheck"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Field ZTAnimalType+0x3ec = testFenceOffset"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x438ebc: Measured 11-24 (DD tutorial): the hatched allosaurus's +0x3ac stayed 50 for six minutes beside its live dzbar fence - never tested, because +0x31c (the countdown) was a leftover heap value; mammoths' +0x31c counted 2. Engine: Animals::becomeEgg sets zapCheck to INT_MAX; save v28 keeps it"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x539c0e: UI manager setup: +0x2c = 10000 ms, the time a notice shown without holding the game (dialogShowStyle 0x4ff63c, modal 0) stays up: 0x4a1192 keeps it at +0x13c and sets +0x28 = +0x2c; the UI tick 0x41a16b takes the time passed off +0x28 and at 0 (or while a modal one runs, +0x134) hides it (0x4a1106). Measured 11-24: 'Allosaurus 1 has escaped.' gone 10-12 s after it came. +0x24 = 3000 (tooltipDuration), +0x164/+0x168 = 200/400 (tooltip widths)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4a1106: Hides the kept notice (+0x13c, slot 0x48) once +0x28 has counted down to 0 - the 10 s notice timeout (engine: UiGameScreen::alert closeAt, Original::uiNoticeTimeoutMs)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x4369b9: Measured 11-24 (DD tutorial): a newly hatched (young) Allosaurus, loose, is a predator to guests - allo.ai cBabiesAttack = 1 lets the young through the prey test 0x4391a2. Guests' average (gameMgr +0x70) 41 -> -13 in 23 s, rating (+0x2c) 76 -> 17; ours skipped every young one before"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "what": "Note at 0x437860: Measured 11-24: an egg whose exhibit was opened (a fence piece deleted) before it hatched counts down past 0 (-20) without hatching - not in a habitat with +0x2c clear - and its health falls to 0; ours the same"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "what": "Note at 0x4ded90: Measured 11-25 (MM tutorial 2): the snap at 0x4df6f9 (slot 0x94 footprint: 1 -> quarter middle, else tile middle/corner by half the footprint odd/even, then 0x40f26c) runs for every held unit, animals too - the orca (4x6) went down at 31.0, 34.5. Engine: World adopt preview"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "what": "Note at 0x44df34: Name text: 0x1840 (6208 Exhibit) not a tank; tank: tankPickLook 0x44e1e8(this,0) true -> 0x1842 (6210 Show Tank), else 0x1841 (6209 Tank). Measured 11-25: 'Show Tank 1'"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "what": "Note at 0x473978: Species list filled (0x47375c); no row matching the show's species (0x64e810 stays -1) -> row 0 selected, and 0x474ced takes it: a new show opens on the first offered species (measured 11-25: Orca)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "what": "Note at 0x505c0a: After tankCheckPlacement: the held object's class slot 0xc0 (cOnlySwims, type +0x133) true and its tile not water (+0x83 & 3) -> 10564 'This object must be placed on water terrain.' Kelp (cDeadOnLand, not cOnlySwims) goes on land (measured 11-25)"
   }
  ],
  "notes": {
@@ -50526,8 +50710,8 @@
   },
   "0x411afd": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "Compared 2026-11-17: 0x415f2e is ceil (control word 0x6393f0 = 0x1b3f, rounding up). Engine: Animals::suitability (Claude)"
+   "on": "2026-11-24",
+   "text": "Measured 11-24 (DD tutorial, allosaurus, two fern bushes + rainforest floor in the slab exhibit): Animal Information's suitability bar ~71% (yellow); ours 73.6 by its parts"
   },
   "0x411c0f": {
    "by": "Claude",
@@ -51736,8 +51920,8 @@
   },
   "0x4369b9": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "For a guest: the predator already fled (+0x22c) if within cPredatorRadius (Chebyshev tiles); on zoo ground (habitat +0x2c) the nearest of the list at 0x638fb0 with squared tile distance under cPredatorRadius^2; in an exhibit, the nearest in it within the square"
+   "on": "2026-11-24",
+   "text": "Measured 11-24 (DD tutorial): a newly hatched (young) Allosaurus, loose, is a predator to guests - allo.ai cBabiesAttack = 1 lets the young through the prey test 0x4391a2. Guests' average (gameMgr +0x70) 41 -> -13 in 23 s, rating (+0x2c) 76 -> 17; ours skipped every young one before"
   },
   "0x436c86": {
    "by": "Claude",
@@ -51773,6 +51957,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "animalUpdate: animalBoxedCheck 0x4377fc, animalEggTick 0x437860, then a crated animal (+0x394) skips every other check (0x4318c0) - so the unit water state 4 of an only-underwater animal on land has no effect while it is crated (r16, #313)"
+  },
+  "0x437860": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Measured 11-24: an egg whose exhibit was opened (a fence piece deleted) before it hatched counts down past 0 (-20) without hatching - not in a habitat with +0x2c clear - and its health falls to 0; ours the same"
   },
   "0x4378df": {
    "by": "Claude",
@@ -51838,6 +52027,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Compared 2026-11-16, not ported: every cOtherCheck (+0x308), when 0x4216c5 (habitat not +0x2c; its count 0x42179a(1) - +0x98 with joined habitats - above 0x412167(1), then 0x440cf6, less 1 if itself angry +0x3aa) and cOtherAnimalAngryChange (type +0x2f4) < 0: pending +0x2ac += it. Ours: any other in its exhibit at -81 or below (Claude)"
+  },
+  "0x438ebc": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Measured 11-24 (DD tutorial): the hatched allosaurus's +0x3ac stayed 50 for six minutes beside its live dzbar fence - never tested, because +0x31c (the countdown) was a leftover heap value; mammoths' +0x31c counted 2. Engine: Animals::becomeEgg sets zapCheck to INT_MAX; save v28 keeps it"
   },
   "0x438f20": {
    "by": "Claude",
@@ -52048,6 +52242,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Over 9000 attenuation (0x2328): stopped (slot 0x60) and handed back to the sound manager (slot 0x3c) - for good; otherwise only volume/pan, never starts playing (Claude, 2026-11-16)"
+  },
+  "0x442c4c": {
+   "by": "Claude",
+   "on": "2026-11-22",
+   "text": "A text element's size: its text's one-line width (GetTextExtent, 0x62d33c) + 2 when outlined (+0xd4, colour +0x340 not -30001) against helpTypeSetting 0x442d19's widest (UI manager +0x164 short 200 / +0x168 long 400); wider, it is word-wrapped by DrawText (0x62d254, DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS) at min(widest, one-line x 3 / 5) (0x443057); then +0x4c/+0x50 = size + 2 x margins +0x84/+0x88. Tooltips' wrap (ours UiGameScreen::drawTooltip)"
   },
   "0x443c1e": {
    "by": "Claude",
@@ -52334,6 +52533,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x44df34": {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "text": "Name text: 0x1840 (6208 Exhibit) not a tank; tank: tankPickLook 0x44e1e8(this,0) true -> 0x1842 (6210 Show Tank), else 0x1841 (6209 Tank). Measured 11-25: 'Show Tank 1'"
+  },
   "0x44e389": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -52363,6 +52567,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: ZTAmbientAnimal::load: loadUnitCommon wrapper (read)"
+  },
+  "0x450dbf": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "ZTBuilding slot 0x134 (scenario reset, from scenarioStart 0x4c9f8a): zeroes +0x19c, +0x18c, +0x190, +0x194, +0x198, +0x1a0, +0x1a4, +0x1a8, +0x1b0, then 0x450edd (opening time). Engine: startScenario's resetdate"
   },
   "0x450edd": {
    "by": "Claude",
@@ -52684,6 +52893,11 @@
    "on": "2026-11-17",
    "text": "Staff List pick: a helicopter (0x638790) is swapped for its base (0x5066bb) - the DRT base panel opens; the view centres on the unit's tile (0x59b90c) unless tracking. Ported r10"
   },
+  "0x473978": {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "text": "Species list filled (0x47375c); no row matching the show's species (0x64e810 stays -1) -> row 0 selected, and 0x474ced takes it: a new show opens on the first offered species (measured 11-25: Orca)"
+  },
   "0x4743cf": {
    "by": "Claude",
    "on": "2026-11-16",
@@ -52713,6 +52927,11 @@
    "by": "Claude",
    "on": "2026-11-17",
    "text": "zoo.ini [user] lastfile: the file box starts on it (only with none, lpstrInitialDir = 0x4cb6b6's saved-games folder); after the zoo's written, lastfile = the path (FUN_004b294a writes the ini). Over 0x100 chars: message 0x2d7e; a failed write deletes the file and shows 0x2d7d. Engine: SaveGame fileDialog / lastFile / setLastFile, main.cpp gameSave (Claude, 2026-11-17)"
+  },
+  "0x477147": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Field types (measured 11-24, scn19.zoo v82 and the code): +0x1a0 takings, +0x1a4 last month's takings, +0x1a8 this month's, +0x1b0 upkeep are FLOATS (fadd at 0x42d903, 0x4842e7); order after the users: +0x19c, +0x1a4, +0x1a8, +0x194, +0x198, +0x180 (FILETIME), +0x1b0, +0x188. Engine: SaveGame loadOriginalWorld / writer"
   },
   "0x477e25": {
    "by": "Claude",
@@ -53383,6 +53602,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Task 0x7a whileGoing with no route: the nearest water tile of its habitat (0x4a0d77: tile +0x83 & 3, terrain +0x80 != 10, tile distance), routed (0x49f6e8), then bFindOtherFood (every stock one fWalk(otherfood,0), most then fPlaySet(bEat)); +0x38c the tile, 'Going to drink water', +0x3a1 cleared. Ported: Animals::waterTick (Claude, 2026-11-16)"
+  },
+  "0x4a1106": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Hides the kept notice (+0x13c, slot 0x48) once +0x28 has counted down to 0 - the 10 s notice timeout (engine: UiGameScreen::alert closeAt, Original::uiNoticeTimeoutMs)"
   },
   "0x4a13b0": {
    "by": "Claude",
@@ -54254,6 +54478,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x4dab14": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Construction details: element 3284 (Era) gets the type's +0x114 (cEra) as its text and is shown, or hidden when 0 (0x4dac37 -> 0x5d60c0). Fern Bush: 'Jurassic'"
+  },
   "0x4dbf90": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -54276,8 +54505,8 @@
   },
   "0x4ded90": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "Animal branch (#273): 0x427360 (things in the way), then a tile with a slope code (+0x81, not 0) that isn't one of the four plain slopes 'A' 0x41, 'P' 0x50, 0x14, 0x05 (0x5ad00a) refuses an animal whose +0x150 (x times y of slot 0x94's footprint, UnitBase::addedToWorld 0x412cdc) is 4 or more (0x5cd93c), with no message; one whose footprint is over 2 either way gets the footprint-wide check 0x4f7fbd (0x4f86fb). +0x81 is the tile's slope code, not a path piece. Engine: Animals::canPlace"
+   "on": "2026-11-25",
+   "text": "Measured 11-25 (MM tutorial 2): the snap at 0x4df6f9 (slot 0x94 footprint: 1 -> quarter middle, else tile middle/corner by half the footprint odd/even, then 0x40f26c) runs for every held unit, animals too - the orca (4x6) went down at 31.0, 34.5. Engine: World adopt preview"
   },
   "0x4df425": {
    "by": "Claude",
@@ -54629,6 +54858,11 @@
    "on": "2026-11-16",
    "text": "Its only caller is 0x4f6e3c (a guest made at the gate, after the admission is booked), so a witch per arriving guest on 31 Oct. The sleigh/biplane DX8Sound (vtable 0x630bc0 wrapper of 0x63506c): slot 0x8 load, slot 0x48 sets +0x14 (extra attenuation: 0 sleigh, 1000 biplane), slot 0x34 0x441797 plays looped (DSBPLAY_LOOPING) at the flyer's place unless over 6000 off. Engine: Ambient::guestArrived (Claude, 2026-11-16)"
   },
+  "0x4f7fbd": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Measured 11-24 (DD tutorial): no path test - the original put a fern bush on a brick path and on the paved rim inside an exhibit; read live from the object list (scenery class table 0x62d950, +0x114/+0x118). Engine: World::objectFit no longer refuses paths"
+  },
   "0x4f84b0": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -54713,6 +54947,11 @@
    "by": "Claude",
    "on": "2026-11-15",
    "text": "Membership join (verified against Guests.cpp 2026-11-15): guest happiness +0x2a8 > cMembershipJoinHappiness (ZTGameMgr+0x148) and rand%100 < cMembershipJoinChance (+0x158) -> bookCount(1), a member"
+  },
+  "0x4fb175": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "The pointer's price label: moneyToText 0x40eca1 called with its third argument 0 (pushed at 0x4fb1c1) - no thousands separators, '-$2800'"
   },
   "0x4fb59e": {
    "by": "Claude",
@@ -55059,6 +55298,11 @@
    "on": "2026-11-21",
    "text": "plumbing: animalBoxedCheck's crate change: slots 0x78 / 0xe0 / 0x74 and stop 0x198, then 0x427996 (read in outline)"
   },
+  "0x505c0a": {
+   "by": "Claude",
+   "on": "2026-11-25",
+   "text": "After tankCheckPlacement: the held object's class slot 0xc0 (cOnlySwims, type +0x133) true and its tile not water (+0x83 & 3) -> 10564 'This object must be placed on water terrain.' Kelp (cDeadOnLand, not cOnlySwims) goes on land (measured 11-25)"
+  },
   "0x505d5e": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -55388,6 +55632,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x539c0e": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "UI manager setup: +0x2c = 10000 ms, the time a notice shown without holding the game (dialogShowStyle 0x4ff63c, modal 0) stays up: 0x4a1192 keeps it at +0x13c and sets +0x28 = +0x2c; the UI tick 0x41a16b takes the time passed off +0x28 and at 0 (or while a modal one runs, +0x134) hides it (0x4a1106). Measured 11-24: 'Allosaurus 1 has escaped.' gone 10-12 s after it came. +0x24 = 3000 (tooltipDuration), +0x164/+0x168 = 200/400 (tooltip widths)"
   },
   "0x57ca11": {
    "by": "Claude",
@@ -56338,6 +56587,11 @@
    "by": "Claude",
    "on": "2026-11-18",
    "text": "plumbing: panel show/hide housekeeping - closes other panels, picks the first tab, refreshes what the panel shows (nothing of play); ours does the same through its panel open/close (UiGameScreen::setPanelOpen, the refresh functions)"
+  },
+  "0x5b0f51": {
+   "by": "Claude",
+   "on": "2026-11-24",
+   "text": "Measured 11-24 (DD tutorial): a latching view toggle (Hide/Show Guests 1068, Foliage 1066, Buildings 1067) clicked off doesn't count for rule 10, clicked back on does - the observer is only told as it comes on. Engine: UiButton clickObserver"
   },
   "0x5b0f93": {
    "by": "Claude",
@@ -178785,10 +179039,10 @@
      "type": "int"
     },
     "0x31c": {
-     "by": "batty251",
-     "confidence": "sure",
+     "by": "Claude",
+     "confidence": "likely",
      "name": "zapCheck",
-     "summary": "Fence-test countdown (cZapCheck)",
+     "summary": "Fence-test countdown (cZapCheck); NOT set for an egg: a dinosaur bought or laid as an egg keeps leftover memory (read live 11-24: 0x1ddcf100 as an egg, 0x1ddcefcd six minutes after hatching), so it never tests the electric fence",
      "type": "int"
     },
     "0x358": {
@@ -179708,10 +179962,10 @@
      "type": "int"
     },
     "0x3ec": {
-     "by": "batty251",
+     "by": "Claude",
      "confidence": "sure",
-     "name": "cTestFenceOffset",
-     "summary": "",
+     "name": "testFenceOffset",
+     "summary": "cTestFenceOffset: 0 when the .ai has none (read live, allosaurus type) - the side of its own tile; trex.ai alone sets 1",
      "type": "int"
     },
     "0x3f0": {

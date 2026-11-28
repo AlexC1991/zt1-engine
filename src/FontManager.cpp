@@ -127,6 +127,14 @@ int FontManager::getLineHeight(int fontId, int fontSizeId) {
   return font ? TTF_GetFontHeight(font) : 14;
 }
 
+int FontManager::getTextWidth(int fontId, int fontSizeId, const std::string &text) {
+  TTF_Font *font = getFont(fontId, fontSizeId, 1.0f);
+  int w = 0, h = 0;
+  if (font && !text.empty())
+    TTF_GetStringSize(font, text.c_str(), 0, &w, &h);
+  return w;
+}
+
 void FontManager::querySize(SDL_Texture *texture, int *w, int *h) {
   int tw = 0, th = 0;
   if (texture)
@@ -141,7 +149,7 @@ void FontManager::querySize(SDL_Texture *texture, int *w, int *h) {
 
 SDL_Texture *FontManager::getStringTexture(SDL_Renderer *renderer, int fontId,
                                            const std::string &string,
-                                           SDL_Color color, int fontSizeId) {
+                                           SDL_Color color, int fontSizeId, bool withShadow) {
   if (string.empty())
     return nullptr;
   TTF_Font *font = getFont(fontId, fontSizeId, scale);
@@ -152,7 +160,7 @@ SDL_Texture *FontManager::getStringTexture(SDL_Renderer *renderer, int fontId,
   std::stringstream ss;
   ss << fontId << "_" << fontSizeId << "_" << scale << "_" << (int)color.r << "_"
      << (int)color.g << "_" << (int)color.b << "_" << (int)color.a << "_"
-     << string;
+     << (withShadow ? "" : "ns_") << string;
   std::string key = ss.str();
   auto cached = texture_cache.find(key);
   if (cached != texture_cache.end())
@@ -184,7 +192,8 @@ SDL_Texture *FontManager::getStringTexture(SDL_Renderer *renderer, int fontId,
       SDL_SetSurfaceBlendMode(text, SDL_BLENDMODE_BLEND);
     }
     SDL_Rect shadowPos = {offset, offset, 0, 0};
-    SDL_BlitSurface(shadow, nullptr, out, &shadowPos);
+    if (withShadow)
+      SDL_BlitSurface(shadow, nullptr, out, &shadowPos);
     SDL_Rect textPos = {0, 0, 0, 0};
     SDL_BlitSurface(text, nullptr, out, &textPos);
     texture = SDL_CreateTextureFromSurface(renderer, out);

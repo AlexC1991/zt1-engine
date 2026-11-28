@@ -142,7 +142,11 @@ UiAction UiButton::handleInputs(std::vector<Input> &inputs) {
       }
       if (this->onClick)
         this->onClick();
-      if (clickObserver)
+      // (a latching toggle - state 2048, not a radio choice - is told to the
+      // goals' click observer only as it comes on: measured 11-24, the Lab's
+      // Play original, Dinosaur Digs tutorial: Hide/Show Guests clicked off
+      // brought nothing, clicked back on the next popup - rule 10, arga 1068)
+      if (clickObserver && !(this->isToggle() && !(this->state_flags & 4096) && !this->toggled_on))
         clickObserver(this->getId());
       if (this->repeating) {
         this->pressed = true;
@@ -165,12 +169,19 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   }
 
   // (Re)build text textures when needed.
+  // (a greyed button's words in its graycolor - measured 11-22, the Lab's
+  // Play original: the Show Script's Show Frequency, off with no species
+  // on offer, "Frequent" in grey (132,149,124), ours stayed yellow)
+  const bool grey = this->isDisabled() && ini_reader->getList(name, "graycolor").size() == 3;
   if (!this->text_string.empty() &&
-      (this->text == nullptr ||
+      (this->text == nullptr || grey != this->text_grey ||
        (this->selected_updated && this->has_select_color))) {
     std::vector<std::string> color_values;
+    this->text_grey = grey;
 
-    if (this->selected && this->has_select_color &&
+    if (grey) {
+      color_values = ini_reader->getList(name, "graycolor");
+    } else if (this->selected && this->has_select_color &&
         !ini_reader->getList(name, "selectcolor").empty()) {
       color_values = ini_reader->getList(name, "selectcolor");
     } else {

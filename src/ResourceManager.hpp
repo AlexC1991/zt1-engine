@@ -64,9 +64,11 @@ public:
                                   int *anchorX = nullptr,
                                   int *anchorY = nullptr,
                                   bool magnified = false);
+  // (anchorX, anchorY: the frame's anchor, as getZt1FrameTexture's)
   SDL_Texture *getZt1Texture(SDL_Renderer *renderer,
                              const std::string &raw_name,
-                             const std::string &pal_name);
+                             const std::string &pal_name,
+                             int *anchorX = nullptr, int *anchorY = nullptr);
 
   // scale: each pixel that many times bigger (the Cursor size setting)
   SDL_Cursor *getCursor(uint32_t cursor_id, int hotX = 0, int hotY = 0, int scale = 1);
@@ -99,8 +101,9 @@ public:
   SDL_Texture *getLoadTexture(SDL_Renderer *renderer);
   SDL_Texture *getStringTexture(SDL_Renderer *renderer, const int font,
                                 const std::string &string, SDL_Color color,
-                                int fontSize = 0);
+                                int fontSize = 0, bool shadow = true);
   int getFontLineHeight(int font, int fontSize = 0);
+  int getTextWidth(int font, int fontSize, const std::string &text);
   // Text is rendered for this many screen pixels per layout pixel
   void setTextScale(float scale) { font_manager.setScale(scale); }
   // Size of a text texture in layout pixels

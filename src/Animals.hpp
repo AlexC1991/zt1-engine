@@ -179,7 +179,7 @@ public:
     // cTestFenceChanceDrop of its cTestFenceChance, under cMinTestFenceChance
     // it stops for good (0x59c4ba)
     int testFenceChance = 0, testFenceChanceDrop = 0, minTestFenceChance = 0, zapHappinessChange = 0,
-        testFenceOffset = 1;
+        testFenceOffset = 0;
     // Eggs (Dinosaur Digs): cLaysEggs - adopted, and born, as an egg
     // (zoo.exe 0x4e2cf8, 0x60da6b) that hatches after cTimeToHatch ticks
     // with at least cMinHatchHits health (0: 60% of cMaxHits - cMinHits)
@@ -535,13 +535,20 @@ public:
   // animal), not water, not on top of another
   // (facing: the world facing, 0 to 7, a new one goes down with - World's
   // worldFacing of Adopt's rotation; the one carried keeps its own)
+  // (asEgg: nothing carried, the one in hand is an egg - a dinosaur being
+  // adopted, as zoo.exe buya_Animals_click 0x4e2cf8 hands the tool its egg:
+  // its egg's footprint)
   Fences::Fit canPlace(int type, float x, float y, const WorldMap &map, const Fences &fences,
-                       int facing = Original::placedUnitFacing) const;
+                       int facing = Original::placedUnitFacing, bool asEgg = false) const;
   // The footprint-wide check (zoo.exe 0x4f7fbd) for one put down at x, y:
   // a big one's every half tile on the map and in the zoo, no fence or
   // cliff inside it (and, from its crate, more: see Animals.cpp)
   bool footprintFits(int type, float x, float y, const WorldMap &map, const Fences &fences,
-                     int facing = Original::placedUnitFacing) const;
+                     int facing = Original::placedUnitFacing, bool asEgg = false) const;
+  // The one being adopted is an egg (a dinosaur: cLaysEggs - 0x4e2cf8)
+  bool adoptsAsEgg(int type) const {
+    return type >= 0 && type < static_cast<int>(this->typeList.size()) && this->typeList[type].laysEggs;
+  }
   // Its facing as the original's +0x12c (0 N, 2 E, 4 S, 6 W) from fx, fy
   static int facingOf(const Member &m);
   // Its footprint in half tiles (class slot 0x94, ZTAnimal 0x410803): an

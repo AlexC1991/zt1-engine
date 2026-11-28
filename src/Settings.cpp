@@ -32,9 +32,22 @@ std::string trim(const std::string &s) {
 
 namespace Settings {
 
+// A [UI] key our own zoo.ini hasn't got is the game's own zoo.ini's - the
+// original reads them from that file, where its installer put the player's
+// defaults. Measured 11-22, the Lab's Play: the original's tooltips two
+// long lines (its zoo.ini [UI] helpType=1, maxLongTooltipWidth=400), ours
+// four short ones (our first zoo.ini had no helpType: short, 200). The same
+// for [scenario], the scenarios won and lost (scenarioTokenValue 0x4cab6a):
+// measured 11-22, the original ticked Tutorial 1 and Marine Mania Tutorial 2
+// - the game's zoo.ini aa=1, af=1 - and ours none
 std::string get(const std::string &section, const std::string &key, const std::string &fallback) {
   IniReader ini(Paths::configFile());
-  return ini.get(section, key, fallback);
+  std::string v = ini.get(section, key, "");
+  if (v.empty() && (lower(section) == "ui" || lower(section) == "scenario") && !Paths::gameDir().empty()) {
+    IniReader game(Paths::gameDir() + "zoo.ini");
+    v = game.get(section, key, "");
+  }
+  return v.empty() ? fallback : v;
 }
 
 int getInt(const std::string &section, const std::string &key, int fallback) {

@@ -414,7 +414,9 @@ void Animals::loadTypes(ResourceManager *rm) {
     t.testFenceChanceDrop = num("ctestfencechancedrop", 0);
     t.minTestFenceChance = num("cmintestfencechance", 0);
     t.zapHappinessChange = num("czaphappinesschange", 0);
-    t.testFenceOffset = num("ctestfenceoffset", 1);
+    // (none given: 0, the side of its own tile - read live, the allosaurus's
+    // type +0x3ec in the running original, 11-24; only trex.ai sets it, 1)
+    t.testFenceOffset = num("ctestfenceoffset", 0);
     {
       // (the young's section over the grown one's values)
       const std::string yInts = "y/characteristics/integers";
@@ -1331,7 +1333,7 @@ bool Animals::canStep(int x, int y, int nx, int ny, const WorldMap &map, const F
 }
 
 Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
-                              const Fences &fences, int facing) const {
+                              const Fences &fences, int facing, bool asEgg) const {
   if (type < 0 || type >= static_cast<int>(this->typeList.size()))
     return Fences::Fit::Outside;
   int tx = static_cast<int>(std::floor(x)), ty = static_cast<int>(std::floor(y));
@@ -1341,7 +1343,7 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   this->placeMessage = 0;
   // A big one's whole footprint (0x4f7fbd, from animalPlacementRule
   // 0x4f86fb before tankCheckPlacement, which runs only when it fits)
-  const bool footOk = footprintFits(type, x, y, map, fences, facing);
+  const bool footOk = footprintFits(type, x, y, map, fences, facing, asEgg);
   // In a tank (zoo.exe 0x4df688): one that lives underwater ("This animal
   // doesn't swim in tanks..."), with water ("...a tank with water in it.")
   // deep enough for it (cDepth: "...a deeper tank.")
@@ -1400,7 +1402,7 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   {
     const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
     int fx = t.footX, fy = t.footY;
-    if (held && held->type == type && held->egg)
+    if ((held && held->type == type && held->egg) || (!held && asEgg))
       fx = t.eggX, fy = t.eggY;
     else if (held && held->type == type && held->boxed)
       fx = t.boxX, fy = t.boxY;
@@ -1443,14 +1445,14 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
 // down again keeps its own (that branch needs setPlaceItem's new-unit flag)
 // ours: the quarter is our tile index's whole tile
 bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, const Fences &fences,
-                            int facing) const {
+                            int facing, bool asEgg) const {
   if (type < 0 || type >= static_cast<int>(this->typeList.size()))
     return false;
   const Type &t = this->typeList[type];
   const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
   if (held && held->type != type)
     held = nullptr;
-  const bool egg = held && held->egg, boxed = held && held->boxed;
+  const bool egg = held ? held->egg : asEgg, boxed = held && held->boxed;
   if (held)
     facing = facingOf(*held);
   const bool turned = (facing & Original::footprintSwapMask) != 0;
@@ -1594,7 +1596,9 @@ float Animals::placementDepth(int type,int tank) const {
 int Animals::adopt(int type, bool female, float x, float y, const WorldMap &map,
                    const Fences &fences, bool restoring, int facing) {
   ZT_FN("", "Adopt an animal");
-  Fences::Fit fit = canPlace(type, x, y, map, fences, facing >= 0 ? facing : Original::placedUnitFacing);
+  // (a dinosaur goes down as its egg, below: its egg's footprint)
+  Fences::Fit fit = canPlace(type, x, y, map, fences, facing >= 0 ? facing : Original::placedUnitFacing,
+                             !restoring && adoptsAsEgg(type));
   ZT_STEP("", "Can it go there?", {"species", type >= 0 && type < static_cast<int>(this->typeList.size()) ? this->typeList[type].key : "?"},
           {"x", x}, {"y", y}, {"fit", fit == Fences::Fit::Ok ? "yes" : fit == Fences::Fit::InTheWay ? "another's there" : "no"},
           {"message", this->placeMessage});
@@ -3838,6 +3842,8 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
   // go, red where not
   if (this->previewType >= 0) {
     Member preview;preview.type=this->previewType;preview.female=this->previewFemale;
+    // (a dinosaur: its egg, as the original's cursor holds it - 0x4e2cf8)
+    preview.egg=adoptsAsEgg(preview.type);
     preview.x=this->previewX;preview.y=this->previewY;
     // (drawn facing as it'll go down: setPlaceItem 0x4f189a / 0x4e00d3's
     // +0x12c into the frame, animSetFrame)
@@ -3845,7 +3851,7 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     const int tank=this->tankAt?this->tankAt(preview.x,preview.y):-1;
     const bool include=this->onlyTank==-2?tank<0:tank==this->onlyTank;
     preview.swimZ=this->placementDepth(preview.type,tank);
-    if(include)if(Animation *a=this->art(preview,"stand")) {
+    if(include)if(Animation *a=this->art(preview,preview.egg?"egg_idle":"stand")) {
       Animation *under=tank>=0?this->underArt(preview,a):nullptr;
       if(!this->onlySurface || under) {
         if(!this->onlySurface && under)a=under;
@@ -4398,6 +4404,13 @@ void Animals::evaluateOne(int exhibit, const WorldMap &map, const Fences &fences
       if (i.kind == ZooItems::Kind::Dung && i.exhibit == exhibit) {
         put(infoOf("scenery/other/poo.ai"), i.x, i.y, 0);
         ev.dung++;
+      } else if (i.kind == ZooItems::Kind::Food && i.exhibit == exhibit && !i.food.empty()) {
+        // A keeper's food pile too: an object in the world like any other
+        // (ZTFood, scenery/other/<food>.ai - herbchow's cHabitat 9412, as
+        // poo's), rated with what stands there. measured: the Lab's Play
+        // original rated an elephant yard with only its herbchow pile at
+        // about 3% at once, ours 46 until dung came (11-22)
+        put(infoOf(ZooItems::foodFile(i.food)), i.x, i.y, 0);
       }
   // Its shelters and toys, as the tile scan finds them
   std::vector<int> buildings;
@@ -4808,6 +4821,14 @@ void Animals::becomeEgg(Member &m) {
   m.baby = true;
   m.grow = 0;
   m.hatchIn = RenameCheats::flags().eggman ? Original::Cheat::eggmanHatchTicks : t.timeToHatch;
+  // (its fence-test countdown, ZTAnimal +0x31c, isn't set for an egg: it
+  // keeps what was in memory - read live 11-24, the Dinosaur Digs
+  // tutorial's allosaurus: 0x1ddcf100 as an egg, still 0x1ddcefcd six
+  // minutes after hatching, its cTestFenceChance (+0x3ac) never used, 50
+  // all along, while the mammoths' counted 2. So a dinosaur from an egg
+  // never tests the electric fence - zoo.exe 0x438ebc tests only when it
+  // runs out)
+  m.zapCheck = std::numeric_limits<int>::max();
   int need = t.minHatchHits ? t.minHatchHits : (t.maxHits - t.minHits) * 60 / 100;
   m.health = static_cast<float>(std::min(need - 1 + m.hatchIn, t.maxHits));
   m.stack.clear();
@@ -4875,7 +4896,7 @@ void Animals::testFence(Member &m, const Fences &fences) {
   static const int dirs[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}; // N E S W (zoo.exe 0, 2, 4, 6)
   static const char *names[4] = {"N", "E", "S", "W"};
   int tx = static_cast<int>(std::floor(m.x)), ty = static_cast<int>(std::floor(m.y));
-  int o = std::max(1, t.testFenceOffset);
+  const int o = std::max(0, t.testFenceOffset);
   for (int d = 0; d < 4; d++) {
     int cx = tx + dirs[d][0] * o, cy = ty + dirs[d][1] * o;
     if (fences.exhibitAt(cx, cy) != m.exhibit)
@@ -5562,8 +5583,10 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
   }
   // A loose predator hunts (cEscapedCheck 2 ticks; cPreyRadius 5): the
   // nearest man in reach, chased at its run (cFastRate), given up after
-  // cChaseTimeOut 10 s
-  if (t.eatsPeople && m.escaped && !m.boxed && !m.baby && !m.tranquilised && !m.dying && m.mauling < 0) {
+  // cChaseTimeOut 10 s. (a young one only with cBabiesAttack, type +0x3d4:
+  // the prey test, slot 0x304 0x4391a2)
+  if (t.eatsPeople && m.escaped && !m.boxed && (!m.baby || t.babiesAttack) && !m.tranquilised && !m.dying &&
+      m.mauling < 0) {
     if (m.prey >= 0) {
       float px = 0, py = 0;
       if (!this->preyAt || !this->preyAt(m.prey, px, py) || this->now - m.chaseStart > 10.0) {

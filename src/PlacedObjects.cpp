@@ -187,6 +187,13 @@ void PlacedObjects::loadLayers(Object &o) {
   if (this->rm)
     if (IniReader *ai = this->rm->getIniReader(fileOf(o))) {
       const std::string ints = "characteristics/integers";
+      // (its cNameID - the type's name - for a map's or save's objects as
+      // much as a placed one: the goals count entities by it, 0x4f0ff2 rule
+      // 2. measured 11-25, the Lab's Play original, Marine Mania tutorial 2:
+      // "Purchase and place 3 grandstands" (8 Show Grandstands) met once
+      // three were added to the map's own; ours counted only those put down)
+      if (o.nameId == 0)
+        o.nameId = ai->getInt(ints, "cnameid", 0);
       o.onWater=ai->getInt(ints,"csurface",0)!=0;
       // (a thing that stands half in the water: its underidle is the part below
       // the surface, idle the part on it)
@@ -653,6 +660,16 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     // front goes in front (sorted as a whole at its middle, the fence along
     // its back went through it)
     std::pair<int, int> fp = o.fence ? std::pair<int, int>{0, 0} : this->footprintOf(o);
+    // The selected building (its Building Information open): the selection
+    // arrow over it, at its art's height - measured: the Lab's Play
+    // original put the arrow over a hot dog stand picked on the map, ours
+    // none (11-22)
+    if (!o.fence && o.id == this->selected && this->selectArrow && art) {
+      int aw = 0, ah = 0;
+      art->queryTexture(side, &aw, &ah);
+      drawn.push_back({depth + 1000.0f, sx, sy - static_cast<float>(std::max(40, ah)), &o, this->selectArrow,
+                       CompassDirection::N, nullptr, -1});
+    }
     if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
       std::swap(fp.first, fp.second);
     if (fp.first > 2 || fp.second > 2) {

@@ -73,6 +73,7 @@ static std::string extrasLabel(const std::string &name) {
       {"tankgroundback", "Tank ground back"}, {"nofenceonpath", "No path fences"},
       {"modfilter", "Mods buy filter"},  {"custommaps", "Custom maps"},
       {"suitabilityadvice", "Exhibit advice"}, {"tankclip", "Tank edge clip"},
+      {"showstatus", "Show status"},
       {"celebrations", "Celebrations"}};
   auto it = labels.find(name);
   return it == labels.end() ? name : it->second;
@@ -451,6 +452,9 @@ void UiGameScreen::openFilter(int panelId) {
     this->setFilter(panelId, 0); // (switched off since: All)
   this->filter.open = true;
   this->filter.owner = panelId;
+  // (the choices a scenario hasn't got, greyed: applyStartSettings 0x4576e4)
+  for (int k = 0; k < 4; k++)
+    this->filter.list->setItemDisabled(static_cast<size_t>(k), this->filterOff.count(k) > 0);
   // The current choice is highlighted
   auto it = this->filterChoice.find(panelId);
   this->filter.list->setSelectedIndex(it == this->filterChoice.end() ? 0
@@ -775,7 +779,7 @@ void UiGameScreen::refreshBuyPanel(BuyPanel &p) {
     }
   p.items.clear();
   for (const CatalogItem *item : ItemCatalog::get().inCategory(category))
-    if (this->passesFilter(p.id, item->expansion, item->fromMod))
+    if (this->passesFilter(p.id, *item))
       p.items.push_back(item);
   std::vector<UiScrollingRegion::Item> cells;
   for (const CatalogItem *item : p.items)
@@ -792,10 +796,46 @@ void UiGameScreen::refreshBuyPanel(BuyPanel &p) {
         pick = i;
   p.region->setSelected(pick);
   this->showItem(p, pick);
+  // (and then handed to the zoo view: adoptListFill ends with
+  // buya_Animals_click 0x4e2cf8 on it, so the animal is ready to put down
+  // as Adopt Animals opens - measured 11-23, the Lab's Play original,
+  // Tutorial 2: the Bengal tiger under the pointer at once, red off its
+  // exhibit; ours had none till the tiger was clicked)
+  if (p.id == 3 && category == "animals")
+    this->animalPick = pick >= 0 ? p.items[pick]->file : std::string();
   // "No items to display." (ZUPDATE's NoItemText) over an empty list
   for (int id : {2009, 3009, 3609})
     if (UiElement *none = p.layout ? p.layout->getElementById(id) : nullptr)
       none->setHidden(!p.items.empty());
+}
+
+// zoo.exe 0x4e8cc8 (each buy list's fill, 0x4ea04f...): an item by its
+// [Member] lists and the filter table (0x639030 - measured 11-23, the Lab's
+// Play original: 0 "all", 1 "zoo", 2 "dinosaur", 3 "aqua", the choices
+// 22900..22903). A member "all" is in every list. A pack chosen: in if it
+// names that pack, out if it names another, and naming none, in only under
+// Zoo Tycoon. All: in unless every pack it names is greyed out (0x41ef86,
+// the choice's row +0x19). So the zookeeper ([Member] staff, zoo, aqua) is
+// Zoo Tycoon's and Marine Mania's both - measured 11-23, Tutorial 2: Hire
+// Staff lists it under Zoo Tycoon; ours filed it under Marine Mania alone
+// and listed nothing
+bool UiGameScreen::passesFilter(int panelId, const CatalogItem &item) const {
+  auto it = this->filterChoice.find(panelId);
+  if (it != this->filterChoice.end() && it->second == kFilterMods)
+    return item.fromMod;
+  if (item.members.count("all"))
+    return true;
+  static const char *const packs[] = {"all", "zoo", "dinosaur", "aqua"};
+  const int choice = it == this->filterChoice.end() ? 0 : it->second;
+  bool named = false;
+  for (int k = 1; k <= 3; k++) {
+    if (!item.members.count(packs[k]))
+      continue;
+    if (choice == 0 ? this->filterOff.count(k) == 0 : choice == k)
+      return true;
+    named = true;
+  }
+  return choice == 0 ? !named : !named && choice == 1;
 }
 
 // An item's icon for the current facing (items with fewer icons than
@@ -952,17 +992,23 @@ void UiGameScreen::showDetails(BuyPanel &p, const CatalogItem *item) {
         e->setDisabled(!drtBase);
   // Adopt's era (2082): on the Animals tab, the animal's cEra's name, or
   // hidden and switched off for one without (zoo.exe 0x4e2f17: the tab set
-  // 0x81a's choice 0x81b, the type's +0x1f8)
+  // 0x81a's choice 0x81b, the type's +0x1f8). Construction's (3284): any
+  // item's cEra (type +0x114), shown with its name or hidden (zoo.exe
+  // ui_buldhab_4dab14 at 0x4dac37 - measured 11-24, the Lab's Play
+  // original, Dinosaur Digs tutorial: the Fern Bush's map reads "Jurassic")
   {
     int era = 0;
     if (p.id == 3 && animals && item && this->animals) {
       const int t = this->animals->typeOfFile(item->file);
       if (t >= 0)
         era = this->animals->types()[t].era;
+    } else if (p.era == 3284 && item) {
+      era = item->eraId;
     }
     show(p.era, era != 0);
     if (UiElement *e = element(p.era))
-      e->setDisabled(era == 0);
+      if (p.id == 3)
+        e->setDisabled(era == 0);
     if (era)
       if (UiText *t = dynamic_cast<UiText *>(element(p.era)))
         t->setText(this->resource_manager->getString(era));
@@ -1406,6 +1452,20 @@ void UiGameScreen::setTerraformCost(float cost) {
     e->setDisabled(cost <= 0);
   if (UiElement *e = t.panel->getElementById(3303))
     e->setDisabled(cost == 0);
+}
+
+// Terrain Types' price under the terrain's name: what a stroke of the brush
+// where it is would cost - only its tiles that would change (measured 11-23,
+// the Lab's Play original, Tutorial 3: "Grass $0" with the brush over grass,
+// "Savannah Grass $1120" with it partly over savannah, "$0" over the
+// rainforest floor just painted); ours priced the whole brush
+void UiGameScreen::setTerrainStrokePrice(int price) {
+  TerraformPage &t = this->terraform;
+  if (!t.panel || !t.shown)
+    return;
+  if (UiText *e = dynamic_cast<UiText *>(t.panel->getElementById(3321)))
+    if (!e->isHidden())
+      e->setText("$" + std::to_string(price));
 }
 
 void UiGameScreen::refreshTerraform() {
@@ -2052,6 +2112,11 @@ void UiGameScreen::refreshZooStatus() {
       for (const PlacedObjects::Object &o : this->objects->objects()) {
         if (o.label.empty() || o.price < 0)
           continue;
+        // (only commerce buildings - cCommerce, type +0x23d: zoo.exe
+        // 0x4f0979 lists them alone; the swing and slide, priced but not
+        // commerce, aren't. measured: the Lab's Play original, 11-22)
+        if (this->guests && !this->guests->commerceOf(PlacedObjects::fileOf(o)))
+          continue;
         int months = buildingMonthsOpen(this->sim, this->fences, this->monthNumber, o);
         double profit = o.income - o.upkeep;
         rows.push_back({o.id, o.label, o.typeName, months, o.visitorsTotal, profit, profit / months});
@@ -2079,10 +2144,12 @@ void UiGameScreen::refreshZooStatus() {
     if (shown != this->commerceShown) {
       int row = list->getScrollPosition();
       list->clear();
-      const SDL_Color none = {0, 0, 0, 0}, loss = {255, 0, 0, 255};
+      // (profit and its average red under nothing, else green - $0.00
+      // too: zoo.exe 0x4f0979, colours 0xff and 0xff00)
+      const SDL_Color none = {0, 0, 0, 0}, loss = {255, 0, 0, 255}, gain = {0, 255, 0, 255};
       for (const Row &r : rows)
         list->addRow({r.name, std::to_string(r.months), std::to_string(r.visitors), cents(r.profit), cents(r.average)},
-                     {none, none, none, r.profit < 0 ? loss : none, r.average < 0 ? loss : none});
+                     {none, none, none, r.profit < 0 ? loss : gain, r.average < 0 ? loss : gain});
       this->commerceShown = shown;
       this->listedCommerce = ids;
       list->setSelectedIndex(-1);
@@ -2392,6 +2459,64 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
         p.category.clear();
         this->refreshBuyPanel(p);
       }
+  // Adopt Animals opened: its tab's list filled again, the tab's last pick
+  // else the first selected and in hand (zoo.exe buya_Panel_show 0x4e3917:
+  // setActiveTab 0x4438fb and the tab's own click, slots 0x50 and 0xa4 -
+  // adoptListFill 0x4e334b). measured 11-23, the Lab's Play original,
+  // Tutorial 2: the Bengal tiger picked as Adopt opens; ours had the Yeti,
+  // the one row left while the goals had hidden the rest
+  if (id == 3 && open && !this->isPanelOpen(3))
+    for (BuyPanel &p : this->buyPanels)
+      if (p.id == 3 && p.region) {
+        p.category.clear();
+        this->refreshBuyPanel(p);
+      }
+  // A panel opened on a tab that's greyed out opens on its first tab that
+  // isn't. measured 11-23, the Lab's Play original: Tutorial 3's
+  // Construction, its Fences tab greyed by the tutorial and only Terrain
+  // let on, opens on Modify Terrain; with Foliage let on too later, it opens
+  // on the tab last used (Terrain), and Tutorial 2's on Fences, the one it
+  // let on. (buldhab_Panel_show 0x4da843 shows the panel's current tab,
+  // +0xc0; what moves it off a greyed one isn't traced.) Ours opened on the
+  // greyed Fences tab, its list empty
+  if (open && !this->isPanelOpen(id))
+    for (BuyPanel &p : this->buyPanels) {
+      if (p.id != id || p.tabs.empty())
+        continue;
+      // (the tabs of its radio set: Construction's are its fence, path,
+      // foliage and rocks lists and the two terrain pages)
+      UiButton *current = nullptr, *first = nullptr;
+      for (UiButton *tab : p.tabs)
+        if (tab->isToggledOn())
+          current = tab;
+      const std::vector<UiButton *> *set = current ? current->radioGroup() : nullptr;
+      for (UiButton *tab : set ? *set : p.tabs)
+        if (!first && !tab->isDisabled() && !tab->isHidden())
+          first = tab;
+      if (current && current->isDisabled() && first) {
+        first->choose();
+        if (p.layout)
+          p.layout->syncTabs();
+        this->refreshBuyPanel(p);
+      } else if (current && current->isDisabled()) {
+        // (none of its tabs let on: the panel bare, no tab, no title -
+        // measured 11-24, the Lab's Play original, the Dinosaur Digs
+        // tutorial's Construction, opened by the tutorial with every tab
+        // greyed; buldhab_Panel_show 0x4da843's setActiveTab(0) path)
+        current->setToggledOn(false);
+        if (p.layout)
+          p.layout->syncTabs();
+        if (p.title)
+          p.title->setText("");
+        p.category.clear();
+        // (no tab's details - but the panel's own rotate arrows stay, greyed
+        // as the tutorial left them)
+        this->showDetails(p, nullptr);
+        for (int rid : {p.rotateLeft, p.rotateRight})
+          if (UiElement *r = rid ? p.layout->getElementById(rid) : nullptr)
+            r->setHidden(false);
+      }
+    }
   // The scenario page opening fills itself (zooinfo4_Panel_show 0x4efdf6:
   // 0x4f004a)
   if (id == 803 && open && !this->isPanelOpen(803))
@@ -3217,7 +3342,7 @@ std::string UiGameScreen::tooltipText() const {
 }
 
 // A box with a gold edge, the help in white outlined in black, wrapped,
-// centred under the cursor and kept on the screen
+// from the cursor down and right, kept on the screen
 void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   // (measured: 600 ms still at the default delay; then shown for [UI]
   // tooltipDuration - zoo.exe 0x51a59f. The Tool Tip Delay slider keeps
@@ -3251,13 +3376,19 @@ void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
       rm->getTextSize(t, &w, &h);
     return w;
   };
+  // (zoo.exe 0x442c13..0x442c55, 0x443057: the text's width on one line, 2
+  // more when outlined, against that widest - one line when it's no wider,
+  // else word-wrapped (DrawText DT_WORDBREAK) at the narrower of it and
+  // three fifths of the one-line width)
+  const int oneLine = width(text) + 2;
+  const int wrapWidth = oneLine <= maxWidth ? oneLine : std::min(maxWidth, oneLine * 3 / 5);
   std::vector<std::string> lines;
   std::string line, word;
   auto flush = [&] {
     if (word.empty())
       return;
     std::string tryLine = line.empty() ? word : line + " " + word;
-    if (!line.empty() && width(tryLine) > maxWidth) {
+    if (!line.empty() && width(tryLine) > wrapWidth) {
       lines.push_back(line);
       line = word;
     } else {
@@ -3279,7 +3410,9 @@ void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     w = std::max(w, width(l));
   const int lineH = rm->getFontLineHeight(font, size);
   SDL_Rect box = {0, 0, w + 10, static_cast<int>(lines.size()) * lineH + 6};
-  box.x = this->mouseX - box.w / 2;
+  // (measured: the Lab's Play original, 11-22 - the box's left edge at the
+  // cursor, its top 30 below it)
+  box.x = this->mouseX;
   box.y = this->mouseY + 30;
   box.x = std::clamp(box.x, layout_rect->x, layout_rect->x + layout_rect->w - box.w);
   if (box.y + box.h > layout_rect->y + layout_rect->h)
@@ -3849,6 +3982,8 @@ void UiGameScreen::closeDialog() {
     this->dialogQueue.erase(this->dialogQueue.begin());
     next();
   }
+  if (!this->dialog.layout && this->onDialogsGone)
+    this->onDialogsGone();
 }
 
 void UiGameScreen::askName(const std::string &prompt, const std::string &initial,
@@ -3901,6 +4036,42 @@ void UiGameScreen::tell(const std::string &message) {
       e->setHidden(true);
   if (UiButton *ok = dynamic_cast<UiButton *>(d->getElementById(45012)))
     ok->onClick = [this] { this->dialog.submit = true; };
+}
+
+// zoo.exe escapeAlert 0x58cb88: the message element of confirm.lyt set
+// (unitMessageText 10007) and dialogShowStyle 0x4ff63c(layout, 0, modal 0,
+// as a message 1) - the same dialog each time, so a second escape while it's
+// up changes its words. measured 11-22, the Lab's Play original, Tutorial 1:
+// the lions' fence taken away, one "Lion 3 has escaped." (ours: one notice
+// for each of the five), the zoo going on behind it
+// It closes itself 10 s after it's shown (shown again, the 10 s start
+// again): dialogShowStyle 0x4ff63c, not modal, keeps it (UI manager +0x13c)
+// with +0x28 = +0x2c, 10000 ms from the manager's setup (0x539c0e); the UI
+// tick 0x41a16b takes the time passed off +0x28 and at 0 hides it (0x4a1106).
+// measured 11-24, the Dinosaur Digs tutorial: "Allosaurus 1 has escaped."
+// gone 10-12 s after it came, untouched
+void UiGameScreen::alert(const std::string &message) {
+  if (this->dialog.layout && this->dialog.alert) {
+    if (UiText *m = dynamic_cast<UiText *>(this->dialog.layout->getElementById(45006)))
+      m->setMessage(message);
+    this->dialog.closeAt = SDL_GetTicks() + Original::uiNoticeTimeoutMs;
+    return;
+  }
+  if (this->dialog.layout) {
+    this->pendingAlert = message;
+    if (!this->alertQueued) {
+      this->alertQueued = true;
+      this->dialogQueue.push_back([this] {
+        this->alertQueued = false;
+        this->alert(this->pendingAlert);
+      });
+    }
+    return;
+  }
+  this->tell(message);
+  this->dialog.held = false;
+  this->dialog.alert = true;
+  this->dialog.closeAt = SDL_GetTicks() + Original::uiNoticeTimeoutMs;
 }
 
 void UiGameScreen::popup(const std::string &image, const std::string &message) {
@@ -3974,7 +4145,19 @@ UiAction UiGameScreen::clickElement(int id) {
   std::vector<Input> inputs = {in};
   this->handleInputs(inputs);
   std::vector<Input> none;
-  return this->handleInputs(none); // the action it asked for
+  const UiAction action = this->handleInputs(none); // the action it asked for
+  // (the press made, the pointer isn't left over the button: no hover
+  // look stays on it - measured 11-23, the Lab's Play original, Tutorial 2:
+  // the Construction button the goal pressed shut is plain under the next
+  // popup; ours kept it lit till the mouse moved)
+  Input away{};
+  away.type = InputType::POSITIONED;
+  away.event = InputEvent::CURSOR_MOVE;
+  away.position = {-10000, -10000};
+  away.x = away.y = -10000;
+  std::vector<Input> moved = {away};
+  this->handleInputs(moved);
+  return action;
 }
 
 std::string UiGameScreen::dialogMessage() const {
@@ -3994,9 +4177,10 @@ void UiGameScreen::answerDialog(bool yes) {
   this->handleDialog(none);
 }
 
-void UiGameScreen::popupYesNo(const std::string &message, std::function<void()> yes, std::function<void()> no) {
+void UiGameScreen::popupYesNo(const std::string &message, std::function<void()> yes, std::function<void()> no,
+                              const std::string &image) {
   if (this->dialog.layout) {
-    this->dialogQueue.push_back([=] { this->popupYesNo(message, yes, no); });
+    this->dialogQueue.push_back([=] { this->popupYesNo(message, yes, no, image); });
     return;
   }
   IniReader *ini = this->resource_manager->getIniReader("ui/confirmm.lyt");
@@ -4016,6 +4200,9 @@ void UiGameScreen::popupYesNo(const std::string &message, std::function<void()> 
   UiLayout *d = this->dialog.layout;
   if (UiText *m = dynamic_cast<UiText *>(d->getElementById(45206)))
     m->setMessage(message);
+  if (!image.empty())
+    if (UiImage *img = dynamic_cast<UiImage *>(d->getElementById(45204)))
+      img->setImage(image);
   for (int id : {45212, 45213}) // OK, Cancel
     if (UiElement *e = d->getElementById(id))
       e->setHidden(true);
@@ -4100,6 +4287,10 @@ void UiGameScreen::askConfirm(const std::string &message, std::function<void()> 
 }
 
 void UiGameScreen::handleDialog(std::vector<Input> &inputs) {
+  if (this->dialog.closeAt && SDL_GetTicks() >= this->dialog.closeAt) {
+    this->closeDialog();
+    return;
+  }
   this->dialog.layout->handleInputs(inputs);
   for (const Input &in : inputs)
     if (in.event == InputEvent::KEY_DOWN && (in.key == SDLK_RETURN || in.key == SDLK_KP_ENTER))
@@ -4139,6 +4330,8 @@ void UiGameScreen::handleDialog(std::vector<Input> &inputs) {
     this->dialogQueue.erase(this->dialogQueue.begin());
     next();
   }
+  if (!this->dialog.layout && this->onDialogsGone)
+    this->onDialogsGone();
 }
 
 void UiGameScreen::drawDialog(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
@@ -4244,9 +4437,19 @@ void UiGameScreen::setupExhibits() {
 }
 
 void UiGameScreen::refreshCatalog() {
+  // (what's in hand stays as it was: the lists are only redrawn)
+  const std::string inHand = this->animalPick;
   for (BuyPanel &p : this->buyPanels) {
+    // (a closed panel's list is filled as it opens: the tab's own pick, the
+    // one clicked, else the first - measured 11-25, the Marine Mania
+    // tutorial: its three tank walls made available one by one while
+    // Construction was shut, the original opened on the first, Concrete
+    // Edge and Glass; ours kept Black Bar and Glass, the first to come in)
+    bool open = false;
+    for (const Entry &e : this->entries)
+      open = open || (e.id == p.id && e.open);
     std::string picked;
-    int sel = p.region ? p.region->getSelected() : -1;
+    int sel = p.region && open ? p.region->getSelected() : -1;
     if (sel >= 0 && sel < (int)p.items.size())
       picked = p.items[sel]->file;
     int row = p.region ? p.region->getScrollPosition() : 0;
@@ -4260,6 +4463,19 @@ void UiGameScreen::refreshCatalog() {
     if (p.region)
       p.region->setScrollPosition(row);
   }
+  // (the animal in hand stays while it's still in Adopt's list; gone from
+  // it, the list's pick is in hand - adoptListFill 0x4e334b ends with
+  // buya_Animals_click on it. measured 11-25, the Lab's Play original,
+  // Marine Mania tutorial 2: every show animal but the orca hidden, the
+  // orca under the pointer at once; ours kept the sea otter and put it in
+  // the orca's tank, $800)
+  bool listed = inHand.empty();
+  for (const BuyPanel &p : this->buyPanels)
+    if (p.id == 3 && p.category == "animals")
+      for (const CatalogItem *item : p.items)
+        listed = listed || item->file == inHand;
+  if (listed)
+    this->animalPick = inHand;
 }
 
 int UiGameScreen::scrollBuyPanel(int panelId, int row) {
@@ -4688,14 +4904,20 @@ void UiGameScreen::showStaff(int id) {
 // the tile its gate piece is reached from (the gate itself through
 // 0x492ca3, the tile's +0x14 by +0x90's side) - measured: in the running
 // original (2026-11-17, a paddock at 39..46 x 32..39 with its gate on the top
-// side at x 43) +0x8c was tile 43,31, the gate's outside tile, +0x90 4
+// side at x 43) +0x8c was tile 43,31, the gate's outside tile, +0x90 4. A
+// tank's is the tile inside its gate, on the tank's sunk floor - measured
+// 2026-11-22 (marine.zoo, the Lab's Play original): the Dolphin Tank (22..29
+// x 34..39, its gate at x 30) +0x8c tile 29,39, the Show Tank (32..39, gate
+// at x 40) 39,39, +0x90 2 both; the view centred there, lower than ours
 bool UiGameScreen::exhibitGateTile(int id, float &x, float &y) const {
   if (!this->fences)
     return false;
+  const Fences::Exhibit *ex = this->fences->exhibit(id);
+  const bool tank = ex && ex->tank;
   for (const auto &[e, p] : this->fences->pieces())
     if (p.gate && this->fences->exhibitOf(e) == id) {
       int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
-      if (this->fences->exhibitAt(ax, ay) == id) {
+      if ((this->fences->exhibitAt(ax, ay) == id) != tank) {
         ax = e.x;
         ay = e.y;
       }
@@ -5767,7 +5989,8 @@ void UiGameScreen::refreshBuilding() {
         e->setText(v);
   };
   if(auto *linked=dynamic_cast<UiText*>(z->getElementById(71110))) {
-    const bool stand=this->shows && this->shows->isStand(o->id);linked->setHidden(!stand);
+    // (addition, showstatus: the original's grandstand panel names no show)
+    const bool stand=Features::showStatus && this->shows && this->shows->isStand(o->id);linked->setHidden(!stand);
     if(stand) {
       const int id=this->shows->standShow(o->id);const auto *tank=this->fences?this->fences->exhibit(id):nullptr;
       linked->setText(tank?"Show: "+tank->name:"Face a show tank to link");
@@ -5806,9 +6029,19 @@ void UiGameScreen::refreshBuilding() {
     text(4561, grouped(up / months));
     text(4591, grouped((in - up) / months));
     text(4573, std::to_string(months));
-    // Items Sold: each thing it sold, its icon
+    // Items Sold: what the building sells - its type's [Sells] (type
+    // +0x200..+0x204), each item's icon in 0x11d7..0x11db, sold yet or not
+    // (zoo.exe buildingInfoNumbers 0x488446, itemTypeByName 0x4a84f3).
+    // measured: the Lab's Play original showed a hot dog stand's hot dog
+    // with nothing sold yet, 11-22
+    std::vector<std::string> sells;
+    if (this->guests)
+      sells = this->guests->sellsOf(PlacedObjects::fileOf(*o));
+    else
+      for (const auto &[item, n] : o->sold)
+        sells.push_back(item);
     int slot = 0;
-    for (const auto &[item, n] : o->sold) {
+    for (const std::string &item : sells) {
       if (slot >= 5)
         break;
       if (UiImage *img = dynamic_cast<UiImage *>(z->getElementById(4567 + slot))) {
@@ -5819,7 +6052,7 @@ void UiGameScreen::refreshBuilding() {
         }
         if (!icon.empty() && img->getImagePath() != icon)
           img->setImage(icon);
-        img->setHidden(icon.empty() || n <= 0);
+        img->setHidden(icon.empty());
       }
       slot++;
     }
@@ -6351,17 +6584,34 @@ void UiGameScreen::refreshExhibits() {
     if (ex.named)
       shown.push_back(&ex);
   // A tank's mini icon: its water clean (green), dirty (yellow, under
-  // murkyWaterPurity 60) or very dirty (red, under 20); another exhibit's:
-  // its fence (zoo.exe 0x5b3149: fences/lsgfen green, lsyfen worn, lsrfen
-  // broken)
+  // murkyWaterPurity 60) or very dirty (red, at or under 0x6390b0, the
+  // extremely murky level 1); an exhibit tank's exb*, a show tank's shw*,
+  // and while its show is on prg* (shwprog clean); another exhibit's: its
+  // fence (zoo.exe exhibitMiniIcon 0x5b3149, its names set by 0x5191b7:
+  // 0-2 fences/lsgfen green, lsyfen worn, lsrfen broken; 3-5 exbtank,
+  // exbdirt1, exbdirt2; 6-8 shwtank, shwdirt1, shwdirt2; 9-11 shwprog,
+  // prgdirt1, prgdirt2. A show tank: the habitat's show, +4; its show on:
+  // 0x4521ae, the show record's +0x1f set and +0x20 not - ours: from its
+  // specialist's call, gathering, to the end of the performance, as the
+  // grandstands open (standOpen, 0x434cca's 10001..10009) - read, not
+  // measured. Measured: the Lab's Play original listed a show tank with
+  // the blue show-tank icon, ours the exhibit tank's green one (11-22)
   auto iconOf = [this](const Fences::Exhibit *ex) -> std::string {
     if (!ex->tank) {
       static const char *fence[3] = {"fences/lsgfen/lsgfen", "fences/lsyfen/lsyfen", "fences/lsrfen/lsrfen"};
       return fence[std::clamp(this->fences->condition(ex->id), 0, 2)];
     }
-    return ex->purity < 20   ? "ui/tanks/exbdirt2/exbdirt2"
-           : ex->purity < 60 ? "ui/tanks/exbdirt1/exbdirt1"
-                             : "ui/tanks/exbtank/exbtank";
+    static const char *icon[3][3] = {
+        {"ui/tanks/exbtank/exbtank", "ui/tanks/exbdirt1/exbdirt1", "ui/tanks/exbdirt2/exbdirt2"},
+        {"ui/tanks/shwtank/shwtank", "ui/tanks/shwdirt1/shwdirt1", "ui/tanks/shwdirt2/shwdirt2"},
+        {"ui/tanks/shwprog/shwprog", "ui/tanks/prgdirt1/prgdirt1", "ui/tanks/prgdirt2/prgdirt2"}};
+    int kind = 0;
+    if (ex->show) {
+      const Shows::Show *on = this->shows ? this->shows->show(ex->id) : nullptr;
+      kind = on && (on->phase == Shows::Phase::Gathering || on->phase == Shows::Phase::Performing) ? 2 : 1;
+    }
+    const int dirt = ex->purity <= Original::seeThroughPurity ? 2 : ex->purity < 60 ? 1 : 0;
+    return icon[kind][dirt];
   };
   bool relist = (int)shown.size() != this->shownListCount;
   for (size_t i = 0; !relist && i < shown.size(); i++)
@@ -6423,6 +6673,13 @@ void UiGameScreen::refreshExhibits() {
           if (this->isPanelOpen(info))
             this->setPanelOpen(info, false);
       }
+      // A show tank's "gate" is its platform: selected, its Show Script
+      // opens beside the list, as a click on the platform (0x599ae7 ->
+      // ui_main_4b2322(0x492ca3's pick, 1)) - measured 11-22, the Lab's
+      // Play original: Show Tank picked in the list, the Show Script
+      // window open over the view and the list still open; ours none
+      if (ex->show && (!this->isPanelOpen(41) || this->shownShow != ex->id))
+        this->showShow(ex->id, true);
     }
   }
   // The page (zoo.exe 0x58b5ce, picked or the list opened): the page shown
@@ -6588,9 +6845,13 @@ void UiGameScreen::refreshExhibits() {
     if (UiElement *e = element(eid))
       e->setHidden(!on);
   };
+  // (one the scenario greyed stays grey - measured 11-25, the Lab's Play
+  // original, Marine Mania tutorial: its Tank Adjustment opens with only
+  // Adjust Wall Up lit, Down, the base's and Drain Tank greyed till the
+  // steps that light them; ours lit every one the tank allowed)
   auto grey = [&](int eid, bool off) {
     if (UiElement *e = element(eid))
-      e->setDisabled(off);
+      e->setDisabled(off || this->scenarioDisabled(eid));
   };
   for (int eid : {4874, 4875, 4879, 4880, 4877, 4882})
     show(eid, tank);

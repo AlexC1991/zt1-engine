@@ -524,8 +524,7 @@ bool ZooReader::readExact(const uint8_t *data, size_t size) {
   language = v >= 69 ? r.u32() : 0;
   if (language == 0)
     language = 0x409;
-  if (v >= 82)
-    r.u32();
+  contentFilter = v >= 82 ? r.u32() : 0;
   // habitatMgrLoad 0x4c7e6c: the map's size, the entrance, the habitats
   const uint32_t w = r.u32(), h = r.u32();
   const int32_t ex = r.i32(), ey = r.i32();
@@ -1070,6 +1069,7 @@ bool ZooReader::writeOriginal(std::vector<uint8_t> &out,std::string &error) cons
   span(0,archive.habitatBegin);
   const size_t dimensions=version>=82?16:12;
   if(w.b.size()<dimensions+16)return fail("The original header is truncated.");
+  if(version>=82)std::memcpy(w.b.data()+12,&contentFilter,4); // (the content filter, 0x453162)
   const int32_t header[]={mapWidth,mapHeight,startCameraX,startCameraY};
   std::memcpy(w.b.data()+dimensions,header,sizeof header);
   w.put(uint32_t(habitats.size()));
@@ -1242,6 +1242,7 @@ bool ZooReader::load(const AssetBuffer &buffer) {
   decoded = 0;
   why.clear();
   language = nextUnitId = rating = 0;
+  contentFilter = 0;
   cash = 0;
   research.clear(); thoughts.clear(); awards.clear(); marketing = 0; usedNames.clear(); worldClock = -1; aiTicks = 0; books = {};
   admission = 49.0f;

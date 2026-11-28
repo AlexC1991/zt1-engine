@@ -60,6 +60,8 @@ public:
     // The tutorials' reminder bar (objectve.lyt) shown with this text, as a
     // popup with a persistentShortText sets it (loadScenarioPopup 0x5a1b15)
     std::function<void(const std::string &text)> objective;
+    // a dialog still up (the held popup's), so a round knows when it's gone
+    std::function<bool()> dialogUp;
     // A UI element disabled (true) or enabled; true when that changed it
     std::function<bool(int element, bool disable)> disable;
     std::function<void(int element, bool hide)> hide;
@@ -157,10 +159,20 @@ public:
   // The reminder bar clicked (objectve_Message_click 0x4a09f8): the last
   // popup that set it opened again, while there is one
   void reopenPopup();
+  // A modal popup up (pause= or modal= 1): the goals wait on it - zoo.exe's
+  // loadScenarioPopup 0x5a1b15 sets the reminder bar only once its modal
+  // dialog, 0x4ff63c, returns, and the round goes on from there
+  bool heldByPopup = false;
+  // The popup closed: its reminder bar set, the round carried on
+  void popupClosed();
+  // the held popup gone however it was closed: its reminder bar set
+  void resumeIfClosed();
   // A button clicked (the click observer 0x5b0f51, registered with the UI
   // by the first rule 10 asked, 0x4f052c): rule 10 sees it, once, if it
   // was asked about this element before
   void noteClick(int element);
+  // zoo.exe tutorialUiReset 0x592ea4: what the goals disabled or hid, back
+  void uiReset();
 
   // The scenario page's words (Scenario Information, ui/zooinfo4.lyt, filled
   // by zoo.exe 0x4f004a): the scenario's name (its [desc] name= string, via
@@ -209,6 +221,9 @@ private:
   int clickRule(const Goal &g) const;
   int listRule(const Goal &g) const;
   bool takeClick(int element) const;
+  // (an element disabled or hidden by a goal, kept on the click record)
+  bool uiDisable(int element, bool off);
+  void uiHide(int element, bool hidden);
   mutable bool clickWatching = false;       // (0x63e370: the observer registered)
   mutable std::map<int, int> clicks;        // (0x63e360: element -> flags, 2 clicked)
   // The last popup that set the reminder bar (the original's record at
@@ -217,6 +232,10 @@ private:
   std::string lastPopupFile;
   int lastPopupSection = 0;
   std::string pendingObjective() const;
+  // the held popup's reminder bar (its persistentShortText, file, section)
+  std::string heldPersistent, heldFile;
+  int heldSection = 0;
+  void setReminder(const std::string &persistent, const std::string &file, int section);
 };
 
 #endif // GOALS_HPP

@@ -534,6 +534,11 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
     Goals *priorGoals=SaveGame::goals;SaveGame::goals=nullptr;
     s->clock=10;
     uint32_t next=0,nextNever=0,ticks=0;int interval=0,intervalNever=0,treats=0;size_t listed=0;bool read=false;
+    // (an exhibit's built date and viewing time, habitat +0x120 and +0x128: exhibitPopularity 0x468732,
+    // Show Finances' months in operation 0x4740fd - a show tank's from the day its show began)
+    const double opened=s->openedDay;s->openedDay=sim.today()+0.25;
+    if(auto *hx=f.exhibit(home)){hx->builtAt=gs.clock-20*ZooSim::kSecondsPerDay;hx->viewed=30;}
+    uint64_t showBuilt=0,homeBuilt=0,homeViewed=0;
     for(const int frequency:{0,-1}) {
       shows.setFrequency(tank,frequency);
       const auto file=std::filesystem::temp_directory_path()/("zt1-show-next-"+std::to_string(SDL_GetTicks())+".zoo");
@@ -544,11 +549,18 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
           read=true;ticks=z.getAiTicks();
           if(frequency==0)for(const auto &p:z.getShowPrograms())for(const auto &t:p.tricks){++listed;if(t.raw.size()>=12 && t.raw[8]==3)++treats;}
           for(const auto &h:z.getHabitats())if(h.show){(frequency==0?next:nextNever)=h.showNext;(frequency==0?interval:intervalNever)=h.showInterval;}
+          if(frequency==0)for(const auto &h:z.getHabitats()){if(h.show)showBuilt=h.built;else if(f.exhibitAt(h.x,h.y)==home){homeBuilt=h.built;homeViewed=h.viewed;}}
         }
       }
       std::error_code ec;std::filesystem::remove(file,ec);
     }
     shows.setFrequency(tank,0);SaveGame::goals=priorGoals;
+    s->openedDay=opened;
+    const double showDay=(double(showBuilt)-double(Original::fileTime2001))/double(Original::fileTimeDay);
+    const double homeDay=(double(homeBuilt)-double(Original::fileTime2001))/double(Original::fileTimeDay);
+    report<<"Habitats' built dates: show tank day "<<showDay<<" (today "<<sim.today()<<"), home day "<<homeDay<<", viewed "<<homeViewed<<"\n";
+    check("the saved habitats hold their built dates and viewing times (+0x120, +0x128): the show tank's from its show's day, the home tank's 20 days before today with 30 s watched",
+          read && std::abs(showDay-(sim.today()+0.25))<1e-6 && std::abs(homeDay-(sim.today()-20))<0.001 && homeViewed==uint64_t(30.0/ZooSim::kSecondsPerDay*86400.0*10000000.0));
     report<<"Show record: interval "<<interval<<" next "<<next<<" clock "<<ticks<<" (never: "<<intervalNever<<", "<<int32_t(nextNever)<<")\n";
     check("the saved show's next start is the AI clock plus the time still to wait (0x4f2947), 65 s minus the 10 s waited",
           read && interval==shows.settings.interval[0] && next==ticks+uint32_t(shows.settings.interval[0]-10));

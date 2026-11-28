@@ -578,6 +578,22 @@ Object.assign(ACTIONS, {
       .filter((o) => !only || o.values[0] === only);
     return { count: +n, objects };
   },
+  // memEach's objects summed up, for side-by-side tests: each offset after
+  // the first as a signed 32-bit number - how many, the average, the least
+  // and the most ("<list> 0 <offset>... only <table>", as memEach)
+  memAvg: async (arg) => {
+    const r = await ACTIONS.memEach(arg);
+    if (r.error) return r;
+    const objs = r.objects || [];
+    const offs = String(arg).replace(/\s+only\s+\S+$/i, '').trim().split(/\s+/).slice(2);
+    const fields = offs.map((off, k) => {
+      const vals = objs.map((o) => o.values[k + 1]).filter(Boolean).map((v) => parseInt(v, 16) | 0);
+      if (!vals.length) return { offset: off, n: 0 };
+      const sum = vals.reduce((a, b) => a + b, 0);
+      return { offset: off, n: vals.length, avg: Math.round((sum / vals.length) * 100) / 100, min: Math.min(...vals), max: Math.max(...vals) };
+    });
+    return { objects: objs.length, fields };
+  },
   // A linked list's entries at once: "<head> <offset>..." - head is the list's
   // head node (std::list: next, prev, then a pointer to each entry - the
   // maintenance work list's head is [0x638fa4]); each entry's address and the

@@ -39,7 +39,15 @@
 #include "Staff.hpp"
 #include "World.hpp"
 #include "WorldMap.hpp"
+#include "ZooItems.hpp"
 #include "ZooSim.hpp"
+#include "ZooReader.hpp"
+#include "MemoryManager.hpp"
+#include <iterator>
+
+// (the game screen's own input, given by main: "click <element id>", "panel
+// <n> [arg]", "mouse <x> <y>" - false when it couldn't)
+std::function<bool(const std::string &)> g_liveSceneUi;
 
 int runLiveScene(World &world, ZooSim &sim, const std::string &script,
                  const std::function<void(const char *)> &capture,
@@ -101,6 +109,39 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       float x = 0, y = 0;
       words >> x >> y;
       world.centreOn(x, y);
+    } else if (cmd == "fit") {
+      // ours: whether an object could go down at a map point, and why not
+      std::string file;
+      float x = 0, y = 0;
+      int facing = 0;
+      words >> file >> x >> y >> facing;
+      const Fences::Fit f = world.objectFit(file, x, y, facing);
+      SDL_Log("[LiveScene] fit %s at %.3f,%.3f: %s (message %d)", file.c_str(), x, y,
+              f == Fences::Fit::Ok ? "yes" : f == Fences::Fit::InTheWay ? "in the way" : "no", world.fitMessage);
+    } else if (cmd == "show") {
+      // ours: a show tank's show - the species its linked home tanks offer,
+      // and the show's own species, price and tricks
+      int tank = 0;
+      words >> tank;
+      Shows &shows = world.getShows();
+      std::string offered;
+      for (const std::string &s : shows.species(tank))
+        offered += s + " ";
+      const Shows::Show *s = shows.show(tank);
+      SDL_Log("[LiveScene] show %d: offered [%s] show %s species '%s' admission %.2f tricks %zu", tank,
+              offered.c_str(), s ? "yes" : "no", s ? s->species.c_str() : "", s ? s->admission : 0.0,
+              s ? s->script.size() : 0);
+    } else if (cmd == "afit") {
+      // ours: whether an animal could be adopted at a map point, and why not
+      std::string file;
+      float x = 0, y = 0;
+      int facing = 0;
+      words >> file >> x >> y >> facing;
+      const int type = animals.typeOfFile(file);
+      const Fences::Fit f = type >= 0 ? animals.canPlace(type, x, y, map, fences, facing, animals.adoptsAsEgg(type))
+                                      : Fences::Fit::Outside;
+      SDL_Log("[LiveScene] afit %s at %.3f,%.3f: %s (message %d)", file.c_str(), x, y,
+              f == Fences::Fit::Ok ? "yes" : f == Fences::Fit::InTheWay ? "in the way" : "no", animals.placeMessage);
     } else if (cmd == "obj") {
       std::string file;
       float x = 0, y = 0;
@@ -158,13 +199,17 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       float x = 0, y = 0;
       words >> file >> x >> y >> sex;
       const int type = animals.typeOfFile(file);
-      ok = type >= 0 && animals.adopt(type, sex == "f", x, y, map, fences, true) >= 0;
+      // ("egg": adopted as the player does - a dinosaur comes as its egg)
+      ok = type >= 0 && animals.adopt(type, sex == "f", x, y, map, fences, sex != "egg") >= 0;
     } else if (cmd == "staff") {
       std::string file;
       float x = 0, y = 0;
       words >> file >> x >> y;
       const int type = world.getStaff().typeOfFile(file);
-      ok = type >= 0 && world.getStaff().hire(type, x, y, map, fences) >= 0;
+      const int id = type >= 0 ? world.getStaff().hire(type, x, y, map, fences) : -1;
+      ok = id >= 0;
+      if (ok) // (as a click puts one down: a keeper inside an exhibit starts there)
+        world.getStaff().placed(id, map, fences);
     } else if (cmd == "exhibit") {
       std::string key, name;
       int x = 0, y = 0, w = 0, h = 0;
@@ -193,6 +238,13 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
             SDL_Log("[LiveScene] tank %d floor %d: filled %d", e->id, e->floorHeight,
                     static_cast<int>(fences.fillExhibit(e->id, true)));
       }
+    } else if (cmd == "filter") {
+      // (filter <file> x y: a tank filter, its top-left tile there)
+      std::string file;
+      int x = 0, y = 0;
+      words >> file >> x >> y;
+      ok = fences.selectFilter(file) && fences.placeFilter(x, y, map);
+      world.reindex();
     } else if (cmd == "path") {
       std::string type;
       int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -251,6 +303,38 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
           (*steps)[std::string(st.zoo ? st.zoo : "") + " " + st.what]++;
       };
       tally = steps;
+    } else if (cmd == "follow") {
+      // (follow <kind> <id> [zoo address]: every traced step of that one -
+      // an animal, guest or staff member - logged with its values, or only
+      // the steps of that zoo.exe address)
+      static std::string kind, only;
+      static int who = -1;
+      kind.clear(), only.clear();
+      words >> kind >> who >> only;
+      LabTrace::on = true;
+      LabTrace::sink = [](const LabTrace::Step &st) {
+        if (st.enter || !st.what)
+          return;
+        const LabTrace::Who w = LabTrace::who();
+        if (!w.kind || kind != w.kind || w.id != who || (!only.empty() && only != (st.zoo ? st.zoo : "")))
+          return;
+        std::string line = std::string(st.zoo ? st.zoo : "") + " " + st.what + ":";
+        for (const LabTrace::Val &v : st.vals) {
+          char buf[96];
+          if (v.isText)
+            std::snprintf(buf, sizeof buf, " %s=%s", v.name, v.text.c_str());
+          else if (!std::isnan(v.from))
+            std::snprintf(buf, sizeof buf, " %s=%g->%g", v.name, v.from, v.to);
+          else
+            std::snprintf(buf, sizeof buf, " %s=%g", v.name, v.to);
+          line += buf;
+        }
+        SDL_Log("[Follow] %s", line.c_str());
+      };
+    } else if (cmd == "ui") {
+      std::string rest;
+      std::getline(words, rest);
+      ok = g_liveSceneUi && g_liveSceneUi(rest);
     } else if (cmd == "tally") {
       std::vector<std::pair<int, std::string>> rows;
       if (tally)
@@ -262,10 +346,11 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
     } else if (cmd == "log") {
       for (const Guests::Guest &g : guests.guests())
         if (g.x > -999)
-          SDL_Log("[LiveScene] guest %u at %.2f,%.2f state %d anim %s leaving %d happy %d need '%s' route %zu/%zu to %d,%d",
+          SDL_Log("[LiveScene] guest %u at %.2f,%.2f state %d anim %s leaving %d happy %d need '%s' route %zu/%zu to %d,%d needs %.0f %.0f %.0f %.0f",
                   g.id, g.x, g.y, static_cast<int>(g.state), g.anim.c_str(), static_cast<int>(g.leaving),
                   static_cast<int>(g.happiness), g.need.c_str(), g.pathAt, g.path.size(),
-                  g.path.empty() ? -1 : g.path.back().first, g.path.empty() ? -1 : g.path.back().second);
+                  g.path.empty() ? -1 : g.path.back().first, g.path.empty() ? -1 : g.path.back().second, g.hunger,
+                  g.thirst, g.tired, g.bathroom);
       double gSum = 0, aSum = 0;
       int gN = 0;
       for (const Guests::Guest &g : guests.guests())
@@ -278,13 +363,41 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         aSum += m.happiness;
       }
       for (const Fences::Exhibit &e : fences.exhibits())
-        SDL_Log("[LiveScene] exhibit %d '%s' happiness %d suitability %d", e.id, e.name.c_str(), animals.exhibitHappiness(e.id),
-                animals.exhibitSuitability(e.id));
+        SDL_Log("[LiveScene] exhibit %d '%s' happiness %d suitability %d water %.2f purity %.1f", e.id, e.name.c_str(),
+                animals.exhibitHappiness(e.id), animals.exhibitSuitability(e.id), e.water, e.purity);
+      {
+        // (the totals read the same way in the original, its memory: guests'
+        // +0x2b0 hunger, +0x2b8 thirst, +0x2c0 energy, +0x2c8 bathroom, litter
+        // in hand, and the zoo's litter and dung)
+        double hu = 0, th = 0, ti = 0, ba = 0;
+        int n = 0, trash = 0, held = 0;
+        for (const Guests::Guest &g : guests.guests())
+          if (g.x > -999) {
+            hu += g.hunger, th += g.thirst, ti += g.tired, ba += g.bathroom, n++;
+            trash += g.trash ? 1 : 0;
+            for (uint32_t it : g.inventory)
+              held += it ? 1 : 0;
+          }
+        ZooItems &items = world.getItems();
+        const size_t litter = items.ofKind(ZooItems::Kind::Litter).size(),
+                     dung = items.ofKind(ZooItems::Kind::Dung).size(),
+                     food = items.ofKind(ZooItems::Kind::Food).size();
+        double ah = 0, af = 0, aH = 0;
+        for (const Animals::Member &m : animals.members())
+          ah += m.hunger, aH += m.health;
+        (void)af;
+        const size_t na = std::max<size_t>(1, animals.members().size());
+        SDL_Log("[LiveScene] totals date %d/%d cash %.0f guests %d hunger %.1f thirst %.1f tired %.1f bathroom %.1f "
+                "trash-in-hand %d items-held %d litter %zu dung %zu food %zu animal-hunger %.1f animal-health %.1f",
+                sim.month() + 1, sim.dayOfMonth(), sim.cash(), n, n ? hu / n : 0.0, n ? th / n : 0.0, n ? ti / n : 0.0,
+                n ? ba / n : 0.0, trash, held, litter, dung, food, ah / na, aH / na);
+      }
       SDL_Log("[LiveScene] date %d/%d, guests %d happy %.1f on average, animals %zu happy %.1f on average", sim.month() + 1,
               sim.dayOfMonth(), gN, gN ? gSum / gN : 0.0, animals.members().size(),
               animals.members().empty() ? 0.0 : aSum / animals.members().size());
       for (const Staff::Member &m : world.getStaff().members())
-        SDL_Log("[LiveScene] staff %d at %.2f,%.2f", m.id, m.x, m.y);
+        SDL_Log("[LiveScene] staff %d %s at %.2f,%.2f job %d duty %d '%s' visit %d", m.id, m.name.c_str(), m.x, m.y,
+                static_cast<int>(m.job), m.dutyId, m.dutyArg.c_str(), m.visit);
     } else if (cmd == "info") {
       int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1, paths = 0;
       for (int y = 0; y < map.getHeight(); y++)
@@ -298,8 +411,11 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       SDL_Log("[LiveScene] map %d x %d, zoo %d,%d .. %d,%d, entrance %d,%d, %d path tiles, %zu exhibits", map.getWidth(),
               map.getHeight(), x0, y0, x1, y1, ex, ey, paths, fences.exhibits().size());
       for (const Fences::Exhibit &e : fences.exhibits()) {
-        SDL_Log("[LiveScene] exhibit %d '%s' tank %d tiles %zu floor %d water %.2f", e.id, e.name.c_str(),
-                static_cast<int>(e.tank), e.tiles.size(), e.floorHeight, e.water);
+        int bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
+        for (auto [x, y] : e.tiles)
+          bx0 = std::min(bx0, x), by0 = std::min(by0, y), bx1 = std::max(bx1, x), by1 = std::max(by1, y);
+        SDL_Log("[LiveScene] exhibit %d '%s' tank %d tiles %zu (%d,%d .. %d,%d) floor %d water %.2f", e.id,
+                e.name.c_str(), static_cast<int>(e.tank), e.tiles.size(), bx0, by0, bx1, by1, e.floorHeight, e.water);
         std::string walls;
         for (auto [x, y] : e.tiles)
           for (auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
@@ -330,6 +446,94 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         if (const MapTile *t = map.getTile(tx, ty))
           SDL_Log("[LiveScene]   tile %d,%d height %d corners %d/%d/%d/%d path %d", tx, ty, t->height, t->cornerHeight[0],
                   t->cornerHeight[1], t->cornerHeight[2], t->cornerHeight[3], static_cast<int>(map.isPath(tx, ty)));
+    } else if (cmd == "happy") {
+      // (happy: the guests' and animals' average happiness, the guests at
+      // -100, afraid and fleeing - the original's memAvg of +0x2a8)
+      double gSum = 0, aSum = 0;
+      int gN = 0, bottom = 0, afraid = 0, fleeing = 0;
+      for (const Guests::Guest &g : guests.guests())
+        if (g.x > -999) {
+          gSum += g.happiness, gN++;
+          bottom += g.happiness <= -100 ? 1 : 0;
+          afraid += g.sawEscape ? 1 : 0;
+          fleeing += g.state == Guests::State::Fleeing ? 1 : 0;
+        }
+      for (const Animals::Member &m : animals.members())
+        aSum += m.happiness;
+      SDL_Log("[LiveScene] happy guests %d avg %.2f at-100 %d afraid %d fleeing %d animals avg %.2f escaped %d", gN,
+              gN ? gSum / gN : 0.0, bottom, afraid, fleeing,
+              animals.members().empty() ? 0.0 : aSum / animals.members().size(), animals.escapedCount());
+    } else if (cmd == "openfence") {
+      // (openfence <name>: one piece of the fence round the exhibit of the
+      // first animal whose name holds it taken away, as the bulldozer does -
+      // World::removeFence; not its gate)
+      std::string want, where;
+      words >> want >> where;
+      // ("path": the piece whose outside tile is nearest a path, the side
+      // guests walk by)
+      const bool byPath = where == "path";
+      int ex = -1;
+      for (const Animals::Member &m : animals.members())
+        if (m.name.find(want) != std::string::npos && m.exhibit >= 0) {
+          ex = m.exhibit;
+          break;
+        }
+      ok = false;
+      if (const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr; e && byPath) {
+        Fences::Edge best{};
+        int bestD = 1 << 30;
+        for (auto [x, y] : e->tiles)
+          for (const Fences::Edge &edge : {Fences::Edge{true, x, y}, Fences::Edge{true, x, y + 1}, Fences::Edge{false, x, y},
+                                           Fences::Edge{false, x + 1, y}}) {
+            const Fences::Piece *p = fences.at(edge);
+            if (!p || p->gate)
+              continue;
+            const int nx = edge.alongX ? x : (edge.x == x ? x - 1 : x + 1), ny = edge.alongX ? (edge.y == y ? y - 1 : y + 1) : y;
+            if (e->tiles.count({nx, ny}))
+              continue;
+            for (int r = 0; r < 6 && r * r < bestD; r++)
+              for (int dy = -r; dy <= r; dy++)
+                for (int dx = -r; dx <= r; dx++)
+                  if (map.isPath(nx + dx, ny + dy) && dx * dx + dy * dy < bestD) {
+                    bestD = dx * dx + dy * dy;
+                    best = edge;
+                  }
+          }
+        if (bestD < (1 << 30)) {
+          SDL_Log("[LiveScene] openfence %s by the path: %d,%d%s taken away", want.c_str(), best.x, best.y, best.alongX ? "x" : "y");
+          world.removeFence(best);
+          ok = true;
+        }
+      } else if (const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr)
+        for (auto [x, y] : e->tiles) {
+          for (const Fences::Edge &edge : {Fences::Edge{true, x, y}, Fences::Edge{true, x, y + 1}, Fences::Edge{false, x, y},
+                                           Fences::Edge{false, x + 1, y}})
+            if (const Fences::Piece *p = fences.at(edge); p && !p->gate) {
+              const int nx = edge.alongX ? x : (edge.x == x ? x - 1 : x + 1), ny = edge.alongX ? (edge.y == y ? y - 1 : y + 1) : y;
+              if (e->tiles.count({nx, ny}))
+                continue;
+              SDL_Log("[LiveScene] openfence %s: %d,%d%s taken away", want.c_str(), edge.x, edge.y, edge.alongX ? "x" : "y");
+              world.removeFence(edge);
+              ok = true;
+              break;
+            }
+          if (ok)
+            break;
+        }
+    } else if (cmd == "pick") {
+      // (pick vx vy: the window pixel of a tile corner, and the map point
+      // the mouse there and a pixel round it picks)
+      int vx = 0, vy = 0;
+      words >> vx >> vy;
+      int px = 0, py = 0;
+      world.vertexToWindow(vx, vy, px, py);
+      for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+          float wx = 0, wy = 0;
+          world.pick(px + dx, py + dy, wx, wy);
+          SDL_Log("[LiveScene] pick corner %d,%d at %d,%d%+d%+d -> %.4f,%.4f tile %d,%d", vx, vy, px, py, dx, dy, wx,
+                  wy, static_cast<int>(std::floor(wx)), static_cast<int>(std::floor(wy)));
+        }
     } else if (cmd == "fences") {
       int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
       words >> x0 >> y0 >> x1 >> y1;
@@ -337,8 +541,27 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         for (int x = x0; x <= x1; x++)
           for (const Fences::Edge &e : {Fences::Edge{false, x, y}, Fences::Edge{true, x, y}})
             if (const Fences::Piece *p = fences.at(e))
-              SDL_Log("[LiveScene] fence %s at %d,%d%s gate %d", fences.types()[p->type].key.c_str(), e.x, e.y,
-                      e.alongX ? "x" : "y", static_cast<int>(p->gate));
+              SDL_Log("[LiveScene] fence %s at %d,%d%s gate %d owner %d,%d side %d", fences.types()[p->type].key.c_str(),
+                      e.x, e.y, e.alongX ? "x" : "y", static_cast<int>(p->gate), p->ownerX, p->ownerY, p->facing);
+    } else if (cmd == "readback") {
+      // (readback <file>: a saved zoo's original part read as the original
+      // reads it - each animal's stored happiness and needs)
+      std::string file;
+      words >> file;
+      std::ifstream f(file, std::ios::binary);
+      std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      AssetBuffer buf;
+      buf.data = bytes.data();
+      buf.size = bytes.size();
+      ZooReader z;
+      ok = !bytes.empty() && z.load(buf);
+      if (ok)
+        for (const ZooReader::ZooObject &o : z.getObjects())
+          if (o.className == "animals")
+            SDL_Log("[LiveScene] readback %s id %u happy %d hunger %d health %d energy %d checks %d %d %d %d %d %d %d",
+                    o.typeName.c_str(), o.id, o.animal.happiness, o.animal.hunger, o.animal.health, o.animal.energy,
+                    o.animal.checks[0], o.animal.checks[1], o.animal.checks[2], o.animal.checks[3], o.animal.checks[4],
+                    o.animal.checks[5], o.animal.checks[6]);
     } else if (cmd == "save") {
       std::string file;
       words >> file;

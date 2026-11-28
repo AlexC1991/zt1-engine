@@ -37,7 +37,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x5A543153; // "S1TZ"
 constexpr uint32_t kMapMagic = 0x504D3153; // "S1MP": a map design (saveMap)
-constexpr uint32_t kVersion = 27; // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
+constexpr uint32_t kVersion = 28; // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
 
 // A little binary writer and reader: numbers as they are, strings with
 // their length, vectors with their count
@@ -450,6 +450,9 @@ bool SaveGame::loadOriginal(World &world, ZooSim &sim, UiGameScreen &hud) {
     info.admission = z.getAdmission();
     info.cash = static_cast<long>(sim.money);
     hud.setZooInfo(info);
+    // (its content filter: loadZoo 0x453162 -> ui_buya_4f06a5, a value not
+    // one of the four All)
+    hud.setFilter(15, z.contentFilter <= 3 ? static_cast<int>(z.contentFilter) : 0);
   }
   return true;
 }
@@ -545,13 +548,17 @@ bool SaveGame::loadOriginalWorld(World &world) {
       auto word=[&](size_t at){uint32_t n=0;if(record.commonEnd+at+4<=record.payload.size())std::memcpy(&n,p+at,4);return n;};
       const size_t tail=20+size_t(word(16))*8;
       if(tail+28>record.payload.size()-record.commonEnd)break;
-      object.visitorsTotal=int(word(4));object.income=word(8);
+      // (its takings +0x1a0 and upkeep +0x1b0 are floats - ZTBuilding::save
+      // 0x477147, added to with fadd at 0x42d903 and 0x4842e7; read as whole
+      // numbers they came out in the millions)
+      auto real=[&](size_t at){float f=0;if(record.commonEnd+at+4<=record.payload.size())std::memcpy(&f,p+at,4);return double(f);};
+      object.visitorsTotal=int(word(4));object.income=real(8);
       std::memcpy(&object.price,p+12,4);object.fill=int(word(tail));
       // (visitors: +0x198 this month - a guest going in adds one to it and
       // to +0x190, 0x42ce0a - and +0x194 last month, rollMonthlyCounters
       // 0x4842b7 moving the one into the other; saved +0x194 then +0x198)
       object.visitorsLast=int(word(tail+12));object.visitorsNow=int(word(tail+16));
-      if(z.getVersion()>=68)object.upkeep=word(tail+28);
+      if(z.getVersion()>=68)object.upkeep=real(tail+28);
       // (its opening time, ZTBuilding +0x180: a FILETIME, saved by
       // ZTBuilding::save 0x477147 after +0x198)
       uint64_t opened=0;std::memcpy(&opened,p+tail+20,8);
@@ -625,6 +632,24 @@ bool SaveGame::loadOriginalWorld(World &world) {
     ex.name = hab->name;
     ex.named = true;
     named++;
+    // Its books (habitat +0xfc..+0x110, worldLoadHabitats 0x5939fb):
+    // donations and upkeep, this month, last month, all told - floats
+    {
+      double *books[6] = {&ex.donationsNow, &ex.donationsLast, &ex.donationsTotal,
+                          &ex.upkeepNow,    &ex.upkeepLast,    &ex.upkeepTotal};
+      for (int k = 0; k < 6; k++) {
+        float f = 0;
+        std::memcpy(&f, &hab->stats[k], 4);
+        *books[k] = std::isfinite(f) ? f : 0.0;
+      }
+    }
+    // Its built date (+0x120) and guests' viewing time (+0x128, 100 ns), the
+    // two halves of its popularity (exhibitPopularity 0x468732) - a built
+    // date of 0 (never set) left to the first sighting as before
+    if (hab->built) {
+      ex.builtAt = world.guests.clock - originalElapsed(z, hab->built);
+      ex.viewed = double(hab->viewed) / 10000000.0 / 86400.0 * ZooSim::kSecondsPerDay;
+    }
     if (ex.tank) {
       // The floor as the save has it; the ground round it; its walls and
       // water (in half steps over the floor: 5 and 4 is a new tank's)
@@ -652,6 +677,33 @@ bool SaveGame::loadOriginalWorld(World &world) {
       ex.filling = true;
       ex.level = -1e9f;
     }
+  }
+  // Listed in the order the original lists them once loaded: each habitat
+  // goes onto the end of its list as the fence record shutting it off is
+  // laid, in the file's order (fencePieceLaidSplit 0x44ce67, habitatListAdd
+  // 0x44c7b2) - by the last-laid piece round it (Piece::order, the file's)
+  {
+    std::map<int, long> closedAt;
+    for (const Fences::Exhibit &ex : f.exhibitList) {
+      long last = -1;
+      for (auto [x, y] : ex.tiles) {
+        const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (auto &dd : d) {
+          const int nx = x + dd[0], ny = y + dd[1];
+          if (ex.tiles.count({nx, ny}))
+            continue;
+          const Fences::Edge e = nx != x ? Fences::Edge{false, std::max(x, nx), y} : Fences::Edge{true, x, std::max(y, ny)};
+          if (const Fences::Piece *p = f.at(e))
+            last = std::max(last, p->order);
+        }
+      }
+      closedAt[ex.id] = last;
+    }
+    std::stable_sort(f.exhibitList.begin(), f.exhibitList.end(), [&](const Fences::Exhibit &a, const Fences::Exhibit &b) {
+      if (a.pocket != b.pocket)
+        return !a.pocket;
+      return closedAt[a.id] < closedAt[b.id];
+    });
   }
   const int filterMisses = restoreOriginalFilters(z, f, map);
   // Food and dung down where they lie, with what's left of them
@@ -1783,6 +1835,8 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
       for (double *v : {&x.donationsNow, &x.donationsLast, &x.donationsTotal, &x.upkeepNow, &x.upkeepLast,
                         &x.upkeepTotal, &x.viewed, &x.builtAt})
         i.get(*v);
+    if (x.builtAt == -1) // (ours: -1 was "not yet seen" before NaN)
+      x.builtAt = std::numeric_limits<double>::quiet_NaN();
     for (uint32_t t = i.count(); t > 0 && !i.bad; t--) {
       int tx = i.raw<int>(), ty = i.raw<int>();
       x.tiles.insert({tx, ty});
@@ -1799,6 +1853,7 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
     f.exhibitList.push_back(x);
   }
   i.get(f.made);
+  f.nameCounter = 1; // (loaded: 1 again - zoo.exe worldLoad, 0x44e9f9's counter)
   i.get(f.placed);
   i.get(f.filtersMade);
   f.filterList.clear();
@@ -1998,6 +2053,7 @@ bool SaveGame::save(const std::string &path, World &world, ZooSim &sim, UiGameSc
                       m.preyCheck, m.huntCheck}) o.raw(value);
     o.raw(m.swimZ); o.raw(m.swimTo);
     for (int value : {m.mate, m.mother, m.father, m.matePick, m.eaten ? 1 : 0}) o.raw(value);
+    o.raw(m.zapCheck);
   }
   o.raw(an.nextId);
   o.raw(static_cast<uint32_t>(an.counts.size()));
@@ -2370,6 +2426,8 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
       for (int *value : {&m.mate, &m.mother, &m.father, &m.matePick, &eaten}) i.get(*value);
       m.eaten = eaten != 0;
     }
+    if (version >= 28)
+      i.get(m.zapCheck);
     m.exhibit = f.exhibitAt(static_cast<int>(m.x), static_cast<int>(m.y));
     m.food = 100 - m.hunger;
     if (m.type >= 0) {
@@ -2782,18 +2840,23 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       // Saved original customers are no longer performing those original jobs.
       post.erase(post.begin()+20,post.begin()+20+users*8);
       auto put=[&](size_t at,const auto &value){if(at+sizeof value<=post.size())std::memcpy(post.data()+at,&value,sizeof value);};
-      const uint32_t previousIncome=word(8);
-      const auto income=uint32_t(std::max(0.0,object.income));
+      // (takings +0x1a0, last month's +0x1a4, this month's +0x1a8 and upkeep
+      // +0x1b0 are floats: ZTBuilding::save 0x477147, rollMonthlyCounters
+      // 0x4842b7. What ours took in since the record was made goes on this
+      // month's too, as a sale adds to both - 0x42d903)
+      auto real=[&](size_t at){float f=0;if(at+4<=post.size())std::memcpy(&f,post.data()+at,4);return double(f);};
+      const double previousIncome=real(8);
+      const float income=float(std::max(0.0,object.income));
       put(0,uint32_t(0));put(4,uint32_t(object.visitorsTotal));put(8,income);
       // (a building without a price of its own - no cDefaultCost - has
       // economy.cfg's cBuildingUseCostDefault: ZTBuildingType::setDefaults
       // 0x4c042c, then ZTBuilding::setup 0x450f17 copies it to +0x1ac)
       put(12,float(object.price>=0?object.price:Original::economy().buildingUseCostDefault));
       put(16,uint32_t(0));put(20,uint32_t(std::max(0,object.fill)));
-      put(24,uint32_t(int64_t(word(24))+int64_t(income)-previousIncome));
+      put(28,float(std::max(0.0,real(28)+double(income)-previousIncome)));
       // (+0x194 last month's visitors, +0x198 this month's: 0x4842b7)
       put(32,uint32_t(object.visitorsLast));put(36,uint32_t(object.visitorsNow));
-      if(z.version>=68)put(48,uint32_t(std::max(0.0,object.upkeep)));
+      if(z.version>=68)put(48,float(std::max(0.0,object.upkeep)));
       // (its opening time, ZTBuilding +0x180 - ZTBuilding::save 0x477147:
       // a FILETIME after +0x198; the months open count from it, 0x488446)
       {
@@ -2828,6 +2891,27 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   // Lunar's glass; without the wall the original finds no zoo, 0x5947c3)
   std::vector<std::pair<Fences::Edge,Fences::Piece>> boundary(world.fences.edges.begin(),world.fences.edges.end());
   for(const auto &[edge,p]:world.fences.wallBehind)boundary.push_back({edge,p});
+  // (in the order our exhibits are listed: loading, the original lays the
+  // records in turn and a habitat goes onto the end of its list when the
+  // piece shutting it off is laid - fencePieceLaidSplit 0x44ce67,
+  // habitatListAdd 0x44c7b2. So the zoo's own walls first, then the loose
+  // fences, then each exhibit's pieces in our list's order, a piece two
+  // share with the first of them, a zoo wall round one with it. measured:
+  // in the map's order the Lab's Play original listed our every-item zoo's
+  // tanks along the map's rows; with every zoo wall first, its zoowall,
+  // dwall and aqwall exhibits first)
+  {
+    std::map<int,int> listed;
+    for(const auto &ex:world.fences.exhibitList)if(!ex.pocket&&!ex.tiles.empty())listed.emplace(ex.id,int(listed.size()));
+    auto group=[&](const Fences::Edge &edge,const Fences::Piece &p) {
+      int first=-1;
+      for(auto [x,y]:{edge.alongX?std::pair{edge.x,edge.y-1}:std::pair{edge.x-1,edge.y},std::pair{edge.x,edge.y}})
+        if(auto it=listed.find(world.fences.exhibitAt(x,y));it!=listed.end()&&(first<0||it->second<first))first=it->second;
+      if(first<0&&p.type>=0&&p.type<int(world.fences.typeList.size())&&world.fences.typeList[p.type].zooWall)return -2;
+      return first;
+    };
+    std::stable_sort(boundary.begin(),boundary.end(),[&](const auto &a,const auto &b){return group(a.first,a.second)<group(b.first,b.second);});
+  }
   for(const auto &[edge,p]:boundary) {
     if(p.type<0 || p.type>=int(world.fences.typeList.size()))continue;
     const FenceType *baseType=&world.fences.typeList[p.type];
@@ -3128,6 +3212,31 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       }
       break;
     }
+    // (its books, habitat +0xfc..+0x110 as worldLoadHabitats 0x5939fb puts
+    // the nine statistics back: donations this month, last month, all told
+    // (guestBookDonation 0x42ec49 adds floats to +0xfc and +0x104), then
+    // upkeep the same (Job2_PutDownFood 0x48f77f, Job4_HealAnimal 0x470356
+    // add to +0x108); the last three, whatever the zoo was loaded with -
+    // measured: the Lab's Play original read $0.00 upkeep for an exhibit of
+    // ours that had spent $229, 11-22)
+    {
+      const double books[6]={ex.donationsNow,ex.donationsLast,ex.donationsTotal,ex.upkeepNow,ex.upkeepLast,ex.upkeepTotal};
+      for(int k=0;k<6;++k){const float f=float(books[k]);std::memcpy(&h.stats[k],&f,4);}
+    }
+    // (its built date, habitat +0x120, and guests' viewing time, +0x128 in
+    // 100 ns: exhibitPopularity 0x468732 divides the one by the time since
+    // the other, and Show Finances' months in operation count from the built
+    // date, showFinancesFill 0x4740fd. measured: left at 0 - the year 1601 -
+    // the Lab's Play original showed a show tank of ours 4,870 months old;
+    // a show tank's from the day its show began, as ours counts its months)
+    {
+      const auto *show=ex.show?world.shows.show(ex.id):nullptr;
+      if(show&&show->openedDay>=0)
+        h.built=uint64_t(double(Original::fileTime2001)+show->openedDay*double(Original::fileTimeDay));
+      else if(ex.builtKnown())h.built=dateTime(world.guests.clock-ex.builtAt);
+      else if(!h.built)h.built=dateTime(0);
+      h.viewed=uint64_t(std::max(0.0,ex.viewed)/ZooSim::kSecondsPerDay*86400.0*10000000.0);
+    }
     h.tankHeight=ex.wallSub;h.waterLevel=int(std::lround(ex.water*std::max(0,ex.wallSub-1)));
     h.salt=ex.salt;h.filling=ex.filling;h.purity=int(ex.purity);
     if(ex.show) {
@@ -3166,7 +3275,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       if(species) {
         record.raw(int32_t(species));record.raw(script);record.raw(uint16_t(0xffff));
         record.raw(float(show?show->admission:world.shows.settings.admission));
-        for(int k=0;k<6;++k)record.raw(uint32_t(0));record.raw(dateTime(0));
+        for(int k=0;k<6;++k)record.raw(uint32_t(0));record.raw(h.built); // (its date, +0x40: 0x474d1f's divisor counts from it)
       }
       if(z.version>=97){record.raw(uint32_t(0));record.raw(nextStart);record.raw(uint16_t(showId));}
       if(z.version>=105)for(int k=0;k<3;++k)record.raw(uint32_t(0));
@@ -3188,7 +3297,8 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     z.replacementShows.assign(showDefinitions.b.begin(),showDefinitions.b.end());
   }
   z.nextUnitId=next;z.cash=float(sim.money);z.rating=uint32_t(std::clamp(sim.zooRating,0.0,100.0));
-  z.admission=hud.zooInfo().admission;z.marketing=hud.marketingLevel;
+  z.admission=hud.zooInfo().admission;
+  z.contentFilter=uint32_t(hud.contentFilter()); // (saveZooDialog 0x476e19: the filter, 0x638d4c)z.marketing=hud.marketingLevel;
   z.worldClock=world.ambient.worldClock(); // (the flyers' spawn clock: worldSave 0x47704c)
   z.guestPathCost=world.guests.nonPathCost; // (ZTGuest::clearGoal 0x422763: cNonPathCost)
   auto researchValue=[&](int kind,int id,uint32_t value) {

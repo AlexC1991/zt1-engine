@@ -54,6 +54,8 @@ public:
     this->radio_group = group;
     this->toggled_on = (this->state_flags & 8) != 0;
   }
+  // (its radio set, in the layout's order; none: null)
+  const std::vector<UiButton *> *radioGroup() const { return this->radio_group.get(); }
   // Turns this choice on and the rest of its radio set off
   void choose() {
     if (this->radio_group)
@@ -129,6 +131,7 @@ private:
   bool selected = false;
   bool selected_updated = false;
   bool has_select_color = false;
+  bool text_grey = false; // its words drawn in graycolor (greyed out)
   bool transparent = false;
   SDL_Rect dest_rect = {0, 0, 0, 0};
   SDL_Rect shadow_rect = {0, 0, 0, 0};

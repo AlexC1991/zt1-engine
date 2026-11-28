@@ -16,12 +16,14 @@
 #include "SessionVolume.hpp"
 
 namespace {
-std::atomic<bool> g_active{false}, g_quit{false}, g_hidden{true}, g_snap{false};
+std::atomic<bool> g_active{false}, g_quit{false}, g_hidden{true}, g_snap{false}, g_elements{false};
 std::atomic<bool> g_heldKeys[SDL_SCANCODE_COUNT]{};
 std::atomic<bool> g_pressed{false}; // (press / release: a drag's button held)
 // (shot <file>: set by the listening thread, taken by the game's)
 std::mutex g_shotLock;
 std::string g_shotPath;
+// (feature <name> on|off: set by the listening thread, taken by the game's)
+std::string g_featureLine; // (several waiting: one a line)
 HWND g_child = nullptr, g_owner = nullptr;
 SDL_Window *g_window = nullptr;
 
@@ -237,6 +239,8 @@ bool command(const char *line) {
     SDL_PushEvent(&b);
   } else if (std::strncmp(line, "snap", 4) == 0) {
     g_snap = true;
+  } else if (std::strncmp(line, "elements", 8) == 0) {
+    g_elements = true;
   } else if (std::strncmp(line, "shot ", 5) == 0) {
     std::string path = line + 5;
     while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' '))
@@ -245,6 +249,14 @@ bool command(const char *line) {
     g_shotPath = path;
   } else if (std::strncmp(line, "dialog", 6) == 0) {
     dialogCommand(line + 6);
+  } else if (std::strncmp(line, "feature ", 8) == 0) {
+    // (ours: an addition switched on or off for this run only - not saved -
+    // so a test in Play runs as the original whatever the player's switches)
+    std::string what = line + 8;
+    while (!what.empty() && (what.back() == '\n' || what.back() == '\r' || what.back() == ' '))
+      what.pop_back();
+    std::lock_guard<std::mutex> hold(g_shotLock);
+    g_featureLine += (g_featureLine.empty() ? "" : "\n") + what;
   } else if (char key[32] = {}; std::sscanf(line, "hold %31s %d", key, &x) == 2) {
     holdKey(key, x);
   } else if (std::strncmp(line, "focus", 5) == 0) {
@@ -352,6 +364,15 @@ const bool *keyboardState() {
   return combined;
 }
 bool snapAsked() { return g_snap.exchange(false); }
+bool elementsAsked() { return g_elements.exchange(false); }
+std::string featureAsked() {
+  std::lock_guard<std::mutex> hold(g_shotLock);
+  std::string line;
+  const size_t nl = g_featureLine.find('\n');
+  line = g_featureLine.substr(0, nl);
+  g_featureLine = nl == std::string::npos ? std::string() : g_featureLine.substr(nl + 1);
+  return line;
+}
 std::string shotAsked() {
   std::lock_guard<std::mutex> hold(g_shotLock);
   std::string path;

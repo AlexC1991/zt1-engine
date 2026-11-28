@@ -53,8 +53,11 @@ UiListBox::UiListBox(IniReader* ini_reader, ResourceManager* resource_manager, s
     this->line_height = resource_manager->getFontLineHeight(font_id, font_size_id);
     // Lists with mini icons (the exhibit list's tank icons, 30 x 30) have
     // rows tall enough for them (measured: 30 px with its frame)
+    // - or the layout's miniconheight when it gives one: measured 11-22, the
+    // original's scenario list rows 32 px apart (scenario.lyt 32), its
+    // Animal List's 30 (mulanim.lyt 30)
     if (this->minicon_width >= 30 && !this->toggle_select) {
-        this->item_height = std::max(this->item_height, 30);
+        this->item_height = std::max(this->item_height, this->minicon_height > 0 ? this->minicon_height : 30);
         this->visible_items = std::max(1, (dy - border * 2) / item_height);
     }
     if (this->toggle_select)
@@ -276,6 +279,8 @@ UiAction UiListBox::handleInputs(std::vector<Input>& inputs) {
             if (this->isDisabled())
                 continue;
             int clicked = getItemAtPoint(mx, my);
+            if (clicked >= 0 && items[clicked].disabled)
+                clicked = -1;
             if (clicked >= 0 && clickObserver)
                 clickObserver(this->getId());
             if (toggle_select && clicked >= 0) {
@@ -421,8 +426,12 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
         if (item_index == selected_index) {
             bg = &selectbackcolor;
             fg = &selectcolor;
+            // (a see-through list's selected row: its border only, no
+            // selectbackcolor fill - measured 11-22, the Lab's Play
+            // original: the Exhibit/Show and Staff lists' picked rows the
+            // panel's own colour inside, 46,59,48, ours were filled tan)
             SDL_SetRenderDrawColor(renderer, bg->r, bg->g, bg->b, 255);
-            if (art) ZT_RenderFillRect(renderer, &item_rect);
+            if (art && !transparent) ZT_RenderFillRect(renderer, &item_rect);
             SDL_SetRenderDrawColor(renderer, 255, 217, 90, 255);
             if (art) ZT_RenderDrawRect(renderer, &item_rect);
         }
@@ -492,7 +501,9 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
         } else if (!item.text.empty()) {
             std::string label = item.text;
             SDL_Color color = item.hasColor && item_index != selected_index ? item.color : *fg;
-            SDL_Texture* text_texture = resource_manager->getStringTexture(renderer,font_id,label,color,font_size_id);
+            if (item.disabled)
+                color = SDL_Color{128, 128, 128, 255};
+            SDL_Texture* text_texture = resource_manager->getStringTexture(renderer,font_id,label,color,font_size_id,!item.disabled);
 
             // (ours: the right-edge text first, whole; the rest is left for the row's text)
             int right_w = 0;
@@ -511,6 +522,38 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 int tex_w, tex_h;
                 resource_manager->getTextSize(text_texture, &tex_w, &tex_h);
                 int available = std::max(0,item_rect.w-text_x_offset-2-right_w);
+                // A name too long for the row goes onto two lines, broken at
+                // a space, as the original draws it (measured: the Lab's Play
+                // original, Staff List, "Maintenance Worker 1" over two
+                // lines in its row, 11-22); only one too long even so is cut
+                // short with "..."
+                if (tex_w > available && !centered) {
+                    SDL_Texture *first = nullptr, *second = nullptr;
+                    int fw = 0, fh = 0, sw = 0, sh = 0;
+                    for (size_t cut = label.rfind(' '); cut != std::string::npos && cut > 0;
+                         cut = label.rfind(' ', cut - 1)) {
+                        first = resource_manager->getStringTexture(renderer, font_id, label.substr(0, cut), color, font_size_id);
+                        second = resource_manager->getStringTexture(renderer, font_id, label.substr(cut + 1), color, font_size_id);
+                        if (!first || !second)
+                            break;
+                        resource_manager->getTextSize(first, &fw, &fh);
+                        resource_manager->getTextSize(second, &sw, &sh);
+                        if (fw <= available && sw <= available)
+                            break;
+                        first = second = nullptr;
+                    }
+                    if (first && second && fh + sh <= item_height + 4) {
+                        const int top = item_rect.y + (item_height - fh - sh) / 2;
+                        SDL_Rect r1 = {item_rect.x + text_x_offset, top, fw, fh};
+                        SDL_Rect r2 = {item_rect.x + text_x_offset, top + fh, sw, sh};
+                        if (RenderSettings::drawsUiText()) {
+                            ZT_RenderCopy(renderer, first, nullptr, &r1);
+                            ZT_RenderCopy(renderer, second, nullptr, &r2);
+                        }
+                        item_y += item_height;
+                        continue;
+                    }
+                }
                 if (tex_w > available) {
                     // Keep native-resolution glyphs. Shrinking the destination
                     // rectangle squeezed long show names into blurry lettering.
@@ -519,7 +562,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                         size_t end=label.size()-1;
                         while(end>0 && (static_cast<unsigned char>(label[end])&0xc0)==0x80)--end;
                         label.resize(end);
-                        text_texture=resource_manager->getStringTexture(renderer,font_id,label+"...",color,font_size_id);
+                        text_texture=resource_manager->getStringTexture(renderer,font_id,label+"...",color,font_size_id,!item.disabled);
                         if(text_texture)resource_manager->getTextSize(text_texture,&tex_w,&tex_h);
                     } while(text_texture && tex_w>available);
                 }

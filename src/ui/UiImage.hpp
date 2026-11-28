@@ -63,6 +63,7 @@ private:
   bool is_file = false;
   std::string zt1_raw_path = "";
   std::string zt1_pal_path = "";
+  int zt1_anchor_x = -100000, zt1_anchor_y = -100000; // the picture's frame anchor (unset: none)
 };
 
 #endif // UI_IMAGE_HPP

@@ -1,6 +1,7 @@
 #include "UiGameScreen.hpp"
 #include "../Shows.hpp"
 #include "../Fences.hpp"
+#include "../Features.hpp"
 #include "../Utils.hpp"
 #include "UiLayout.hpp"
 #include "UiButton.hpp"
@@ -79,11 +80,12 @@ void UiGameScreen::setupShows() {
   z->syncTabs();
 }
 
-void UiGameScreen::showShow(int id) {
+void UiGameScreen::showShow(int id, bool beside) {
   if(!shows || !showPanelLayout)return;
   shows->refresh();if(!shows->show(id))return;
   shownShow=id;showListSignature.clear();
-  showPanel(0,"");setPanelOpen(41,true);
+  if(!beside)showPanel(0,"");
+  setPanelOpen(41,true);
   if(auto *b=dynamic_cast<UiButton*>(showPanelLayout->getElementById(11126)))b->choose();
   showPanelLayout->syncTabs();
   for(int sub:{44,45})if(auto *e=showPanelLayout->getElementById(sub))e->setHidden(true);
@@ -92,6 +94,18 @@ void UiGameScreen::showShow(int id) {
   // 0x2b6b, before filling them; show1_Panel_show 0x4746a2 turns the four
   // buttons off and hides the frequency list)
   for(int id:{11111,11115})if(auto *l=dynamic_cast<UiListBox*>(showPanelLayout->getElementById(id)))l->setSelectedIndex(-1);
+  // (no species of its own among those its home tanks offer: the first
+  // offered, as the Species list opens on row 0 - zoo.exe 0x473978, none
+  // matched (0x64e810 -1) then 0, and 0x474ced takes it. measured 11-25,
+  // the Lab's Play original, Marine Mania tutorial 2: the new Show Tank 1
+  // opened on Orca; ours had none, "No adult show animal...")
+  if(auto *s=shows->show(id)) {
+    auto choices=shows->species(id);
+    // (only a show with no species yet: one whose species is gone from its
+    // home tanks keeps it and its script - not measured)
+    if(!choices.empty() && s->species.empty())
+      shows->selectSpecies(id,choices.front());
+  }
   refreshShow();
 }
 
@@ -127,7 +141,10 @@ void UiGameScreen::refreshShow() {
   };
   if(auto *ex=fences?fences->exhibit(shownShow):nullptr)text(11102,ex->name);
   text(11104,showMoney(std::lround(s->admission*100)));
-  text(11120,std::to_string(shows->benefit(shownShow)));
+  // (zoo.exe ui_show1_474826: the sum as a number, over 0 with a "+" in
+  // front, 0x64e80c - measured 11-22, the Lab's Play original: "+18", ours
+  // "18")
+  {const int benefit=shows->benefit(shownShow);text(11120,(benefit>0?"+":"")+std::to_string(benefit));}
   // (the species picked on its button, 11123; with none, nothing on it -
   // show.lyt gives it no text, and only a pick sets one: zoo.exe
   // showspec_list_click 0x6158a0, its name by the type's name id, +0x1c)
@@ -142,6 +159,10 @@ void UiGameScreen::refreshShow() {
   else if(s->phase==Shows::Phase::Performing)status="Show in progress.";
   else if(s->phase==Shows::Phase::Returning)status="Returning performers to their home tank.";
   else if(s->frequency<0)status="Shows disabled (Never).";
+  // (addition, showstatus: the original's Show Script has no such line -
+  // measured 11-22, the Lab's Play original: a new show tank's script
+  // window empty under its lists, ours "No home tank with a portal...")
+  if(!Features::showStatus)status.clear();
   if(auto *t=dynamic_cast<UiText*>(z->getElementById(71100)))
     if(t->getText()!=status)t->setMessage(status);
   bool active=s->phase!=Shows::Phase::Waiting;
@@ -156,6 +177,18 @@ void UiGameScreen::refreshShow() {
   for(int id:{11111,11115,11104})if(auto *e=z->getElementById(id))e->setDisabled(never);
   if(auto *b=button(11105))b->setDisabled(never || s->admission>=shows->settings.admissionMax);
   if(auto *b=button(11106))b->setDisabled(never || s->admission<=shows->settings.admissionMin);
+  // No species picked: the admission $0.00 and both arrows off (zoo.exe
+  // showAdmissionArrows 0x468865, no species 0x63e450: 0 to 11104, 11105
+  // and 11106 off - the admission is the species' entry's, 0x474f67). No
+  // tricks in the show: the frequency off (ui_show1_474826, Tricks in Show
+  // counted: none, 0x2b64 off, else on). Measured 11-22, the Lab's Play
+  // original: a show tank with no linked home tank, $0.00, Frequent greyed
+  // and Select Species still lit (its list empty); ours $5.50, Frequent on
+  if(s->species.empty()) {
+    text(11104,showMoney(0));
+    for(int id:{11105,11106})if(auto *b=button(id))b->setDisabled(true);
+  }
+  if(auto *b=button(11108))b->setDisabled(s->script.empty());
   std::string signature=s->species+"|";
   for(const auto &file:choices)signature+=file+";";
   for(const auto &key:s->script)signature+=key+",";
@@ -169,7 +202,11 @@ void UiGameScreen::refreshShow() {
       std::string selected=l->getSelectedData();l->clear();int row=0;
       for(const auto &t:shows->tricks(s->species))if(t.visible) {
         std::string why=shows->unavailable(shownShow,s->species,t);
-        l->addItem(t.name+(why.empty()?"":" (unavailable)"),t.key,t.icon);
+        // (the original greys a trick it can't do and adds no words -
+        // measured 11-25, the Lab's Play original, Marine Mania tutorial 2:
+        // "Play with Ball" greyed alone; the "(unavailable)" is ours, with
+        // the status line: Features::showStatus)
+        l->addItem(t.name+(why.empty() || !Features::showStatus?"":" (unavailable)"),t.key,t.icon);
         if(!why.empty())l->setItemColor(row,{144,144,144,255});
         if(t.key==selected)l->setSelectedIndex(row);++row;
       }

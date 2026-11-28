@@ -29,6 +29,9 @@ struct ListBoxItem {
     // ours: text kept whole at the row's right edge (a size); the row's own
     // text is shortened with "..." to leave room for it
     std::string right;
+    // greyed: drawn in the list's grey (128,128,128 - measured 11-22, the
+    // original's content filter in Tutorial 1) and not picked by a click
+    bool disabled = false;
 };
 
 class Animation;
@@ -69,6 +72,7 @@ public:
     std::string getSelectedData() const;
     std::string getSelectedText() const;
     size_t getItemCount() const { return items.size(); }
+    void setItemDisabled(size_t i, bool off) { if (i < items.size()) items[i].disabled = off; }
     // A row's height, as the layout counts it
     int getRowHeight() const { return item_height; }
 

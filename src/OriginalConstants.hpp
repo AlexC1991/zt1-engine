@@ -26,6 +26,10 @@ inline constexpr int bulldozeClickPixels = 16;
 // Zoo Status, while open, is redone every 10000 ms (zoo.exe 0x401644:
 // 0x643670 = the time + 10000)
 inline constexpr uint64_t zooStatusRefreshMs = 10000;
+// A notice shown without holding the game (an escape's) closes itself after
+// 10000 ms (zoo.exe UI manager +0x2c, set at 0x539c0e; counted down by the UI
+// tick 0x41a16b, hidden at 0x4a1106)
+inline constexpr uint32_t uiNoticeTimeoutMs = 10000;
 // A path laid on a lake tile paints it this terrain type first (zoo.exe
 // placeObject 0x4d9088 at 0x5cdd85: the terrain list's entry 3, +0x90 - the
 // list is by type: measured 2026-11-17 in the running original,

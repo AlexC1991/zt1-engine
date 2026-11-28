@@ -41,6 +41,9 @@ class World {
   friend class SaveGame; // (saving and loading a game)
   friend class Shows; // Shared marine-show tasks use the normal routes and animation queues.
   friend std::string runParityChecks(class World &, class ResourceManager *); // (bulldozing rubble, #210)
+  // (ZT_LIVE_SCENE's openfence: a fence piece bulldozed as the player does)
+  friend int runLiveScene(class World &, class ZooSim &, const std::string &, const std::function<void(const char *)> &,
+                          const std::function<bool(const std::string &)> &, const std::function<void(float)> &);
 public:
     // The fence piece drawn at a window point
     bool pickFence(int x, int y, Fences::Edge &e);
@@ -206,6 +209,8 @@ public:
     // the DRT base
     void setStaffTool(int type, int facing = 0);
     int getStaffTool() const { return staffTool; }
+    // (an animal where a unit would be put down: zoo.exe 0x427360)
+    bool animalInTheWay(float x, float y) const;
     Staff &getStaff() { return staff; }
     // The object being placed fits but costs more than the cash: shown red
     // (zoo.exe 0x5ce19f; the checks)
@@ -648,10 +653,12 @@ private:
     bool dragMoved = false;
     FenceMode fenceMode = FenceMode::Bend;
     int firstAxis = -1; // the way the drag started: 0 along x, 1 along y
-    // (fencemodes off) the grid points the cursor has gone through, as the
-    // original's fence follows the mouse
-    std::vector<std::pair<int, int>> followPath;
     void layDrag(int vx, int vy);
+    // (fencemodes off) the original's drag (zoo.exe 0x48e56c): the tile
+    // pressed (the zoo view's +0x3c4) and the side of it (+0x35c: 0 top,
+    // 2 right, 4 bottom, 6 left)
+    int pressTileX = 0, pressTileY = 0, pressSide = 0;
+    void layOriginalDrag(int x64, int y64);
     // The tile under the cursor, outlined while laying fence (green: fence
     // can go there; red: outside the zoo or water)
     int hoverTileX = -1, hoverTileY = -1;

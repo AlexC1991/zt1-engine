@@ -142,51 +142,29 @@ ScenarioManager::~ScenarioManager() {
   freeform_maps.clear();
 }
 
+// zoo.exe 0x52428d (ZTScenarioMgr's constructor): every scenar*.cfg the
+// resources hold (0x4b41f2, "scenar" + .cfg, a name of 12 letters or less,
+// in name order) - scenario.cfg, scenarj (Dinosaur Digs), scenark (Marine
+// Mania), scenarl and the updates' scenar01..03, scenar40..42 - each
+// section a list entry by its name, a later file's taking it over; one with
+// expansion= only when those expansions are in (DAT_0063858c & it == it).
+// measured 11-22: the Lab's Play original lists Holiday Tree Farm, Surf
+// and Turf, Arctic and Beach Resort Zoo, which ours (scenario, scenarj,
+// scenark only) left out
 void ScenarioManager::loadScenarios() {
-  // Base Game
-  SDL_Log("Loading scenarios from scenario.cfg...");
-  IniReader *reader = resource_manager->getIniReader("scenario.cfg");
-  if (reader) {
-    parseScenarioConfig(reader);
+  const Expansion e = Utils::getExpansion();
+  const int have = (e == Expansion::DINOSAUR_DIGS || e == Expansion::ALL ? 1 : 0) |
+                   (e == Expansion::MARINE_MANIA || e == Expansion::ALL ? 2 : 0);
+  for (const std::string &file : resource_manager->listResources("scenar", ".cfg")) {
+    if (file.size() > 12 || file.find('/') != std::string::npos)
+      continue;
+    IniReader *reader = resource_manager->getIniReader(file);
+    if (!reader)
+      continue;
+    SDL_Log("Loading scenarios from %s", file.c_str());
+    parseScenarioConfig(reader, have);
     delete reader;
   }
-
-  // Expansion 1: Dinosaur Digs
-  if (Utils::getExpansion() >= Expansion::DINOSAUR_DIGS) {
-    SDL_Log("Loading scenarios from scenario1.cfg (Dinosaur Digs)...");
-    // Try multiple possible config names
-    const char *dd_configs[] = {"scenarj.cfg",   "scenario1.cfg",
-                                "scenario2.cfg", "xscenario1.cfg",
-                                "xscenario.cfg", nullptr};
-    for (int i = 0; dd_configs[i] != nullptr; i++) {
-      reader = resource_manager->getIniReader(dd_configs[i]);
-      if (reader) {
-        SDL_Log("Found Dinosaur Digs config: %s", dd_configs[i]);
-        parseScenarioConfig(reader);
-        delete reader;
-        break;
-      }
-    }
-  }
-
-  // Expansion 2: Marine Mania
-  if (Utils::getExpansion() >= Expansion::MARINE_MANIA) {
-    SDL_Log("Loading scenarios from scenario2.cfg (Marine Mania)...");
-    // Try multiple possible config names
-    const char *mm_configs[] = {
-        "scenark.cfg",    "scenario2.cfg",  "scenario3.cfg", "scenario6.cfg",
-        "xscenario2.cfg", "xscenario3.cfg", nullptr};
-    for (int i = 0; mm_configs[i] != nullptr; i++) {
-      reader = resource_manager->getIniReader(mm_configs[i]);
-      if (reader) {
-        SDL_Log("Found Marine Mania config: %s", mm_configs[i]);
-        parseScenarioConfig(reader);
-        delete reader;
-        break;
-      }
-    }
-  }
-
   SDL_Log("Loaded %zu scenarios total", scenarios.size());
 }
 
@@ -275,13 +253,16 @@ void ScenarioManager::loadFreeformMaps() {
   SDL_Log("Loaded %zu freeform maps", freeform_maps.size());
 }
 
-void ScenarioManager::parseScenarioConfig(IniReader *reader) {
+void ScenarioManager::parseScenarioConfig(IniReader *reader, int expansions) {
   for (const std::string &section : reader->getSections()) {
     if (section.empty())
       continue;
 
     std::string scenarioPath = reader->get(section, "scenario");
     if (scenarioPath.empty())
+      continue;
+    const int needs = reader->getInt(section, "expansion", 0);
+    if (needs && (expansions & needs) != needs)
       continue;
 
     ScenarioInfo info;
@@ -314,7 +295,12 @@ void ScenarioManager::parseScenarioConfig(IniReader *reader) {
       info.iconPath = "ui/scenario/iconp/iconp"; // Default unlocked
     }
     info.unlocks = reader->getList(section, "unlocks");
-    scenarios.push_back(info);
+    // (a section another file had already: this one now, 0x524d45)
+    auto same = std::find_if(scenarios.begin(), scenarios.end(), [&](const ScenarioInfo &o) { return o.id == info.id; });
+    if (same != scenarios.end())
+      *same = info;
+    else
+      scenarios.push_back(info);
   }
 }
 
@@ -670,32 +656,14 @@ void ScenarioManager::syncWithDatabase() {
   SDL_Log("Synced %d scenarios with database", (int)scenarios.size());
 }
 
-static int getDifficultyOrder(const std::string &name) {
-  std::string lower = name;
-  std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-
-  if (lower.find("tutorial") != std::string::npos)
-    return 0;
-  if (lower.find("beginner") != std::string::npos)
-    return 1;
-  if (lower.find("intermediate") != std::string::npos)
-    return 2;
-  if (lower.find("very advanced") != std::string::npos)
-    return 4;
-  if (lower.find("advanced") != std::string::npos)
-    return 3;
-  return 5; // Unknown
-}
-
-void ScenarioManager::sortByDifficulty() {
-  std::sort(scenarios.begin(), scenarios.end(),
-            [](const ScenarioInfo &a, const ScenarioInfo &b) {
-              int orderA = getDifficultyOrder(a.name);
-              int orderB = getDifficultyOrder(b.name);
-              if (orderA != orderB)
-                return orderA < orderB;
-              return a.name < b.name; // Alphabetical within same difficulty
-            });
-
-  SDL_Log("Sorted scenarios by difficulty");
+// zoo.exe 0x4cacf3 (the list filled) walks the scenario manager's map in
+// order (0x4cae17: the n-th node, +0x1c its name id) - a map keyed by the
+// .cfg sections' names, aa, ab ... gd across scenario.cfg, scenarj, scenark,
+// scenarl and the updates' files. measured: the Lab's Play original lists
+// the tutorials aa..ag first, then ba..bi, ca..cn and on, Southeast Asian
+// (cn) after Aquatic Show Park (cl); ours had sorted by difficulty and name
+void ScenarioManager::sortAsListed() {
+  std::stable_sort(scenarios.begin(), scenarios.end(),
+                   [](const ScenarioInfo &a, const ScenarioInfo &b) { return a.id < b.id; });
+  SDL_Log("Sorted scenarios by their section names");
 }

@@ -423,6 +423,10 @@ public:
     this->concessions = 0;
     return c;
   }
+  // What a building sells, its [Sells] items (Building Information's Items Sold)
+  std::vector<std::string> sellsOf(const std::string &file) const;
+  // Whether it's a commerce building (its cCommerce, type +0x23d)
+  bool commerceOf(const std::string &file) const;
   void setWorld(const WorldMap *map, const Fences *fences, const Animals *animals, WorldIndex *index) {
     this->map = map;
     this->fences = fences;
@@ -806,6 +810,11 @@ private:
   float blockMs = 0;
   int dungStink = 1; // scenery/other/poo.ai cStink
   bool seekFull = false; // (the last seekBuilding found only full ones)
+  // (the last seekBuilding found one but had no way to it: the original
+  // sets off all the same - guestHungerTick 0x43ad57 thinks "none" only
+  // when findNearestOfKindB finds none - and the walk ends with no
+  // thought, Task67's whileGoing 0x42a0ab)
+  bool seekNoRoute = false;
   // ztunit.ai [Characteristics/Integers]: cPredatorRadius (tiles), and what
   // a step off the paths costs a route, ordinarily and running for its life
   int predatorRadius = 7, nonPathCost = 5, nonPathCostEmergency = 1;

@@ -811,7 +811,17 @@ bool Staff::walkable(int x, int y, const WorldMap &map, const Fences &fences, in
   int ex = fences.exhibitAt(x, y);
   // A visiting marine specialist swims above floor scenery. It must not
   // be trapped beside the ladder by the plants it is meant to tend.
-  if(this->index && this->index->blocked(x,y)) {
+  // (an object's footprint on part of the tile only: one of its four
+  // quarter cells free is enough to enter it - zoo.exe staffMayEnterTile
+  // 0x423bc6 -> tileCellsAllowUnit 0x4404d9, ZTKeeper's tile cost
+  // 0x423b28. measured: the Lab's Play original, a keeper went to an
+  // exhibit whose gate opened onto a tile half under a gift shop, where
+  // ours said its entrance was blocked, 11-22)
+  const int quartersTaken = this->index ? this->index->quarterMask(x, y) : 0;
+  const bool partlyCovered = quartersTaken != 0 && quartersTaken != 0xF &&
+                             this->index && (this->index->at(x, y) == WorldIndex::What::Object ||
+                                              this->index->at(x, y) == WorldIndex::What::Building);
+  if(this->index && this->index->blocked(x,y) && !partlyCovered) {
     const auto *pool=fences.exhibit(ex);
     if(!(ex==access && pool && pool->tank && pool->water>0 &&
          this->index->at(x,y)==WorldIndex::What::Object))return false;
@@ -958,8 +968,11 @@ Fences::Fit Staff::canPlaceType(int type, float x, float y, const WorldMap &map,
   }
   // A zookeeper may be put down inside a land exhibit (read live 2026-11-21 in the original: the
   // Hire Staff cursor green over a paddock's grass, the keeper placed on a paddock tile, its habitat's
-  // +0x2c 0 - the tile test 0x4146d4 asks for zoo land and no water, not for ground outside exhibits)
-  if (type >= 0 && type < static_cast<int>(this->typeList.size()) && this->typeList[type].kind == Kind::Keeper) {
+  // +0x2c 0 - the tile test 0x4146d4 asks for zoo land and no water, not for ground outside exhibits).
+  // A scientist too: measured 2026-11-24 in the original's Dinosaur Digs tutorial, the cursor green
+  // inside the new allosaurus exhibit and the scientist placed there
+  if (type >= 0 && type < static_cast<int>(this->typeList.size()) &&
+      (this->typeList[type].kind == Kind::Keeper || this->typeList[type].kind == Kind::Scientist)) {
     const int ex = fences.exhibitAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
     if (const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr)
       if (!e->tank)
@@ -973,10 +986,10 @@ Fences::Fit Staff::canPlaceMember(float x, float y, const WorldMap &map,
   int tx = static_cast<int>(std::floor(x)), ty = static_cast<int>(std::floor(y));
   if (!walkable(tx, ty, map, fences, access))
     return Fences::Fit::Outside;
-  // Not on top of another
+  // Not on top of another (zoo.exe 0x427360: something in the way, 10555)
   for (const Member &m : this->list)
     if (std::fabs(m.x - x) < 0.35f && std::fabs(m.y - y) < 0.35f)
-      return Fences::Fit::Outside;
+      return Fences::Fit::InTheWay;
   return Fences::Fit::Ok;
 }
 
@@ -3413,7 +3426,10 @@ void Staff::placed(int id, const WorldMap &map, Fences &fences) {
     return;
   m->invalid.clear();
   m->invalidClear = 0;
-  if (this->typeList[m->type].kind != Kind::Keeper)
+  // (the zookeeper, the scientist and the marine specialist are all one
+  // class in the original, ZTKeeper - its slot 0xc8 runs for each)
+  const Kind kind = this->typeList[m->type].kind;
+  if (kind != Kind::Keeper && kind != Kind::Scientist && kind != Kind::Trainer)
     return;
   const int ex = fences.exhibitAt(static_cast<int>(std::floor(m->x)), static_cast<int>(std::floor(m->y)));
   const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr;
@@ -3446,6 +3462,12 @@ void Staff::placed(int id, const WorldMap &map, Fences &fences) {
     ZT_STEP("0x4e76bb", "Put down inside an exhibit: its duties there begin", {"exhibit", e->name});
     if (this->animals)
       this->animals->keeperArrives(ex);
+    // (and they begin now, as if it had just walked in: no walk ends to
+    // start them, and the look for work every 3 s would send it elsewhere
+    // first - measured 11-23, the Lab's Play original, Tutorial 2: the
+    // zookeeper put down beside the Bengal tiger just adopted puts its meat
+    // down by it at once; ours walked off to the camels' exhibit unfed)
+    visitStep(*m, map, fences);
     return;
   }
 }

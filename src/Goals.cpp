@@ -257,6 +257,16 @@ void Goals::updateNode(Node &n) {
       if (s != 1)
         break;
     }
+    // (a modal popup opened: the rest of the group waits for it too, and
+    // the group isn't done yet - measured 11-25, the Lab's Play original,
+    // Marine Mania tutorial: popup 2 comes with Hire Staff still open behind
+    // it, and the next step's click shuts the panel once OK is pressed; ours
+    // went on to that click under the popup, which took it)
+    if (this->heldByPopup && &c != &n.children.back()) {
+      if (r == 1)
+        r = 0;
+      break;
+    }
   }
   n.state = r >= 0 && r < 4 ? r : 0; // (setState 0x41ddda: 0..3)
 }
@@ -301,6 +311,9 @@ int Goals::topState(int i) const {
 // Checked every 1500 ms of the world's ticks (zoo.exe 0x435a48; not while
 // paused)
 void Goals::update(float seconds) {
+  this->resumeIfClosed();
+  if (this->heldByPopup)
+    return;
   this->clock += seconds * 1000.0f;
   if (this->clock < 1500.0f)
     return;
@@ -317,10 +330,14 @@ void Goals::update(float seconds) {
 void Goals::evaluateAll() {
   if (this->outcome != 0)
     return;
+  this->resumeIfClosed();
   const int tops = 1 + static_cast<int>(this->roots.size());
   int result = 1;
   for (int i = 0; i < tops; i++) {
     this->updateTop(i);
+    // (a modal popup opened: the round waits on it, popupClosed)
+    if (this->heldByPopup)
+      return;
     const int s = this->topState(i);
     if (s == 0) {
       result = 0;
@@ -432,6 +449,45 @@ bool Goals::takeClick(int element) const {
     return false;
   it->second = it->second != 2 ? 1 : 0;
   return true;
+}
+
+// An element the goals disable (zoo.exe 0x5a0ddb: not if it's off
+// already; off, slot 0x70(1)) or hide (0x61c1bf: not if it's hidden
+// already; slot 0x48, +0x7c |= 0x10) goes on the click record with bit 1,
+// for tutorialUiReset 0x592ea4 to put back
+bool Goals::uiDisable(int element, bool off) {
+  const bool changed = this->hooks.disable && this->hooks.disable(element, off);
+  if (changed && off)
+    this->clicks[element] |= 1;
+  return changed;
+}
+
+void Goals::uiHide(int element, bool hidden) {
+  if (!this->hooks.hide)
+    return;
+  const bool shown = !this->hooks.visible || this->hooks.visible(element);
+  this->hooks.hide(element, hidden);
+  if (hidden && shown)
+    this->clicks[element] |= 1;
+}
+
+// zoo.exe tutorialUiReset 0x592ea4 (as scenarioComplete 0x48a408 ends the
+// scenario): each element on the click record with bit 1 - one the goals
+// disabled or hid - enabled and shown again (slot 0x70(0), +0x7c &= ~0x10),
+// the record emptied and the click observer let go. measured 11-23, the
+// Lab's Play original, Tutorial 2's ending: Messages, Research, the
+// scenario page and the four status buttons back in colour behind its
+// last dialog; ours left them greyed
+void Goals::uiReset() {
+  for (const auto &[element, flags] : this->clicks)
+    if (flags & 1) {
+      if (this->hooks.disable)
+        this->hooks.disable(element, false);
+      if (this->hooks.hide)
+        this->hooks.hide(element, false);
+    }
+  this->clicks.clear();
+  this->clickWatching = false;
 }
 
 // 0x5b0f51: an element asked about before gets bit 2
@@ -630,19 +686,19 @@ void Goals::showPopup(const std::string &file, int section) {
   const int shortText1 = std::atoi(key("shorttext1").c_str()), shortText2 = std::atoi(key("shorttext2").c_str());
   const std::string longText2 = key("longtext2");
   const std::string persistent = key("persistentshorttext");
+  const bool barLayout = !key("persistenttextlayout").empty();
   delete ini;
   // The reminder bar (0x5a1b15: persistentShortText, -1 the first goal still
   // to do, else a string id) and the record the bar's click opens again; a
   // popup without one clears the record
   // (a persistentShortText of 0 - the tutorials' last steps - puts it away)
-  const int persistentId = std::atoi(persistent.c_str());
-  if (!persistent.empty() && this->hooks.objective) {
-    this->hooks.objective(persistentId == -1 ? this->pendingObjective() : this->rm->getString(persistentId));
-    this->lastPopupFile = file;
-    this->lastPopupSection = persistentId == 0 ? 0 : section;
-  } else {
-    this->lastPopupSection = 0;
-  }
+  // - set once a modal popup has been closed (popupClosed). measured 11-22,
+  // the Lab's Play original, Tutorial 1: no reminder bar while its first two
+  // popups are up, "Select the Game Options button." once the second is
+  // closed, the disk button lit then; ours had both at once
+  bool modal = popup.pause;
+  if (!modal)
+    this->setReminder(persistent, file, section);
   std::string text;
   if (!longText.empty() && std::all_of(longText.begin(), longText.end(), ::isdigit)) {
     text = this->rm->getString(static_cast<uint32_t>(std::atoi(longText.c_str())));
@@ -669,8 +725,48 @@ void Goals::showPopup(const std::string &file, int section) {
   if (popup.text2.empty() && shortText2 > 0)
     popup.text2 = this->rm->getString(static_cast<uint32_t>(shortText2));
   popup.text = text;
+  // (0x5a1b15: the reminder bar's layout, persistentTextLayout, put away
+  // while the popup is up - its slot 0x48 - and its words set again once
+  // it's closed. measured 11-22, the Lab's Play original, Tutorial 1's
+  // third popup: no bar behind it; ours had kept the last one up)
+  if (!text.empty() && barLayout && this->hooks.objective)
+    this->hooks.objective("");
   if (!text.empty())
     this->hooks.popup(popup);
+  if (modal && !text.empty()) {
+    this->heldByPopup = true;
+    this->heldPersistent = persistent;
+    this->heldFile = file;
+    this->heldSection = section;
+  } else if (modal) {
+    this->setReminder(persistent, file, section);
+  }
+}
+
+void Goals::setReminder(const std::string &persistent, const std::string &file, int section) {
+  const int persistentId = std::atoi(persistent.c_str());
+  if (!persistent.empty() && this->hooks.objective) {
+    this->hooks.objective(persistentId == -1 ? this->pendingObjective() : this->rm->getString(persistentId));
+    this->lastPopupFile = file;
+    this->lastPopupSection = persistentId == 0 ? 0 : section;
+  } else {
+    this->lastPopupSection = 0;
+  }
+}
+
+void Goals::popupClosed() {
+  if (!this->heldByPopup)
+    return;
+  this->heldByPopup = false;
+  this->setReminder(this->heldPersistent, this->heldFile, this->heldSection);
+  this->evaluateAll();
+}
+
+void Goals::resumeIfClosed() {
+  if (this->heldByPopup && this->hooks.dialogUp && !this->hooks.dialogUp()) {
+    this->heldByPopup = false;
+    this->setReminder(this->heldPersistent, this->heldFile, this->heldSection);
+  }
 }
 
 // (0x5a1b15 with a persistentShortText of -1: the scenario's goals in turn,
@@ -719,23 +815,21 @@ void Goals::fire(const Goal &g, bool quiet) {
       break;
     case 3:
     case 4:
-      if (this->hooks.disable && this->hooks.disable(g.targa, true) && !quiet && g.targb > 0)
+      if (this->uiDisable(g.targa, true) && !quiet && g.targb > 0)
         this->showPopup(g.file, g.targb);
       break;
     case 5:
     case 6:
-      if (this->hooks.disable && this->hooks.disable(g.targa, false) && !quiet && g.targb > 0)
+      if (this->uiDisable(g.targa, false) && !quiet && g.targb > 0)
         this->showPopup(g.file, g.targb);
       break;
     case 7:
     case 8:
-      if (this->hooks.hide)
-        this->hooks.hide(g.targa, true);
+      this->uiHide(g.targa, true);
       break;
     case 9:
     case 10:
-      if (this->hooks.hide)
-        this->hooks.hide(g.targa, false);
+      this->uiHide(g.targa, false);
       break;
     case 12: // the same for each id= of section [targa]: disabled,
     case 13: // enabled, hidden, shown, or 16 a mix (d=, e=, h=, s=)
@@ -750,10 +844,10 @@ void Goals::fire(const Goal &g, bool quiet) {
       auto apply = [&](const std::string &key, int action) {
         for (const std::string &v : ini->getList(sec, key)) {
           int id = std::atoi(trim(v).c_str());
-          if (action <= 1 && this->hooks.disable)
-            changed = this->hooks.disable(id, action == 0) || changed;
-          else if (this->hooks.hide)
-            this->hooks.hide(id, action == 2);
+          if (action <= 1)
+            changed = this->uiDisable(id, action == 0) || changed;
+          else
+            this->uiHide(id, action == 2);
         }
       };
       if (g.truleb == 16) {

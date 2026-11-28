@@ -13,6 +13,9 @@
 //   press <x> <y> | release <x> <y>   (the left button down / up there:
 //                      with moves between, a drag at the Lab's own pace)
 //   snap   (the screen as drawn with its tooltip, tooltip.bmp)
+//   elements   (every element on screen - id, name, where in the window's
+//               pixels - into the log: [Elements] lines, for driving the
+//               game and the original by the same clicks)
 //   shot <file.bmp>   (the next frame as drawn, saved there - the same line
 //                      the original's hook answers, so the Lab's Play
 //                      picture works for both games)
@@ -37,8 +40,13 @@ bool hidden();
 const bool *keyboardState();
 // Asked for a screenshot (snap): true once, then cleared
 bool snapAsked();
+// Asked for the elements on screen (elements): true once, then cleared
+bool elementsAsked();
 // Where the next frame is to be saved (shot <file>): the path once, then ""
 std::string shotAsked();
+// A switch flipped for this run only (feature <name> on|off): the line once,
+// then ""
+std::string featureAsked();
 } // namespace Embed
 
 #endif

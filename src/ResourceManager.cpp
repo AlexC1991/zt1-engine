@@ -565,7 +565,8 @@ SDL_Texture *ResourceManager::getTexture(SDL_Renderer *r,
 // ZT1 RAW PREVIEW DECODER
 // ----------------------------------------------------------------------------
 static SDL_Surface *decodeZt1NToSurface(const uint8_t *data, int size,
-                                        const Pallet *pal) {
+                                        const Pallet *pal, int *anchorX = nullptr,
+                                        int *anchorY = nullptr) {
   if (data == nullptr || size < 64 || pal == nullptr)
     return nullptr;
 
@@ -626,6 +627,11 @@ static SDL_Surface *decodeZt1NToSurface(const uint8_t *data, int size,
     width = (int)w2;
     height = (int)h2;
     data_start_offset = rle_header_start + 14;
+    // (the frame's anchor after its height and width, y then x)
+    if (anchorY)
+      *anchorY = static_cast<int16_t>(readU16(rle_header_start + 8));
+    if (anchorX)
+      *anchorX = static_cast<int16_t>(readU16(rle_header_start + 10));
   }
 
   // --- FIX: DETECT SWAPPED DIMENSIONS ---
@@ -676,8 +682,13 @@ static SDL_Surface *decodeZt1NToSurface(const uint8_t *data, int size,
         if (ptr >= size)
           break;
         uint8_t idx = data[ptr++];
+        // (a run's every pixel is drawn, colour 0 too - only the skips are
+        // clear. measured 11-22, the Lab's Play original: the scenario lock
+        // picture's 5,580 colour-0 pixels drawn (6,6,4), the crate's dark
+        // side, and the lock icon's (20,29,20), each its palette's first
+        // colour; ours had left them clear, the backdrop through the crate)
         if (x >= 0 && x < width) {
-          if (idx != 0) {
+          {
             uint32_t color = pal->colors[idx];
             uint8_t r = (color >> 0) & 0xFF;
             uint8_t g = (color >> 8) & 0xFF;
@@ -789,7 +800,8 @@ SDL_Texture *ResourceManager::getZt1FrameTexture(SDL_Renderer *renderer,
 
 SDL_Texture *ResourceManager::getZt1Texture(SDL_Renderer *renderer,
                                             const std::string &raw_name,
-                                            const std::string &pal_name) {
+                                            const std::string &pal_name,
+                                            int *anchorX, int *anchorY) {
   if (renderer == nullptr)
     return nullptr;
 
@@ -824,11 +836,11 @@ SDL_Texture *ResourceManager::getZt1Texture(SDL_Renderer *renderer,
   // a mod: its first frame, with the palette it names)
   if (raw_size < 4 || std::memcmp(raw_bytes, "FATZ", 4) != 0) {
     free(raw_bytes);
-    return getZt1FrameTexture(renderer, raw);
+    return getZt1FrameTexture(renderer, raw); // (no anchors: a mod item's are its feet)
   }
 
   SDL_Surface *s =
-      decodeZt1NToSurface((const uint8_t *)raw_bytes, raw_size, pal);
+      decodeZt1NToSurface((const uint8_t *)raw_bytes, raw_size, pal, anchorX, anchorY);
   free(raw_bytes);
 
   if (!s) {
@@ -1126,12 +1138,16 @@ SDL_Texture *ResourceManager::getLoadTexture(SDL_Renderer *r) {
 
 SDL_Texture *ResourceManager::getStringTexture(SDL_Renderer *r, const int f,
                                                const std::string &s,
-                                               SDL_Color c, int fontSize) {
-  return font_manager.getStringTexture(r, f, s, c, fontSize);
+                                               SDL_Color c, int fontSize, bool shadow) {
+  return font_manager.getStringTexture(r, f, s, c, fontSize, shadow);
 }
 
 int ResourceManager::getFontLineHeight(int font, int fontSize) {
   return font_manager.getLineHeight(font, fontSize);
+}
+
+int ResourceManager::getTextWidth(int font, int fontSize, const std::string &text) {
+  return font_manager.getTextWidth(font, fontSize, text);
 }
 
 std::vector<std::string>

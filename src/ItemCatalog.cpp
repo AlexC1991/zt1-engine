@@ -256,6 +256,7 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
     item.cost = integer("cpurchasecost");
     item.habitatId = integer("chabitat");
     item.locationId = integer("clocation");
+    item.eraId = integer("cera");
     item.family = integer("cfamily");
     item.genus = integer("cgenus");
     std::string work = value("characteristics/integers", "cworkcheck");
@@ -265,6 +266,7 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
                      : item.members.count("aqua")   ? 2
                                                     : 0;
     item.fromMod = rm->fromMod(file);
+    item.downloaded = downloaded.count(file) > 0;
     item.height = integer("cheight");
     item.showFence = integer("cisshowfence") != 0;
     item.capacity = integer("ccapacity");

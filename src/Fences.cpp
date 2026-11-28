@@ -214,6 +214,14 @@ void Fences::loadTypes(ResourceManager *rm) {
     t.tank = item.registrySection == "tankwall";
     t.showFence = item.showFence;
     t.zooWall = item.members.count("zoowall") > 0;
+    // (the section's name is what counts, empty or not: the file's text)
+    {
+      int size = 0;
+      char *text = static_cast<char *>(rm->getFileContent(item.file, &size));
+      const std::string s = text && size > 0 ? Utils::string_to_lower(std::string(text, static_cast<size_t>(size))) : "";
+      std::free(text);
+      t.habitatFence = s.find("[habitatfence]") != std::string::npos || s.find("[tankfence]") != std::string::npos;
+    }
     // An animation value is a path (fences/tank1/g/gate/gate.ani) or a
     // name under fences/<key>/<sub>/
     auto artOf = [&](const std::string &sub, const std::string &key) -> Animation * {
@@ -412,6 +420,7 @@ void Fences::clear() {
   this->preview.clear();
   this->placed = 0;
   this->made = 0;
+  this->nameCounter = 1;
 }
 
 // ----------------------------------------------------------------------------
@@ -1057,7 +1066,18 @@ std::vector<int> Fences::updateExhibits(WorldMap &map, int day, int month, int y
       e.x = x;
       e.y = std::max(y, ny);
     }
-    return this->edges.count(e) > 0;
+    // (zoo.exe 0x44d598, 0x44d820: only a piece whose type is a habitat
+    // fence, +0x192, parts the ground - a picket fence round ground makes
+    // no habitat. measured: the Lab's Play original listed none of our
+    // every-item zoo's picket, hedge, rope, rail, low brick and cast-iron
+    // exhibits; ours: the zoo wall kept behind a piece on the same edge too)
+    auto parts = [&](const std::map<Edge, Piece> &pieces) {
+      auto it = pieces.find(e);
+      return it != pieces.end() &&
+             (it->second.type < 0 || it->second.type >= static_cast<int>(this->typeList.size()) ||
+              this->typeList[it->second.type].habitatFence);
+    };
+    return parts(this->edges) || parts(this->wallBehind);
   };
   std::vector<std::set<std::pair<int, int>>> regions;
   std::vector<bool> open; // reaches the map's edge
@@ -2609,7 +2629,7 @@ static CompassDirection ladderSide(const WorldRenderer &view, const TankSide &ts
   return tankSide(view, ts);
 }
 
-int Fences::platformAt(float px, float py, const WorldRenderer &view) const {
+int Fences::platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map) const {
   for (const auto &kv : this->edges) {
     const Piece &p = kv.second;
     if (!p.gate || p.tank < 0)
@@ -2623,6 +2643,15 @@ int Fences::platformAt(float px, float py, const WorldRenderer &view) const {
     // (where it's drawn: the gate's middle at the walls' top, #156)
     float sx, sy, d;
     view.worldToScreenF(mx, my, ex->wallTop(), sx, sy, d);
+    // (its picture where it's drawn, facing into the tank - a click on
+    // the board opens the tank. measured 11-25, the Lab's Play original,
+    // Marine Mania tutorial: the new tank's platform clicked on its board
+    // opened its Exhibit panels; ours tested a box round the gate's middle,
+    // which the board stands 25 px to one side of, and took the wall)
+    TankSide ts;
+    if (tankSide(*ex, e, map, view, ts) &&
+        this->typeList[p.type].platform->hitTestAnchored(px, py, sx, sy, tankSide(view, ts)))
+      return ex->id;
     // (the platform stands about 20 px over its anchor, the ladder under)
     if (std::fabs(px - sx) <= 16.0f && py >= sy - 34.0f && py <= sy + 6.0f)
       return ex->id;
@@ -3884,6 +3913,18 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     if (a && !out.empty() && a->frameCount() > 1) {
       uint32_t ms = a->frameTimeMs() ? a->frameTimeMs() : 83;
       out.back().frame = static_cast<int>(static_cast<uint64_t>(this->rippleClock / ms) % a->frameCount());
+    }
+    // The filter whose panel is open: the selection arrow over it -
+    // measured: the Lab's Play original put the arrow over a tank filter
+    // picked on the map, in front of the tank post beside it, ours none
+    // (11-22); ours: over its art's height, as over a selected gate
+    if (a && !out.empty() && this->selectArrow &&
+        this->arrowFilter == static_cast<int>(&f - this->filterList.data())) {
+      int aw = 0, ah = 0;
+      a->queryTexture(out.back().side, &aw, &ah);
+      const float d = out.back().depth, ax = out.back().sx, ay = out.back().sy;
+      out.push_back({d + 1000.0f, ax, ay - static_cast<float>(std::max(40, ah)), this->selectArrow,
+                     CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
     }
   }
   if (this->previewFilterX >= 0) {

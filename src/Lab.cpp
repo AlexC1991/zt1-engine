@@ -3171,7 +3171,7 @@ void LabApp::toolResult(const World::ToolResult &r, bool selecting, int x, int y
   // A new exhibit: named as the game names it ("Exhibit 3"), with its gate
   for (int id : r.newExhibits)
     if (const Fences::Exhibit *ex = fn.exhibit(id)) {
-      std::string name = rm->getString(ex->tank ? 6209 : 6208) + " " + std::to_string(id);
+      std::string name = rm->getString(ex->tank ? 6209 : 6208) + " " + std::to_string(fn.nextExhibitNumber());
       fn.finishExhibit(id, name, world->getMap());
       note("A new exhibit: " + name);
     }

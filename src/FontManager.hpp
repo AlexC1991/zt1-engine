@@ -30,12 +30,16 @@ public:
   void setStringLookup(StringLookup lookup) { strings = lookup; }
 
   // fontSizeId 0 = the size id that conventionally follows the face id
+  // shadow: the text over a black copy of it one pixel down and right (a
+  // layout's shadowtext, 1 unless it says 0)
   SDL_Texture *getStringTexture(SDL_Renderer *renderer, int fontId,
                                 const std::string &string, SDL_Color color,
-                                int fontSizeId = 0);
+                                int fontSizeId = 0, bool shadow = true);
 
   // Height of one line of text in this font, in layout pixels
   int getLineHeight(int fontId, int fontSizeId = 0);
+  // A text's width in layout pixels (measured at 1x, as the line height)
+  int getTextWidth(int fontId, int fontSizeId, const std::string &text);
 
   // Screen pixels per layout pixel for text rendered from now on
   void setScale(float scale) { this->scale = scale > 0.0f ? scale : 1.0f; }

@@ -52,6 +52,7 @@ struct CatalogItem {
   int cost = 0;      // cPurchaseCost
   int habitatId = 0;  // cHabitat
   int locationId = 0; // cLocation (continent)
+  int eraId = 0;      // cEra (a dinosaur-era name: 'Jurassic')
   int family = 0;     // cFamily
   int genus = 0;      // cGenus
   int workCheck = -1; // cWorkCheck (staff; -1 = none)
@@ -68,6 +69,10 @@ struct CatalogItem {
   int expansion = 0;
   // From a switched-on mod (Features::modFilter: the content filter's Mods)
   bool fromMod = false;
+  // Downloaded content (a .uca/.ucb/.ucs file: the Yeti): always there, and
+  // out of the goals' reach - not one of the world's types (+0x98) that a
+  // trigger's availability (0x5a0fc2, 0x5a1139) walks
+  bool downloaded = false;
 };
 
 class ItemCatalog {

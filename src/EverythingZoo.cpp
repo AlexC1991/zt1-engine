@@ -262,8 +262,11 @@ int runEverythingZoo(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
   for (const auto &t : f.types()) {
     if (t.tank) continue;
     Pen p;
-    if (!pen(3, 3, &t - f.types().data(), "Everything " + t.key, p)) { didNotFit.push_back(t.file); continue; }
-    fencePens.push_back(p);
+    // (a garden fence - no [HabitatFence], zoo.exe +0x192 - makes no exhibit:
+    // its ring laid all the same, the pieces are what the census counts)
+    const bool ok = pen(3, 3, &t - f.types().data(), "Everything " + t.key, p);
+    if (!ok && (t.habitatFence || p.w == 0)) { didNotFit.push_back(t.file); continue; }
+    if (ok) fencePens.push_back(p);
     if (t.det[0] && !t.indestructible) f.setLife({true, p.x, p.y}, static_cast<float>(t.decayedLife));
     if (t.broke[0] && !t.indestructible) f.setLife({true, p.x + 1, p.y}, 0.0f);
   }

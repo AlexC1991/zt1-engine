@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -65,6 +66,10 @@ struct FenceType {
   bool gateSeeThrough = false;
   int gateHeight = 0;
   bool zooWall = false; // the zoo's own walls (not an exhibit's)
+  // a [HabitatFence] or [TankFence] section (zoo.exe ZTFenceType +0x192):
+  // it shuts ground off into an exhibit - the white picket, hedges, ropes
+  // and low theme walls haven't one
+  bool habitatFence = true;
   // [f|g][flat, rising, falling]
   Animation *art[2][3] = {{nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr}};
   // Its own g subtype (gate art): the white picket, hedges, the theme packs'
@@ -215,11 +220,14 @@ public:
     double donationsNow = 0, donationsLast = 0, donationsTotal = 0;
     double upkeepNow = 0, upkeepLast = 0, upkeepTotal = 0;
     // Popularity (0x468732): guests' viewing time since it was built (game
-    // seconds on the guests' clock; builtAt unset until first seen)
-    double viewed = 0, builtAt = -1;
+    // seconds on the guests' clock; builtAt unset (NaN) until first seen -
+    // before the clock's start for an exhibit loaded from an original zoo,
+    // from its habitat +0x120 and +0x128)
+    double viewed = 0, builtAt = std::numeric_limits<double>::quiet_NaN();
+    bool builtKnown() const { return builtAt == builtAt; }
     // 0-100: 15 x the guests watching it at once, on average
     int popularity(double now) const {
-      if (builtAt < 0 || now - builtAt <= 0)
+      if (!builtKnown() || now - builtAt <= 0)
         return 0;
       return static_cast<int>(std::clamp(viewed / (now - builtAt) * 15.0, 0.0, 100.0));
     }
@@ -379,6 +387,13 @@ public:
   GateCross gateCross;
   GateRoute gateRoute;
   int exhibitCount() const { return this->made; }
+  // The number in a new exhibit's default name ("Exhibit 1"): the habitat
+  // manager's counter (+0x68), handed out and then counted on (zoo.exe
+  // 0x44e9f9, from habitatDefaultName 0x44df34) - 1 again after any zoo is
+  // loaded (worldLoad reads it, then sets 1) and by a scenario's
+  // resethabitats=, so the first exhibit made in a loaded zoo is "Exhibit 1"
+  // whatever it has already
+  int nextExhibitNumber() { return this->nameCounter++; }
   // Drains a tank (its Drain button): the water runs out a height unit an
   // update, the tank stays - at once while the game's paused
   void drainExhibit(int id);
@@ -617,7 +632,7 @@ public:
   void drawWater(SDL_Renderer *renderer, const WorldRenderer &view,
                  const WorldMap &map) const;
   // A tank's diver platform under window-logical pixels: its tank, or -1
-  int platformAt(float px, float py, const WorldRenderer &view) const;
+  int platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map) const;
   // The platform the cursor's over (drawn yellow), the tank whose panel is
   // open (its arrow over the platform)
   int hoverPlatform = -1;
@@ -657,6 +672,8 @@ public:
   // The exhibit whose gate is selected (the Exhibit List's pick, #266): an
   // arrow over its gate; -1 none
   int selectedGate = -1;
+  // The filter whose panel is open: an arrow over it; -1 none
+  int arrowFilter = -1;
   Animation *selectArrow = nullptr;
 
   // The placement preview: edges and whether they can be built
@@ -692,7 +709,8 @@ private:
   std::vector<std::string> fillRefusals;
   int lastRemovedGateOf = -1, lastRemovedOwner = -1;
   long placed = 0;
-  int made = 0; // exhibits ever made (for "Exhibit N")
+  int made = 0; // exhibits ever made (their ids)
+  int nameCounter = 1; // (nextExhibitNumber: habitatMgr +0x68)
   ResourceManager *rm = nullptr;
   Animation *water = nullptr;
   // The tank water's art (water/<salt|fresh><scum>/<part>), loaded as used

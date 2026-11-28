@@ -125,9 +125,19 @@ static int g_scenarioOutcome = 0;
 static bool g_rateNow = false;
 static void setRenameHooks(ResourceManager *rm);
 static std::vector<int> g_queuedActions; // (UiActions)
+// ours: the goals' clicks (trigger 2/2), each made once the actions the
+// ones before it queued have run - a window one opens (Zoo Status) is
+// there, drawn, for the next (its Building List tab)
+static std::vector<int> g_pendingGoalClicks;
+static std::function<void(int)> g_goalClick;
+static int g_goalClickWaited = 0; // (frames the first held click has waited)
+// (an element shown but not drawn yet - a window the click before it just
+// opened: Zoo Status' tabs have no place on the screen till it's drawn)
+static bool goalClickWaits(int element);
 static std::string g_nextScenario;
 
 UiListBox *g_scenarioListBox = nullptr;
+static int g_scenarioLastPick = -1; // (the Tutorial & Scenario list's row picked last)
 UiListBox *g_freeformListBox = nullptr;
 UiText *g_scenarioDescText = nullptr;
 UiText *g_freeformDescText = nullptr;
@@ -570,9 +580,11 @@ static void syncGameSpeedControl() {
   if (g_hud) g_hud->setGameSpeed(static_cast<int>(g_gameSpeed));
 }
 
-static std::string formatMoney(int amount) {
+// (grouped false: no thousands separators - moneyToText 0x40eca1 with its
+// third argument 0, as the price by the pointer has it)
+static std::string formatMoney(int amount, bool grouped = true) {
   std::string digits = std::to_string(amount < 0 ? -amount : amount);
-  for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3)
+  for (int i = static_cast<int>(digits.size()) - 3; grouped && i > 0; i -= 3)
     digits.insert(i, ",");
   return (amount < 0 ? "-$" : "$") + digits;
 }
@@ -589,6 +601,29 @@ static void applyScenarioEconomy(ResourceManager *rm, const std::string &scn) {
   if (held != static_cast<float>(zi.admission)) {
     zi.admission = held;
     g_hud->setZooInfo(zi);
+  }
+  // The content filter (zoo.exe applyStartSettings 0x4576e4): every choice
+  // back first (0x58f5a9); a scenario of the Zoo Tycoon game - its [desc]
+  // name 16000 to 16015, or 16022 (Tutorial 1) - on Zoo Tycoon with the
+  // packs' choices greyed (0x457754 from the third, Dinosaur Digs, on);
+  // else one with [desc] expansionLocked on [desc] defaultExpansion (default
+  // its expansion), every pack's choice but its expansion's greyed
+  // (0x4577bc). measured 11-22, the Lab's Play original, Tutorial 1: its buy
+  // panel on "Zoo Tycoon", Dinosaur Digs and Marine Mania grey in the list
+  g_hud->filterOff.clear();
+  if (IniReader *ini = rm->getIniReader(scn)) {
+    const int name = ini->getInt("desc", "name", 0), expansion = ini->getInt("desc", "expansion", 0);
+    if ((name >= 16000 && name <= 16015) || name == 16022) {
+      g_hud->setFilter(15, 1);
+      g_hud->filterOff = {2, 3};
+    } else if (ini->getInt("desc", "expansionLocked", 0) != 0) {
+      const int choice = ini->getInt("desc", "defaultExpansion", expansion);
+      g_hud->setFilter(15, choice >= 0 && choice <= 3 ? choice : 0);
+      for (int k = 2; k <= 3; k++)
+        if (k != expansion)
+          g_hud->filterOff.insert(k);
+    }
+    delete ini;
   }
 }
 
@@ -643,9 +678,18 @@ static void updateZoomButtons(World *world) {
   }
 }
 
+static bool goalClickWaits(int element) {
+  UiElement *e = g_hud ? g_hud->getElementById(element) : nullptr;
+  if (!e || e->isHidden())
+    return false;
+  const SDL_Rect r = e->getLastRect();
+  return r.w <= 0 || r.h <= 0;
+}
+
 static void destroyHud() {
   delete g_hud;
   g_hud = nullptr;
+  g_pendingGoalClicks.clear(); // (its elements gone with it)
 }
 
 // The in-game screen for the next game, built when the freeform menu opens
@@ -1006,9 +1050,17 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
       const Fences::Exhibit *ex = g_world->getFences().exhibit(id);
       if (!ex)
         continue;
-      // "Exhibit 1", "Tank 2": the count of every exhibit made (zoo.exe
-      // habitatDefaultName 0x44df34; the name asked, habitatNameAsk 0x44e43e)
-      std::string initial = rm->getString(ex->tank ? 6209 : 6208) + " " + std::to_string(id);
+      // "Exhibit 1", "Tank 2": the habitat manager's counter, 1 again since
+      // the zoo was loaded (zoo.exe habitatDefaultName 0x44df34, counter
+      // 0x44e9f9; the name asked, habitatNameAsk 0x44e43e). measured 11-23,
+      // the Lab's Play original, Tutorial 2: its first exhibit is "Exhibit
+      // 1" beside the two the zoo came with; ours said "Exhibit 3"
+      // (a show tank - tankPickLook 0x44e1e8 says so - "Show Tank", 6210:
+      // habitatDefaultName picks 0x1840 / 0x1841 / 0x1842. measured 11-25,
+      // the Lab's Play original, Marine Mania tutorial 2: "Show Tank 1";
+      // ours offered "Tank 1")
+      std::string initial = rm->getString(!ex->tank ? 6208 : ex->show ? 6210 : 6209) + " " +
+                            std::to_string(g_world->getFences().nextExhibitNumber());
       g_hud->askName(rm->getString(158), initial, [id](const std::string &name) {
         std::string n = name;
         if (n.empty())
@@ -1551,7 +1603,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
   // The animals' news ("Plains Zebra 2 has escaped.": a notice with OK,
   // as the original)
   for (const std::string &m : g_world->getAnimals().takeMessages())
-    g_hud->tell(m);
+    g_hud->alert(m);
   // The terraform page's tool (Buy Habitat's last two tabs). Changing tab
   // or closing the panel settles the account: paid if the zoo can, else
   // undone ("There are not enough funds to perform this modification")
@@ -1566,6 +1618,8 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
     if (tt.isActive()) {
       float c = tt.cost();
       g_hud->setTerraformCost(g_sim.canAfford(c) ? c : -c);
+      if (tt.painting && tt.hasBrush())
+        g_hud->setTerrainStrokePrice(static_cast<int>(tt.strokeCost()));
     }
     std::string sound = tt.takeSound();
     if (!sound.empty())
@@ -1663,6 +1717,15 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
     g_hud->setWorldTip(g_world->hoverTip());
   // The tank whose panel is open: an arrow over its platform
   g_world->getFences().selectedTank = g_hud->shownExhibitId();
+  // The filter whose panel is open: the arrow over it
+  g_world->getFences().arrowFilter = g_hud->isPanelOpen(46) ? g_hud->shownFilterIndex() : -1;
+  // The building whose Building Information is open: the arrow over it
+  {
+    PlacedObjects &po = g_world->objectsMutable();
+    if (!po.selectArrow && rm && rm->hasResource("ui/select/selsmall/selsmall.ani"))
+      po.selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+    po.selected = g_hud->shownBuildingId();
+  }
   // The gate the Exhibit List picked: the selection arrow over it, till the
   // list shuts or something else is selected (#266)
   g_world->getFences().selectedGate =
@@ -2578,8 +2641,14 @@ static void drawToolCost(SDL_Renderer *renderer, ResourceManager *rm) {
   }
   if (g_world->hoverCost() < 0)
     return;
+  // (not under a popup - measured 11-24, the Lab's Play original, Dinosaur
+  // Digs tutorial: the scientist just placed, Hire Staff still in hand, no
+  // price by the pointer on the popup that follows; ours drew "$0" over it)
+  if (g_hud && g_hud->hasDialog())
+    return;
   // As the original: "$70" over a piece, "-$630" dragging (money going
-  // out), "$0" where none can go
+  // out), "$0" where none can go; no thousands separators (0x4fb175:
+  // moneyToText 0x40eca1, grouping off - measured 11-24, "-$2800")
   // (a tank's walls dragged: 0x489f53 passes the price negated - "-$206"
   // up, money back coming down from above where they started)
   std::string label = ((g_world->isDraggingFence() || g_world->isDraggingPath() || g_world->getStaffTool() >= 0 ||
@@ -2587,7 +2656,7 @@ static void drawToolCost(SDL_Renderer *renderer, ResourceManager *rm) {
                           g_world->hoverCost() > 0
                       ? "-"
                       : "") +
-                      formatMoney(g_world->hoverCost());
+                      formatMoney(g_world->hoverCost(), false);
   SDL_Texture *text = rm->getStringTexture(renderer, 4136, label,
                                            SDL_Color{255, 223, 41, 255}, 4137);
   if (!text)
@@ -2616,8 +2685,14 @@ static UiAction gameInputs(SDL_Renderer *renderer, ResourceManager *rm, const st
                          static_cast<int>((in.y - ut.offsetY) / ut.scale)))
       g_uiClicks.push_back({in.x, in.y});
   UiAction action = hudInputs(renderer, inputs);
+  // (under a window the zoo's books, news and rating still go on, only the
+  // map takes no clicks - measured 11-24, the Dinosaur Digs tutorial: behind
+  // the original's "Allosaurus 1 has escaped." notice its cash rose $23 and
+  // the rating fell to 16 in 40 s, so the tutorial's next popup came)
   if (!dialogBefore && !g_hud->hasDialog())
     worldInputs(renderer, rm, inputs);
+  else
+    worldInputs(renderer, rm, std::vector<Input>());
   return action;
 }
 
@@ -2854,9 +2929,12 @@ static void updateScenarioDetails(UiLayout *layout,
     UiListBox *objList = dynamic_cast<UiListBox *>(objEl);
     if (objList) {
       objList->clear();
-      if (!isLocked) {
-        // The goals' lines as the scenario page gives them (zoo.exe 0x4f004a's
-        // list: the time limit, then each goal shown, with its icon - Goals::lines)
+      // The goals' lines as the scenario page gives them (zoo.exe 0x4f004a's
+      // list: the time limit, then each goal shown, with its icon - Goals::lines),
+      // a locked scenario's too (measured 11-22, the Lab's Play original:
+      // Revitalize Burkitsville Zoo, locked, "Months to complete: 12" and its
+      // three goals; ours had shown none)
+      {
         Goals page;
         page.load(resourceManager, scenario->scenarioPath);
         const std::vector<Goals::Line> lines = page.lines();
@@ -2866,8 +2944,6 @@ static void updateScenarioDetails(UiLayout *layout,
         if (lines.empty())
           for (const auto &goal : scenarioManager->loadScenarioObjectives(scenario->scenarioPath))
             objList->addItem(goal);
-      } else {
-        objList->addItem("");
       }
     }
   }
@@ -2954,6 +3030,13 @@ static void populateScenarioList(UiLayout *layout,
         g_scenarioListBox->addItem(displayName, scenario.scenarioPath,
                                    iconPath);
       }
+      // (zoo.exe 0x4cadd0: the row picked last time, else the first, is
+      // picked and shown at once - scenario_ScenarioList_click 0x58e9bb.
+      // measured: the original opens on Tutorial 1 with its picture,
+      // description and objectives; ours opened on none)
+      const int rows = static_cast<int>(g_scenarioListBox->getItemCount());
+      if (rows > 0)
+        g_scenarioListBox->setSelectedIndex(g_scenarioLastPick >= 0 && g_scenarioLastPick < rows ? g_scenarioLastPick : 0);
     }
   }
 }
@@ -3067,7 +3150,7 @@ static void takeSnapshot(SDL_Renderer *renderer, ResourceManager *rm) {
   }
 }
 static bool g_popupPaused = false;    // a goal's popup paused the game
-static bool g_dialogPaused = false;   // a modal (Game Options, name or question) paused it
+static bool g_dialogPaused = false;   // a modal (Help, a name or a question) paused it
 
 // The game paused or going: the clock, "The game is paused." and the Pause /
 // Play button (they share a spot: the one that undoes the state shows)
@@ -3085,14 +3168,20 @@ static void setGamePaused(bool pause) {
 // A goal's popup read: the game goes on (if the popup paused it)
 static bool gameModalOpen() {
   // (the Help window too: zoo.exe help_Panel_show 0x484a6b pauses the game,
-  // help_Panel_hide 0x484bc1 lets it go)
-  return g_hud && (g_hud->dialogOpen() || g_hud->optionsOpen() || g_hud->isPanelOpen(5) || g_hud->isPanelOpen(38));
+  // help_Panel_hide 0x484bc1 lets it go. Not Game Options: measured 11-22,
+  // the Lab's Play original - with its panel open the guests walk on and the
+  // cash changes, and in Tutorial 1 the next popup comes up over it; ours
+  // had stopped the game, and the tutorial with it)
+  return g_hud && (g_hud->dialogHolds() || g_hud->isPanelOpen(38));
 }
 
 static void resumeAfterPopup() {
+  // (the goals waiting on a modal popup go on once it's closed)
+  if (g_goals.heldByPopup && g_hud && !g_hud->dialogOpen())
+    g_goals.popupClosed();
   if (g_popupPaused && g_hud && !gameModalOpen()) {
     g_popupPaused = false;
-    setGamePaused(false);
+    g_world->setPaused(false);
   }
 }
 
@@ -3159,6 +3248,12 @@ static int otherEntitiesNamed(int nameId) {
     n += m.type >= 0 && m.type < static_cast<int>(staffTypes.size()) && staffTypes[m.type].nameId == nameId ? 1 : 0;
   for (const PlacedObjects::Object &o : g_world->getObjects().objects())
     n += o.nameId == nameId ? 1 : 0;
+  // (a tank filter is an entity of its type too, ZTTankFilter - measured
+  // 11-25, the Lab's Play original, Marine Mania tutorial: its second filter
+  // put down meets "two filters" (6471) at once; ours counted none)
+  for (const Fences::Filter &f : g_world->getFences().filters())
+    if (const CatalogItem *item = ItemCatalog::get().find(f.file))
+      n += item->nameId == nameId ? 1 : 0;
   WorldMap &map = g_world->getMap();
   const std::vector<std::string> &pathTypes = map.getPathTypes();
   int pathType = -1;
@@ -3410,6 +3505,7 @@ static void setupGoals(ResourceManager *rm) {
            (g.rulea == 0 && g.arga == 2 && (g.ruleb == 14 || g.ruleb == 15)) || (g.rulea == 13 && g.ruleb == 0) ||
            (g.rulea == 15 && g.ruleb >= 0 && g.ruleb <= 4) || g.rulea == 99;
   };
+  h.dialogUp = [] { return g_hud && g_hud->dialogOpen(); };
   h.objective = [](const std::string &text) {
     if (g_hud)
       g_hud->setObjective(text);
@@ -3425,13 +3521,20 @@ static void setupGoals(ResourceManager *rm) {
     spec.image2 = popup.image2;
     spec.text = popup.text;
     g_hud->popup(spec);
-    // (pause=1: the game waits until it's been read)
+    // (pause=1: the game waits until it's been read - zoo.exe
+    // loadScenarioPopup 0x5a1b15 reads pause= and modal= alike into the
+    // dialog's modal flag, 0x4ff63c: the game held while it's up, not
+    // paused - measured 11-22, the Lab's Play original, Tutorial 1's first
+    // popup: nothing moves, no "The game is paused.", the Pause button as
+    // it was; ours had paused the game)
     if (popup.pause && g_world && !g_world->isPaused()) {
-      setGamePaused(true);
+      g_world->setPaused(true);
       g_popupPaused = true;
     }
   };
   h.disable = [](int element, bool off) {
+    if (g_hud)
+      g_hud->setScenarioDisabled(element, off);
     UiElement *e = g_hud ? g_hud->getElementById(element) : nullptr;
     if (!e || e->isDisabled() == off)
       return false;
@@ -3450,12 +3553,46 @@ static void setupGoals(ResourceManager *rm) {
   };
   // (the tutorial presses the button itself: a click in its middle, whose
   // action the game then does)
-  h.click = [](int element) {
+  g_goalClick = [rm](int element) {
     if (!g_hud)
       return;
     const UiAction action = g_hud->clickElement(element);
+    // (the terrain painted settled as its page shuts - teraform_Panel_hide
+    // 0x4da363 -> 0x4da2e0, settleTerrain - there and then: measured 11-23,
+    // the Lab's Play original, Tutorial 3: the savannah grass paid for,
+    // $7,070, under the popup the goal brings; ours waited for it to close)
+    if (g_world && g_world->getTerrainTool().isActive() && !g_hud->terraformState().active) {
+      settleTerrain(rm);
+      g_world->setTerrainTool(false, false, 0, 0, 0);
+    }
+    // (a panel it shut takes its tool with it there and then, though the
+    // popup that comes with it holds the game - measured 11-23, the Lab's
+    // Play original, Tutorial 2: once the goal shuts Construction, the
+    // fence tool, its grid and its price are gone under the next popup;
+    // ours kept them till the popup closed)
+    if (g_world) {
+      if (g_world->getFenceTool() >= 0 && g_hud->fenceToolFile().empty())
+        g_world->setFenceTool(-1);
+      if (!g_world->getPathTool().empty() && g_hud->pathToolFile().empty())
+        g_world->setPathTool("", 0);
+      if (g_world->getStaffTool() >= 0 && g_hud->staffToolFile().empty())
+        g_world->setStaffTool(-1, g_hud->staffToolFacing());
+      int cost = 0, facing = 0;
+      if (!g_world->getObjectTool().empty() && g_hud->objectToolFile(cost, facing).empty())
+        g_world->setObjectTool("", 0, 0);
+      bool female = false;
+      if (g_world->getAnimalTool() >= 0 && g_hud->animalToolFile(female).empty())
+        g_world->setAnimalTool(-1, false, g_hud->animalToolFacing());
+    }
     if (action != UiAction::NONE)
       g_queuedActions.push_back(static_cast<int>(action));
+  };
+  h.click = [](int element) {
+    if (!g_queuedActions.empty() || !g_pendingGoalClicks.empty() || goalClickWaits(element)) {
+      g_pendingGoalClicks.push_back(element);
+      return;
+    }
+    g_goalClick(element);
   };
   h.cash = [](int amount, int mode) {
     if (mode == 2)
@@ -3478,6 +3615,12 @@ static void setupGoals(ResourceManager *rm) {
   h.available = [](int kind, const std::vector<int> &ids, bool on) {
     bool changed = false;
     for (const CatalogItem &item : ItemCatalog::get().all()) {
+      // (each of the world's types, +0x98 - downloaded content isn't one:
+      // measured 11-23, the Lab's Play original, Tutorial 2: after its
+      // hideall the Adopt list has the Bengal tiger and the Yeti; ours had
+      // the tiger alone)
+      if (item.downloaded)
+        continue;
       const bool hit = kind == 2 || (kind == 1 && item.members.count("animals")) ||
                        (kind == 0 && std::find(ids.begin(), ids.end(), item.nameId) != ids.end());
       if (hit)
@@ -3845,6 +3988,10 @@ static void startGoals(ResourceManager *rm, const std::string &mapPath, bool res
   if (g_hud) {
     g_hud->setObjective("");
     g_hud->onObjectiveClick = [] { g_goals.reopenPopup(); };
+    g_hud->onDialogsGone = [] {
+      if (g_goals.heldByPopup)
+        g_goals.popupClosed();
+    };
     g_hud->scenarioPage = [] {
       UiGameScreen::ScenarioPage page;
       page.name = g_goals.scenarioName();
@@ -4130,7 +4277,7 @@ static bool applyModSelection(ResourceManager *rm, UiLayout *&layout, IniReader 
     g_scenarioManager = new ScenarioManager(rm);
     g_scenarioManager->loadScenarios(); g_scenarioManager->loadFreeformMaps();
     g_scenarioManager->getDatabase()->loadState(Paths::scenarioProgressFile());
-    g_scenarioManager->syncWithDatabase(); g_scenarioManager->sortByDifficulty();
+    g_scenarioManager->syncWithDatabase(); g_scenarioManager->sortAsListed();
     g_world = new World(rm);
     g_menuOptions = new UiOptions(rm);
     if (inGame) {
@@ -4329,11 +4476,84 @@ static bool startScenario(ResourceManager *rm, const ScenarioInfo &info) {
   // (a save names it: "scenario:" and its .scn)
   g_currentMapPath = "scenario:" + info.scenarioPath;
   int scenarioCash = CASH_START;
+  bool setCash = false;
   if (IniReader *scn = rm->getIniReader(info.scenarioPath)) {
+    setCash = !scn->get("start", "setcash").empty();
     scenarioCash = scn->getInt("start", "setcash", CASH_START);
     delete scn;
   }
   createHud(rm, g_world, scenarioCash);
+  // zoo.exe scenarioStart 0x4c998b: the [start] savegame= is loaded as a
+  // saved zoo (loadZoo 0x453000) - its animals, keepers and guests too -
+  // then the start settings, and setcash= over the zoo's own cash
+  // (0x5b0f17). measured 11-22, the Lab's Play original: Tutorial 1 opens
+  // with its lions and guests in the zoo; ours had the map alone
+  if (loaded && g_world->mapReader().hasGame()) {
+    Goals *const previousGoals = SaveGame::goals;
+    SaveGame::goals = nullptr;
+    if (!SaveGame::loadOriginal(*g_world, g_sim, *g_hud))
+      SDL_Log("[Scenario] %s: its zoo's units couldn't be put back: %s", info.scenarioPath.c_str(),
+              SaveGame::lastError().c_str());
+    SaveGame::goals = previousGoals;
+    // The [start] resets (scenarioStart 0x4c998b, after the zoo and its start
+    // settings): reset= or resetdate= - the books' months cleared
+    // (0x4c9f13), every building and filter begun again today with nothing
+    // on its books and 1 month in operation (0x4c9f8a: class slot 0x134),
+    // each guest's arrival now (0x4c9eae); reset= or resetguests= - every
+    // guest out of the zoo, those in a building put out first (0x4c9d8c:
+    // 0x59be7b, 0x4fa78e). Nearly every scenario and freeform map has
+    // reset=1 (Tutorial 1 hasn't: its guests stay)
+    if (IniReader *scn = rm->getIniReader(info.scenarioPath)) {
+      const bool all = scn->getInt("start", "reset", 0) > 0;
+      if (all || scn->getInt("start", "resetdate", 0) > 0) {
+        g_sim.clearHistory();
+        const double today = g_sim.today();
+        const int month = g_world->getFences().month();
+        for (const PlacedObjects::Object &o : g_world->getObjects().objects())
+          if (PlacedObjects::Object *ob = g_world->objectsMutable().byId(o.id)) {
+            ob->openedDay = today;
+            ob->openedMonth = month;
+            ob->visitorsNow = ob->visitorsLast = ob->visitorsTotal = 0;
+            // (and its takings and upkeep: ZTBuilding's slot 0x134, 0x450dbf,
+            // zeroes +0x1a0..+0x1a8 and +0x1b0 too - measured 11-24, the
+            // Lab's Play original, Dinosaur Digs tutorial: the gift shop
+            // saved with $504 taken and $1,000 upkeep showed $18 after its
+            // first visitor; ours showed the saved books)
+            ob->income = ob->upkeep = 0;
+          }
+        Fences &f = g_world->getFences();
+        for (size_t k = 0; k < f.filters().size(); k++)
+          if (Fences::Filter *fl = f.filter(static_cast<int>(k))) {
+            fl->builtDay = fl->servicedDay = today;
+            fl->monthsRunning = 1;
+            fl->upkeepLast = fl->upkeepCurrent = fl->upkeepTotal = 0;
+          }
+        Guests &gs = g_world->getGuests();
+        for (const Guests::Guest &gu : gs.guests())
+          if (Guests::Guest *g = gs.guest(gu.id))
+            g->arrived = gs.clock;
+      }
+      if (all || scn->getInt("start", "resetguests", 0) > 0)
+        g_world->getGuests().clear();
+      delete scn;
+    }
+    if (setCash)
+      g_sim.setCash(scenarioCash);
+    // (and its calendar starts on 1 January, whatever date its zoo was saved
+    // on - measured 11-23, the Lab's Play original: Tutorial 1's zoo, saved
+    // 3 January 05:03, and Tutorial 3's, 3 January 21:52, both open on 1
+    // January 2001, 03:00 at the first popup; the game manager's reset
+    // 0x58f39c sets that date - its call from scenarioStart isn't traced.
+    // Ours went on from the saved day: Tutorial 3 opened on 4 January)
+    g_sim.resetDate();
+  }
+  // (then the content filter its [desc] expansion= says, 0x4c9a3e ->
+  // ui_buya_4f06a5 - a value not one of the four: All)
+  if (IniReader *scn = rm->getIniReader(info.scenarioPath)) {
+    const int expansion = scn->getInt("desc", "expansion", 0);
+    g_hud->setFilter(15, expansion >= 0 && expansion <= 3 ? expansion : 0);
+    delete scn;
+  }
   applyScenarioEconomy(rm, info.scenarioPath);
   startGoals(rm, info.scenarioPath);
   return loaded;
@@ -4391,8 +4611,14 @@ static void scenarioComplete(ResourceManager *rm, int outcome) {
     next = "scenario/scn28b/scn28b.scn";
   tutorial = !next.empty() || is("scenario/scn02/scn02.scn") || is(dino) || is("scenario/scn28b/scn28b.scn");
   const int text = (outcome != 1 ? 1 : 0) + (!next.empty() ? 16104 : tutorial ? 16102 : 16100);
-  if (g_world && !g_world->isPaused())
-    setGamePaused(true);
+  // (what the tutorial's goals greyed out or hid comes back first:
+  // tutorialUiReset 0x592ea4, at 0x48a4d7)
+  g_goals.uiReset();
+  g_hud->scenarioOff.clear(); // (ours: nothing greyed by the scenario now)
+  // (its picture ui/event/generic/generic in the popup's image 1, 0x4b1aa0,
+  // and the dialog modal, 0x4ff63c(45200, 4, 1): the game held, not paused -
+  // measured 11-22, the Lab's Play original, Tutorial 1's ending: the Zoo
+  // Tycoon picture beside the words; ours had none and paused the game)
   g_hud->popupYesNo(
       rm->getString(text),
       [next] {
@@ -4405,7 +4631,8 @@ static void scenarioComplete(ResourceManager *rm, int outcome) {
         g_queuedActions.push_back(static_cast<int>(UiAction::GAME_MAIN_MENU));
         if (!tutorial)
           g_queuedActions.push_back(static_cast<int>(UiAction::STARTUP_PLAY_SCENARIO));
-      });
+      },
+      "ui/event/generic/generic");
 }
 
 // --panel-shots <outDir> [mapStem]: start a freeform game (default Death
@@ -6199,6 +6426,29 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                             const std::function<bool(const std::string &)> &, const std::function<void(float)> &);
     // (ZT_LIVE_LOAD=<file>: a saved zoo loaded first, to run on from it as
     // the original does from the same file)
+    // (ZT_LIVE_SCENARIO=<.scn>: that scenario started first, as from its
+    // screen - its zoo, money and goals)
+    if (const char *scn = std::getenv("ZT_LIVE_SCENARIO")) {
+      const ScenarioInfo *info = nullptr;
+      for (int i = 0; sm && sm->getScenario(i); i++)
+        if (SDL_strcasecmp(sm->getScenario(i)->scenarioPath.c_str(), scn) == 0)
+          info = sm->getScenario(i);
+      const bool ok = info && startScenario(rm, *info);
+      world = g_world;
+      // (ZT_LIVE_NO_GOALS: its goals stopped and their popups closed, to
+      // measure the zoo itself)
+      if (ok && std::getenv("ZT_LIVE_NO_GOALS")) {
+        g_goals.outcome = 3;
+        g_goals.heldByPopup = false;
+        for (int k = 0; k < 50 && g_hud->dialogOpen(); k++)
+          g_hud->answerDialog(true);
+        g_popupPaused = false;
+        setGamePaused(false);
+      }
+      note((std::string("started scenario ") + scn + (ok ? " ok" : " FAILED")).c_str());
+      if (!ok)
+        return 1;
+    }
     if (const char *load = std::getenv("ZT_LIVE_LOAD")) {
       const bool ok = gameLoad(rm, load);
       world = g_world;
@@ -6206,6 +6456,94 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       if (!ok)
         return 1;
     }
+    // (the scene's "ui" lines: a panel button by its element id, a panel
+    // opened, or a left click at a screen point - to the HUD, then the world)
+    extern std::function<bool(const std::string &)> g_liveSceneUi;
+    g_liveSceneUi = [&](const std::string &line) {
+      std::istringstream w(line);
+      std::string what;
+      w >> what;
+      auto send = [&](int x, int y) {
+        Input in{};
+        in.type = InputType::POSITIONED;
+        in.event = InputEvent::LEFT_CLICK;
+        in.position = {x, y};
+        in.x = x;
+        in.y = y;
+        std::vector<Input> inputs = {in};
+        if (g_hud->handleInputs(inputs) == UiAction::NONE)
+          worldInputs(renderer, rm, inputs);
+        std::vector<Input> none;
+        g_hud->handleInputs(none);
+      };
+      if (what == "click") {
+        int id = 0;
+        w >> id;
+        UiElement *e = g_hud ? g_hud->getElementById(id) : nullptr;
+        if (!e)
+          return false;
+        const SDL_Rect r = e->getLastRect();
+        send(r.x + r.w / 2, r.y + r.h / 2);
+        return true;
+      }
+      if (what == "panel") {
+        int n = 0;
+        std::string arg;
+        w >> n;
+        std::getline(w, arg);
+        if (!arg.empty() && arg[0] == ' ')
+          arg.erase(0, 1);
+        if (!g_hud)
+          return false;
+        g_hud->showPanel(n, arg);
+        return true;
+      }
+      if (what == "mouse") {
+        int x = 0, y = 0;
+        w >> x >> y;
+        if (!g_hud)
+          return false;
+        send(x, y);
+        return true;
+      }
+      // (ours: "goals" - each goal's state, and the dialog up)
+      if (what == "goals") {
+        std::string met;
+        for (const Goals::Goal &g : g_goals.all())
+          met += g.name + "=" + std::to_string(g.state) + " ";
+        SDL_Log("[LiveScene] goals %s| dialog %d '%s'", met.c_str(), g_hud ? (int)g_hud->dialogOpen() : 0,
+                g_hud ? g_hud->dialogMessage().substr(0, 60).c_str() : "");
+        return true;
+      }
+      // (ours: "dialogok" - the dialogs up answered OK / Yes, a new
+      // exhibit's name as it's offered)
+      if (what == "dialogok") {
+        for (int k = 0; k < 10 && g_hud && g_hud->dialogOpen(); k++)
+          g_hud->answerDialog(true);
+        return true;
+      }
+      // (ours: "lay <fence key> x0 y0 x1 y1" - a fence dragged between two
+      // tile corners as a player would, charged and named as the game does)
+      if (what == "lay") {
+        std::string key;
+        int vx0 = 0, vy0 = 0, vx1 = 0, vy1 = 0;
+        w >> key >> vx0 >> vy0 >> vx1 >> vy1;
+        const int type = world->getFences().typeIndex(key);
+        if (type < 0)
+          return false;
+        const int toolWas = world->getFenceTool();
+        world->setFenceTool(type);
+        int x0, y0, x1, y1;
+        world->vertexToWindow(vx0, vy0, x0, y0);
+        world->vertexToWindow(vx1, vy1, x1, y1);
+        handleToolResult(world->mouseDown(x0, y0), rm);
+        world->mouseMove(x1, y1);
+        handleToolResult(world->mouseUp(x1, y1), rm);
+        world->setFenceTool(toolWas);
+        return true;
+      }
+      return false;
+    };
     setGamePaused(false);
     static bool sceneKeys[SDL_SCANCODE_COUNT] = {};
     const int result = runLiveScene(
@@ -6218,6 +6556,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           world->getFences().today = g_sim.today();
           world->update(sceneKeys, dt, dt);
           g_sim.update(dt);
+          g_goals.update(dt); // (a scenario's goals too, as the game's frame)
           worldInputs(renderer, rm, std::vector<Input>());
         });
     setGamePaused(true);
@@ -6471,10 +6810,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       g_sim.setCash(before);
       g_goals.evaluateAll();
       const bool popup = g_hud->hasDialog();
-      const double after = g_sim.cash();
+      const double whileUp = g_sim.cash();
       capture("finance_lowmoney_popup");
-      goalsReport << (after - before == 10000 && popup ? "PASS" : "FAIL") << " under $1,000: $"
-                  << std::lround(after - before) << " given, popup " << (popup ? "shown" : "not shown") << "\n";
       {
         // (read and dismissed, as a player would: Enter)
         std::vector<Input> enterKey(1);
@@ -6483,6 +6820,14 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         enterKey[0].key = SDLK_RETURN;
         g_hud->handleInputs(enterKey);
       }
+      // (the popup, pause=1, is modal: the goal giving the money comes after
+      // it in the list and waits on its OK - measured 11-22, the Lab's Play
+      // original: cash poked to $500, the popup up and the cash still 500.0,
+      // 10,538.5 once OK was clicked)
+      const double after = g_sim.cash();
+      goalsReport << (after - before == 10000 && popup && whileUp == before ? "PASS" : "FAIL")
+                  << " under $1,000: the popup, then $" << std::lround(after - before) << " given once it's read ("
+                  << std::lround(whileUp - before) << " while it was up), popup " << (popup ? "shown" : "not shown") << "\n";
       g_sim.setCash(500);
       g_goals.evaluateAll();
       goalsReport << (g_sim.cash() == 500 ? "PASS" : "FAIL") << " only once: a second time under $1,000 gives $"
@@ -7513,7 +7858,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     bool paged = listed.size() <= 12 || (g_hud->getElementById(8891) && first && lastTick && lastTick->isHidden());
     if (listed.size() > 12 && paged) {
       int rowY = sameRow->getLastRect().y, noteY = note ? note->getLastRect().y : 0;
-      click(8891);
+      // (to the last page: one click of the right arrow for each page after
+      // the first)
+      const int turns = (last / 12);
+      for (int k = 0; k < turns; k++)
+        click(8891);
       capture("gameopts_extras_page2");
       bool turned = first->isHidden() && !lastTick->isHidden();
       // (in the first page's rows, above the note: inside the panel)
@@ -7522,7 +7871,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       click(9050 + last);
       bool lastFlipped = *listed[last]->value != lastWas;
       click(9050 + last);
-      click(8890);
+      for (int k = 0; k < turns; k++)
+        click(8890);
       paged = paged && turned && inside && lastFlipped && *listed[last]->value == lastWas && !first->isHidden();
     }
     bool ownIds = true;
@@ -7690,8 +8040,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
               if (o.x > x0 - 3 && o.x < x0 + n + 3 && o.y > y0 - 3 && o.y < y0 + n + 3)
                 ok = false;
             if (ok) {
-              // (a path through it lifted first, as a player would: a
-              // fence can't cross one - the nofenceonpath switch - and the
+              // (a path through it lifted first, as a player would: with the
+              // nofenceonpath switch on a fence can't cross one, and the
               // loop wouldn't close)
               for (int y = y0; y < y0 + n; y++)
                 for (int x = x0; x < x0 + n; x++)
@@ -8956,8 +9306,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       capture("fence_drag_box");
       world->cycleFenceMode(1);
       world->cancelTool();
-      // The switch off: the original's drag, following the mouse step by
-      // step (a staircase here, not one bend)
+      // The switch off: the original's drag (zoo.exe 0x48e56c), an L from the
+      // piece pressed - along it first (a top side here: along x), one turn,
+      // then across to the cursor's tile
       std::string listed = devCommand({"features"}, rm);
       check("console lists the switches", listed.find("fencemodes") != std::string::npos &&
                                               listed.find("staffpaths") != std::string::npos);
@@ -8971,11 +9322,16 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       int turns = 0;
       for (size_t i = 1; i < fences.preview.size(); i++)
         turns += fences.preview[i].first.alongX != fences.preview[i - 1].first.alongX ? 1 : 0;
-      check(("fencemodes off: follows the mouse (" + std::to_string(fences.preview.size()) + " pieces, " +
+      {
+        std::string pv;
+        for (auto &pp : fences.preview)
+          pv += " " + std::string(pp.first.alongX ? "x" : "y") + std::to_string(pp.first.x) + "," + std::to_string(pp.first.y);
+        SDL_Log("[PanelShots] fencemodes off, drag from %d,%d:%s", cx - 4, cy - 4, pv.c_str());
+      }
+      check(("fencemodes off: the original's L (" + std::to_string(fences.preview.size()) + " pieces, " +
              std::to_string(turns) + " turns)").c_str(),
-            // (9, or 10 where a point by the test tank's pit picks the next
-            // grid point over)
-            fences.preview.size() >= 9 && fences.preview.size() <= 10 && turns > 1);
+            fences.preview.size() >= 10 && turns == 1 && fences.preview.front().first.alongX &&
+                !fences.preview.back().first.alongX);
       world->cancelTool();
       devCommand({"set", "fencemodes", "on"}, rm);
       world->setFenceTool(-1);
@@ -10225,7 +10581,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           for (int x = 5; x < map.getWidth() - 16 && sx0 < 0; x++) {
             bool ok = true;
             for (int i = -1; i < 13 && ok; i++)
-              for (int j = -1; j < 4 && ok; j++) {
+              for (int j = -1; j < 5 && ok; j++) {
                 ok = world->getFences().tileFit(x + i, y + j, map) == Fences::Fit::Ok &&
                      !map.isPath(x + i, y + j) && world->getFences().exhibitAt(x + i, y + j) < 0 &&
                      !ww.at(x + i, y + j);
@@ -10240,9 +10596,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           }
         check("ground for the block test", sx0 >= 0);
         if (sx0 >= 0) {
-          int g = map.getTile(sx0, sy0)->cornerHeight[0];
+          // (low enough for the block two units up: the terrain tool stops
+          // at 12, and the original's pick (0x4441ab) looks no higher)
+          int g = std::min(map.getTile(sx0, sy0)->cornerHeight[0], 10);
           for (int i = -1; i < 13; i++)
-            for (int j = -1; j < 4; j++)
+            for (int j = -1; j < 5; j++)
               if (MapTile *t = map.getTileMutable(sx0 + i, sy0 + j)) {
                 bool block = i >= 8 && i <= 11 && j >= 0 && j <= 2;
                 for (int c = 0; c < 4; c++)
@@ -11516,8 +11874,12 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         check(("a keeper heals the sick zebra and rakes the dung ($" + std::to_string(static_cast<int>(cost)) + ")").c_str(),
               healing && zz && an.shownHealth(*zz) == 100 && world->getItems().ofKind(ZooItems::Kind::Dung, pen).empty());
         const Fences::Exhibit *ex = fn.exhibit(pen);
-        check("the vet bill on the exhibit's upkeep too",
-              ex && std::lround(ex->upkeepTotal - exUpkeep0) == std::lround(229 + cost));
+        // (the vet bill: 20% of the zebra's price; the upkeep paid meanwhile
+        // can hold other staff's work elsewhere, a tank's feed)
+        const double vet = an.types()[an.member(zid) ? an.member(zid)->type : 0].cost * 0.2;
+        check(("the vet bill on the exhibit's upkeep too ($" +
+               std::to_string(ex ? std::lround(ex->upkeepTotal - exUpkeep0) : -1) + ")").c_str(),
+              ex && std::lround(ex->upkeepTotal - exUpkeep0) == std::lround(229 + vet) && cost >= vet);
       }
     }
     (void)fn;
@@ -14010,7 +14372,7 @@ int main(int argc, char *argv[]) {
 
   // Sync scenarios with database and sort by difficulty
   g_scenarioManager->syncWithDatabase();
-  g_scenarioManager->sortByDifficulty();
+  g_scenarioManager->sortAsListed();
 
   // The Options window on the main menu (the optionswindow extra)
   resource_manager.provide("ui/startup.lyt", mainMenuWithOptions);
@@ -14240,7 +14602,7 @@ int main(int argc, char *argv[]) {
         if (Features::hotkeys && g_hud && !g_world->getObjectTool().empty())
           g_hud->rotateHeld(input.key == SDLK_E ? 1 : -1);
         else
-          g_world->rotateView(input.key == SDLK_E ? 1 : -1);
+          g_world->rotateView(input.key == SDLK_E ? -1 : 1); // (as Rotate World Clockwise / Counter-clockwise)
       }
       // Tab (Shift+Tab back): how a path or walkway drag lays out
       if (input.event == InputEvent::KEY_DOWN && input.key == SDLK_TAB && !UiText::isEditing() &&
@@ -14299,6 +14661,19 @@ int main(int argc, char *argv[]) {
     // A scenario's ending chose (scenarioComplete): the next tutorial, or a
     // menu screen, one step a frame
     bool queuedAction = false;
+    // (a goal's click held back: once what was queued before it has run
+    // and been drawn)
+    if (g_queuedActions.empty() && !g_pendingGoalClicks.empty() && g_goalClick &&
+        g_currentState == LayoutState::GAME_LOOP) {
+      const int element = g_pendingGoalClicks.front();
+      if (goalClickWaits(element) && g_goalClickWaited < 30) {
+        g_goalClickWaited++;
+      } else {
+        g_goalClickWaited = 0;
+        g_pendingGoalClicks.erase(g_pendingGoalClicks.begin());
+        g_goalClick(element);
+      }
+    }
     if (!g_nextScenario.empty() && g_currentState == LayoutState::GAME_LOOP) {
       const std::string next = g_nextScenario;
       g_nextScenario.clear();
@@ -14389,6 +14764,7 @@ int main(int argc, char *argv[]) {
       // (what's open and done, as zoo.ini [scenario] has it now)
       g_scenarioManager->syncWithDatabase();
       populateScenarioList(layout, g_scenarioManager);
+      updateScenarioDetails(layout, g_scenarioManager, &resource_manager);
       break;
 
     // The main menu's Load Saved Game (the dialog; zoo.exe startup_LoadGame_click
@@ -14466,6 +14842,8 @@ int main(int argc, char *argv[]) {
     }
 
     case UiAction::SCENARIO_LIST_SELECTION:
+      if (g_scenarioListBox)
+        g_scenarioLastPick = g_scenarioListBox->getSelectedIndex();
       updateScenarioDetails(layout, g_scenarioManager, &resource_manager);
       break;
 
@@ -14539,11 +14917,16 @@ int main(int argc, char *argv[]) {
       break;
     // (zoo.exe main_RotateCW_click 0x4b071a, main_RotateCCW_click 0x416cb7:
     // the view's turn + 1, or + 3, of four - 0x4b06be)
+    // (ours numbers the view's turns the other way round from the original's
+    // +0x10 - the original's part of a save holds 4 - ours, SaveGame - so its
+    // + 1 is ours - 1. measured 11-22, the Lab's Play original, Tutorial 1:
+    // Rotate World Clockwise takes the lion exhibit from the top of the view
+    // to the right; ours had taken it to the left)
     case UiAction::HUD_ROTATE_CW:
-      g_world->rotateView(+1);
+      g_world->rotateView(-1);
       break;
     case UiAction::HUD_ROTATE_CCW:
-      g_world->rotateView(-1);
+      g_world->rotateView(+1);
       break;
     // (zoo.exe main_PauseButton_click 0x59c7a4 -> pauseGame 0x59c6b8: Pause hidden,
     // Play shown in its place, the game paused; Play the other way round)
@@ -14572,8 +14955,15 @@ int main(int argc, char *argv[]) {
       // stop the whole simulation. Only resume a game that the modal paused;
       // a zoo the player had already paused must stay paused on dismissal.
       bool dialogUp = gameModalOpen();
+      // (a question or a name asked for - the original's modal dialog,
+      // 0x4ff63c - holds the game without its paused state, as a goal's
+      // popup; Help pauses it)
+      const bool heldOnly = g_hud->dialogHolds() && !g_hud->isPanelOpen(38);
       if (dialogUp && !g_world->isPaused()) {
-        setGamePaused(true);
+        if (heldOnly)
+          g_world->setPaused(true);
+        else
+          setGamePaused(true);
         g_dialogPaused = true;
       } else if (!dialogUp && g_dialogPaused) {
         g_dialogPaused = false;
@@ -14587,7 +14977,7 @@ int main(int argc, char *argv[]) {
         g_resetSimulationFrame=false;g_speedClock.clearPending();deltaTime=0;lastFrameTime=SDL_GetTicks();
       }
       bool controlsSent=false;
-      const bool *frameKeys=g_console.isOpen() || UiText::isEditing() || dialogUp?noKeys:state;
+      const bool *frameKeys=g_console.isOpen() || UiText::isEditing() || dialogUp || g_hud->optionsOpen()?noKeys:state;
       auto advanceGame=[&](float simulationSeconds,float inputSeconds) {
       // (the date a building put down now opens on: ZTBuilding +0x180)
       g_world->objectsMutable().today = g_sim.today();
@@ -14795,6 +15185,38 @@ int main(int argc, char *argv[]) {
       updateZoomButtons(g_world); // the mouse wheel zooms too
       if (Embed::snapAsked() && g_hud) // (the Lab's Play: snap)
         g_hud->tooltipShot = true;
+      // ours: the Lab's Play "elements" - each element on screen, its id,
+      // name and where it was last drawn, in the window's pixels
+      // ours: the Lab's Play "feature <name> on|off" - a switch for this run
+      // only, not saved to zoo.ini (a test run as the original)
+      if (const std::string f = Embed::featureAsked(); !f.empty()) {
+        std::istringstream w(f);
+        std::string name, value;
+        w >> name >> value;
+        for (Features::Switch &s : Features::all())
+          if (name == s.name) {
+            *s.value = value == "on" || value == "1" || value == "true";
+            SDL_Log("[Lab] feature %s %s (this run only)", s.name, *s.value ? "on" : "off");
+          }
+      }
+      if (Embed::elementsAsked() && g_hud) {
+        const UiTransform t = hudTransform(window.renderer);
+        std::function<void(UiElement *, int)> list = [&](UiElement *e, int depth) {
+          if (!e || e->isHidden())
+            return;
+          const SDL_Rect r = e->getLastRect();
+          if (e->getId() && r.w > 0 && r.h > 0)
+            SDL_Log("[Elements] %d %s %d %d %d %d%s", e->getId(), e->getName().c_str(),
+                    static_cast<int>(std::lround(r.x * t.scale + t.offsetX)),
+                    static_cast<int>(std::lround(r.y * t.scale + t.offsetY)),
+                    static_cast<int>(std::lround(r.w * t.scale)), static_cast<int>(std::lround(r.h * t.scale)),
+                    e->isDisabled() ? " disabled" : "");
+          for (UiElement *c : e->getChildren())
+            list(c, depth + 1);
+        };
+        g_hud->forEachShownLayout([&](UiLayout *l) { list(l, 0); });
+        SDL_Log("[Elements] end");
+      }
       drawHud(window.renderer, &resource_manager);
       drawToolCost(window.renderer, &resource_manager);
       if (g_hud)

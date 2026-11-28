@@ -275,7 +275,36 @@ void TerrainTool::drag(int tx, int ty, float px, float py, float pixelsPerUnit) 
   if (!this->active || !this->held)
     return;
   if (this->painting) {
-    // Every tile the cursor passed over
+    // Every tile the cursor passed over - the tiles between where it was
+    // and where it is too, a tile at a time (measured 11-23, the Lab's Play
+    // original, Tutorial 3: the 5x5 savannah brush pressed and dragged in
+    // one jump paints the band between the two ends, where ours painted the
+    // two ends alone (50 tiles) - the line's stepping fitted to these
+    // costs, not traced in its code: terrainPaintRect 0x4f8fd8 paints one
+    // brush at a time, its caller's loop not found)
+    int x = this->pickX, y = this->pickY;
+    if (this->map->getTile(x, y)) {
+      const int dx = std::abs(tx - x), dy = -std::abs(ty - y);
+      const int sx = x < tx ? 1 : -1, sy = y < ty ? 1 : -1;
+      int err = dx + dy;
+      // (a line of tiles, diagonal steps allowed - measured 11-23 on open
+      // grass, 5x5 savannah: one jump 600,120 to 900,170 costs $4,690 in
+      // both; a zigzag after it, the original $6,510 in all, ours $6,790 -
+      // four tiles apart, not explained)
+      while (x != tx || y != ty) {
+        const int e2 = 2 * err;
+        const bool stepX = e2 >= dy, stepY = e2 <= dx;
+        if (stepX) {
+          err += dy;
+          x += sx;
+        }
+        if (stepY) {
+          err += dx;
+          y += sy;
+        }
+        paintAt(x, y, false);
+      }
+    }
     paintAt(tx, ty, false);
     this->lastX = px;
     this->lastY = py;

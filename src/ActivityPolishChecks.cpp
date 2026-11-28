@@ -2340,6 +2340,13 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             (ta.footX>2||ta.footY>2)&&mid==Fences::Fit::Ok&&nearFence==Fences::Fit::InTheWay&&zebraNear==Fences::Fit::Ok&&
             nearMsg==0&&overCliff==Fences::Fit::InTheWay&&overLow==Fences::Fit::Ok&&slopeLoose==Fences::Fit::Ok&&
             slopeCrate==Fences::Fit::InTheWay&&flatCrate==Fences::Fit::Ok);
+      // A dinosaur adopted is in hand as its egg (buya_Animals_click 0x4e2cf8,
+      // measured 11-24 in Play original, the Dinosaur Digs tutorial: the
+      // cursor holds an egg, green inside the new exhibit): its egg's small
+      // footprint, so it goes down by the fence where the grown one can't
+      const Fences::Fit eggNear=a.canPlace(allo,30.5f,nearY,map,f,Original::placedUnitFacing,true);
+      check("a dinosaur being adopted is its egg: it fits by the fence where the grown one doesn't (0x4e2cf8)",
+            a.adoptsAsEgg(allo)&&!a.adoptsAsEgg(zebra)&&eggNear==Fences::Fit::Ok&&nearFence==Fences::Fit::InTheWay);
       // #293: the footprints turned with its facing (+0x12c & 3 not 0:
       // x and y swapped, 0x4272d4 / 0x410803), a new one's facing from
       // Adopt's rotation and the view's (zooViewMouse 0x4e00d3, ((r - view)
@@ -3118,6 +3125,19 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       f.remove(pe,map);f.remove(ce,map);
       out<<"STAFFEDGE picket "<<overPicket<<", chain-link "<<overChain<<", open "<<openStep<<"\n";
       check("staff cross a picket fence but not a chain-link one (0x440524: +0x191, no [HabitatFence])",overPicket&&!overChain&&openStep);
+      // (and only a habitat fence parts the ground into an exhibit: zoo.exe 0x44d598 tests +0x192 -
+      // a picket ring round 2 x 2 tiles makes none, a chain-link one does)
+      auto ring=[&](int x0,int y0,int type,bool place) {
+        for(int k=0;k<2;++k)for(const Fences::Edge &e:{Fences::Edge{true,x0+k,y0},Fences::Edge{true,x0+k,y0+2},
+                                                       Fences::Edge{false,x0,y0+k},Fences::Edge{false,x0+2,y0+k}}) {
+          if(place)f.place(e,type,0,map);else f.remove(e,map);
+        }
+        return f.updateExhibits(map,1,0,1).size();
+      };
+      const size_t inPicket=ring(50,44,picket,true),inChain=ring(56,44,chain,true);
+      ring(50,44,picket,false);ring(56,44,chain,false);
+      out<<"GARDENRING picket "<<inPicket<<", chain-link "<<inChain<<"\n";
+      check("a picket fence round ground makes no exhibit, a chain-link one does (0x44d598: +0x192, [HabitatFence])",inPicket==0&&inChain==1);
     }
     st.clear();
   }

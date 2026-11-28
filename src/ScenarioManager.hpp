@@ -65,7 +65,7 @@ public:
   void syncWithDatabase();
 
   // Sort scenarios by difficulty
-  void sortByDifficulty();
+  void sortAsListed();
 
 private:
   ResourceManager *resource_manager;
@@ -73,7 +73,7 @@ private:
   std::vector<ScenarioInfo> scenarios;
   std::vector<FreeformMap> freeform_maps;
 
-  void parseScenarioConfig(IniReader *reader);
+  void parseScenarioConfig(IniReader *reader, int expansions = 3);
   void parseFreeformConfig(IniReader *reader);
   std::string loadTextFile(const std::string &path);
   std::string wrapText(const std::string &text, int charsPerLine);

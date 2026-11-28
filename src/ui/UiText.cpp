@@ -120,6 +120,7 @@ void UiText::setText(const std::string& newText) {
     text_string = newText;
     // 55 chars fits the box well
     this->cached_lines = splitToLines(newText, 55); 
+    this->wrapped_width = -1;
     setScroll(this, 0); 
     this->rowScroll = 0;
   }
@@ -184,8 +185,9 @@ UiAction UiText::handleInputs(std::vector<Input> &inputs) {
   }
   if (cached_lines.size() <= 1) return UiAction::NONE; // Don't scroll single lines
 
-  // [FIX] Add +15 pixels buffer to account for padding
-  int total_h = ((int)cached_lines.size() * 14) + 15; 
+  // [FIX] Add +15 pixels buffer to account for padding (the lines as
+  // drawLines spaces them)
+  int total_h = ((int)cached_lines.size() * (resource_manager->getFontLineHeight(font, ini_reader->getInt(name, "fontsize", 0)) + 1)) + 15;
   int view_h = dest_rect.h;
   int max_scroll = std::max(0, total_h - view_h);
   
@@ -291,6 +293,35 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
     this->drawRows(renderer);
     return;
   }
+  // A text of several lines wraps its words at the box's width (zoo.exe's
+  // texts: DrawText with DT_WORDBREAK in the box). measured 11-22, the Lab's
+  // Play original, the Tutorial & Scenario story: "...successful zoo. Your
+  // task is to" on one line, 357 px of the box's 374 - ours had cut every
+  // text at 55 letters, "is to" onto the next line
+  if (!this->linked && dest_rect.w > 0 && this->cached_lines.size() > 1 && this->wrapped_width != dest_rect.w) {
+    const int fontSize = ini_reader->getInt(name, "fontsize", 0);
+    std::vector<std::string> lines;
+    std::stringstream paragraphs(this->text_string);
+    std::string paragraph;
+    while (std::getline(paragraphs, paragraph)) {
+      std::istringstream words(paragraph);
+      std::string word, current;
+      bool any = false;
+      while (words >> word) {
+        any = true;
+        const std::string candidate = current.empty() ? word : current + " " + word;
+        if (!current.empty() && resource_manager->getTextWidth(font, fontSize, candidate) > dest_rect.w) {
+          lines.push_back(current);
+          current = word;
+        } else {
+          current = candidate;
+        }
+      }
+      lines.push_back(any ? current : std::string());
+    }
+    this->cached_lines = lines;
+    this->wrapped_width = dest_rect.w;
+  }
   bool is_multiline = (this->cached_lines.size() > 1);
 
   // One line of text wider than its box wraps at word breaks to the box's
@@ -339,11 +370,14 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
                  (uint8_t)std::atoi(colorValues[2].c_str()), 255};
       if (has_color_override)
         color = color_override;
-      int lineHeight = resource_manager->getFontLineHeight(font, fontSize);
+      // (the font's height and one between lines, as a list's rows -
+      // measured 11-22, the Lab's Play original: Tutorial 1's first popup,
+      // Arial Bold 9, 15 px; ours had 14)
+      int lineHeight = resource_manager->getFontLineHeight(font, fontSize) + 1;
       int y = dest_rect.y;
       for (const std::string &line : lines) {
         SDL_Texture *t = resource_manager->getStringTexture(renderer, font, line,
-                                                            color, fontSize);
+                                                            color, fontSize, this->shadowText());
         if (t) {
           int w = 0, h = 0;
           resource_manager->getTextSize(t, &w, &h);
@@ -363,16 +397,15 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
     }
   }
 
-  // 2. Draw Background (only if multiline)
-  if (is_multiline) {
-      SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 60); // Dark background
-      if (RenderSettings::drawsUiArt())
-          ZT_RenderFillRect(renderer, &dest_rect);
-      
-      // Set Clipping
+  // 2. Clipped to its box (only if multiline). measured 11-22, the Lab's
+  // Play original, the Tutorial & Scenario screen's story (scenario.lyt
+  // Story, 50004, transparent): no fill behind it - the backdrop's pixels
+  // as the picture has them (ours had darkened the box); its first line at
+  // the box's corner, the lines 16 px apart for Arial Bold 10 - the font's
+  // height and one, as a list's rows (ours: 4 px in, 14 apart)
+  const int pitch = resource_manager->getFontLineHeight(font, ini_reader->getInt(name, "fontsize", 0)) + 1;
+  if (is_multiline)
       SDL_SetRenderClipRect(renderer, &dest_rect);
-  }
 
   // 3. Color Setup
   std::vector<std::string> color_values = ini_reader->getList(name, "forecolor");
@@ -384,26 +417,26 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
       color = color_override;
 
   // 4. Render Lines
-  int start_x = dest_rect.x + (is_multiline ? 4 : 0); 
-  int start_y = dest_rect.y + (is_multiline ? 4 : 0); 
+  int start_x = dest_rect.x;
+  int start_y = dest_rect.y;
   int current = getScroll(this);
   int y_pos = start_y - current;
   
   for (const std::string& line : cached_lines) {
       // Optimization: Skip lines outside view
       if (is_multiline) {
-          if (y_pos + 20 < dest_rect.y) { y_pos += 14; continue; }
+          if (y_pos + 20 < dest_rect.y) { y_pos += pitch; continue; }
           if (y_pos > dest_rect.y + dest_rect.h) break;
       }
       
       // If the line is empty (blank space), just skip drawing but ADVANCE Y
       if (line.empty()) {
-          y_pos += 14; 
+          y_pos += pitch; 
           continue; 
       }
 
       SDL_Texture* t = resource_manager->getStringTexture(
-          renderer, font, line, color, ini_reader->getInt(name, "fontsize", 0));
+          renderer, font, line, color, ini_reader->getInt(name, "fontsize", 0), this->shadowText());
       if (t) {
           int w, h;
           resource_manager->getTextSize(t, &w, &h);
@@ -422,14 +455,14 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
           if (RenderSettings::drawsUiText())
               ZT_RenderCopy(renderer, t, NULL, &dst);
       }
-      y_pos += 14; 
+      y_pos += pitch; 
   }
 
   // 5. Reset Clip
   if (is_multiline) SDL_SetRenderClipRect(renderer, NULL);
 
   // 6. Draw Scrollbar (Zoo Tycoon Style)
-  int total_h = ((int)cached_lines.size() * 14) + 15;
+  int total_h = ((int)cached_lines.size() * pitch) + 15;
   if (is_multiline && total_h > dest_rect.h && RenderSettings::drawsUiArt()) {
       int bar_x = dest_rect.x + dest_rect.w - 10;
       int bar_h = dest_rect.h;
@@ -496,7 +529,7 @@ void UiText::drawRows(SDL_Renderer *renderer) {
   for (int i = this->rowScroll; i < static_cast<int>(this->rows.size()) && i - this->rowScroll < this->viewRows; i++) {
     if (this->rows[i].empty())
       continue;
-    SDL_Texture *t = resource_manager->getStringTexture(renderer, font, this->rows[i], color, fontSize);
+    SDL_Texture *t = resource_manager->getStringTexture(renderer, font, this->rows[i], color, fontSize, this->shadowText());
     if (!t || !RenderSettings::drawsUiText())
       continue;
     int w = 0, h = 0;

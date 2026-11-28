@@ -389,47 +389,67 @@ bool WorldRenderer::screenToWorld(float sx, float sy, const WorldMap &map,
     default: wx = pu; wy = pv; break;
     }
   };
-  // The ground's height at a world point (its tile's corners blended); no
-  // tile: far below
-  auto ground = [&](float wx, float wy, bool &on) {
-    const MapTile *t = map.getTile(static_cast<int>(std::floor(wx)),
-                                   static_cast<int>(std::floor(wy)));
-    on = t != nullptr;
-    if (!t)
-      return -1e9f;
-    float fx = wx - std::floor(wx), fy = wy - std::floor(wy);
-    float top = t->cornerHeight[CORNER_X0Y0] * (1 - fx) + t->cornerHeight[CORNER_X1Y0] * fx;
-    float bottom = t->cornerHeight[CORNER_X0Y1] * (1 - fx) + t->cornerHeight[CORNER_X1Y1] * fx;
-    return top * (1 - fy) + bottom * fy;
-  };
-  // Along the line of sight from the highest ground down: the first place
-  // it meets the ground is what is seen there (the nearest to the viewer)
-  const float step = 0.125f;
-  float hi = map.getMaxHeight() + 1.0f, lo = map.getMinHeight() - 1.0f;
-  bool on = false;
-  for (float h = hi; h >= lo; h -= step) {
-    float wx, wy;
-    at(h, wx, wy);
-    float g = ground(wx, wy, on);
-    if (on && g >= h) {
-      // Narrow it down between h and h + step
-      float a = h, b = h + step;
-      for (int i = 0; i < 8; i++) {
-        float m = (a + b) * 0.5f;
-        at(m, wx, wy);
-        bool o;
-        if (ground(wx, wy, o) >= m && o)
-          a = m;
-        else
-          b = m;
-      }
-      at(a, x, y);
-      return true;
+  // zoo.exe 0x4441ab (0x4b0944 at the other zooms): the ground under a
+  // screen point is searched for, not solved for. In 4 px steps from 192 px
+  // above down to 192 below, the map point under the screen point at that
+  // height (in 64ths of a tile, rounded); the first whose ground lies within
+  // 4 px of that height is taken, else the nearest found (none on the map:
+  // the point at height 0). So on flat ground it lands 4 px below the
+  // cursor, and by a raised edge it can take the ground in front.
+  // The ground's height in px (0x40f24d, by the tile's slope code +0x81):
+  // the tile is two flat triangles split along the diagonal whose corners
+  // are level (two level pairs, a saddle: the lower pair), each term
+  // truncated as (coord * 16) >> 6
+  const float unit = getHeightUnitPixels() > 0 ? getHeightUnitPixels() : 16.0f;
+  auto groundPx = [&](const MapTile &t, int sx64, int sy64) {
+    const int a = t.cornerHeight[CORNER_X0Y0], b = t.cornerHeight[CORNER_X1Y0];
+    const int c = t.cornerHeight[CORNER_X0Y1], d = t.cornerHeight[CORNER_X1Y1];
+    const int qx = sx64 * 16 / 64, qy = sy64 * 16 / 64;
+    bool anti; // split along x + y = 64 (else along x = y)
+    if (b == c && a != d)
+      anti = true;
+    else if (a == d && b != c)
+      anti = false;
+    else if (a == d && b == c)
+      anti = b < a;
+    else
+      anti = false; // (a plane, either split the same)
+    if (anti) {
+      if (sx64 + sy64 < 64)
+        return 16 * a + (b - a) * qx + (c - a) * qy;
+      return 16 * (b + c - d) + (d - c) * qx + (d - b) * qy;
     }
+    if (sy64 < sx64)
+      return 16 * a + (b - a) * qx + (d - b) * qy;
+    return 16 * a + (d - c) * qx + (c - a) * qy;
+  };
+  auto tileOf = [&](int v) { return v / 64; }; // (toward zero, as the original)
+  float bx, by;
+  at(0, bx, by);
+  int bestX = static_cast<int>(std::nearbyint(bx * 64)), bestY = static_cast<int>(std::nearbyint(by * 64));
+  int best = 0x7fffffff;
+  for (int h = 192; h >= -192; h -= 4) {
+    float wx, wy;
+    at(h / unit, wx, wy);
+    const int x64 = static_cast<int>(std::nearbyint(wx * 64)), y64 = static_cast<int>(std::nearbyint(wy * 64));
+    const int tx = tileOf(x64), ty = tileOf(y64);
+    if (tx >= 0 && ty >= 0)
+      if (const MapTile *t = map.getTile(tx, ty)) {
+        const int g = groundPx(*t, x64 % 64, y64 % 64);
+        const int dist = std::abs(g - h);
+        if (dist < best) {
+          best = dist;
+          bestX = x64;
+          bestY = y64;
+        }
+      }
+    if (best <= 4)
+      break;
   }
-  // Off the map: where it would be at height 0
-  at(0, x, y);
-  return false;
+  x = bestX / 64.0f;
+  y = bestY / 64.0f;
+  const int tx = tileOf(bestX), ty = tileOf(bestY);
+  return tx >= 0 && ty >= 0 && map.getTile(tx, ty) != nullptr;
 }
 
 CompassDirection WorldRenderer::screenSide(float dx, float dy) const {

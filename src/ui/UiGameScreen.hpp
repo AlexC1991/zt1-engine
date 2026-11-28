@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -240,7 +241,9 @@ public:
   UiAction clickElement(int id);
   // The same popup with Yes and No (zoo.exe 0x4ff63c's 4: the scenario's
   // ending, scenarioComplete 0x48a408)
-  void popupYesNo(const std::string &message, std::function<void()> yes, std::function<void()> no);
+  // (image: the picture in its image 1, 45204 - the scenario's ending's)
+  void popupYesNo(const std::string &message, std::function<void()> yes, std::function<void()> no,
+                  const std::string &image = "");
   // A question with Yes, No and Cancel (zoo.exe showDialog 0x4fff2c ->
   // 0x4ff63c style 3: confirm.lyt 45000 with its question picture, Yes
   // 45010, No 45011 and Cancel 45013 at their x / y, OK hidden; the answer
@@ -271,10 +274,30 @@ public:
   std::string objectiveText() const { return this->objective; }
   void clickObjective();
   std::function<void()> onObjectiveClick;
+  // the last dialog closed, none waiting (the goals held by a modal popup go
+  // on then, as the original's goal round does once its dialog returns)
+  std::function<void()> onDialogsGone;
   // A notice with just OK and the exclamation mark ("Plains Zebra 2 has
   // escaped.")
   void tell(const std::string &message);
+  // An escaped animal's alert (zoo.exe escapeAlert 0x58cb88): the OK notice
+  // with the exclaim icon, not modal - the game goes on behind it - and one
+  // only: another while it's up (or waiting) puts its words in its place
+  void alert(const std::string &message);
+  // the dialog up holds the game (a modal one: popups with pause=, questions,
+  // names - not an alert)
+  bool dialogHolds() const { return this->dialog.layout != nullptr && this->dialog.held; }
   bool hasDialog() const { return this->dialog.layout != nullptr; }
+  // The elements a scenario's goals have greyed out (trigger 2/3-6, 12-16):
+  // a panel's own refresh doesn't light them again till a goal does
+  void setScenarioDisabled(int id, bool off) {
+    if (off)
+      this->scenarioOff.insert(id);
+    else
+      this->scenarioOff.erase(id);
+  }
+  bool scenarioDisabled(int id) const { return this->scenarioOff.count(id) > 0; }
+  std::set<int> scenarioOff;
   // (checks) the open dialog's message, and it answered: Yes / OK, or No
   std::string dialogMessage() const;
   void answerDialog(bool yes);
@@ -292,7 +315,8 @@ public:
   // Opens the Exhibit/Show List on an exhibit (clicked on the map)
   void showExhibit(int id);
   void setShows(Shows *shows) { this->shows = shows; }
-  void showShow(int id);
+  // (beside: opened by the Exhibit/Show List's pick, the list left open)
+  void showShow(int id, bool beside = false);
   void refreshShow();
   // (checks) the frequency list's row picked, as a click on it does
   void pickShowFrequency(int row);
@@ -392,6 +416,15 @@ public:
   // Whether a point (layout units) is on an open panel (the wheel scrolls
   // its lists there rather than zooming the map)
   bool isOverPanel(int x, int y) const;
+  // The building whose Building Information is open (-1: none)
+  int shownBuildingId() const { return this->shownBuilding; }
+  // ours: each layout on screen - the HUD's own and every open panel's (the
+  // Lab's Play "elements" list)
+  void forEachShownLayout(const std::function<void(UiLayout *)> &f) const {
+    for (const Entry &e : this->entries)
+      if (e.layout && (!e.panel || e.open))
+        f(e.layout);
+  }
   void setPanelOpen(int id, bool open);
   // Opens a panel as its HUD button would (closing the others) and, for a
   // buy panel, picks the tab for a category (empty: leave the tabs)
@@ -414,6 +447,14 @@ public:
   bool hasPopup() const { return this->filter.open; }
   void drawPopup(SDL_Renderer *renderer, SDL_Rect *layout_rect);
   void setFilter(int panelId, int choice);
+  // The content filter every panel shares (0 All .. 3 Marine Mania; Mods: 0)
+  int contentFilter() const {
+    auto it = this->filterChoice.find(15);
+    return it == this->filterChoice.end() || it->second == kFilterMods ? 0 : it->second;
+  }
+  // The filter's choices greyed, out of reach (zoo.exe applyStartSettings
+  // 0x4576e4 -> 0x457754: a scenario's packs it hasn't got)
+  std::set<int> filterOff;
 
 private:
   std::unique_ptr<IniReader> dateTimeIni;
@@ -560,6 +601,8 @@ public:
   // What it costs so far (shown; negative: more than the zoo has) and
   // what Accept and Undo ask for
   void setTerraformCost(float cost);
+  // (Terrain Types: a brush stroke's price where the brush is)
+  void setTerrainStrokePrice(int price);
   std::function<void(bool accept)> terraformCommand;
 private:
 
@@ -601,6 +644,8 @@ private:
   UiAction pendingAction = UiAction::NONE;
   // Whether an item of a pack (0..2) shows with a panel's filter (Mods:
   // only what a switched-on mod adds or changes)
+  // An item of a buy panel's list by its [Member] lists (zoo.exe 0x4e8cc8)
+  bool passesFilter(int panelId, const CatalogItem &item) const;
   bool passesFilter(int panelId, int expansion, bool fromMod = false) const {
     auto it = this->filterChoice.find(panelId);
     if (it != this->filterChoice.end() && it->second == kFilterMods)
@@ -620,7 +665,12 @@ private:
     std::function<void()> no; // (No pressed)
     bool submit = false, cancel = false;
     bool dismiss = false; // (Cancel pressed: closed, nothing done)
+    bool held = true;     // modal: the game held while it's up
+    bool alert = false;   // an escape alert (alert())
+    Uint32 closeAt = 0;   // closes itself then (SDL_GetTicks; 0: stays up)
   } dialog;
+  std::string pendingAlert; // an alert waiting its turn, its latest words
+  bool alertQueued = false;
   std::vector<std::function<void()>> dialogQueue; // waiting their turn
   void closeDialog();
   void handleDialog(std::vector<Input> &inputs);

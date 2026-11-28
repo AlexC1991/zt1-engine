@@ -161,6 +161,10 @@ public:
   // Draws every object over the terrain, back to front
   // 'under': whether a world point is under something raised (a walkway
   // deck): what stands there draws first, beneath it
+  // The building whose information window is open: the selection arrow
+  // over it (ui/select/selsmall, as over a selected animal or gate)
+  int selected = -1;
+  Animation *selectArrow = nullptr;
   void draw(SDL_Renderer *renderer, const WorldRenderer &view,
             const WorldMap &map,
             const std::vector<Fences::Drawable> &fences = {},

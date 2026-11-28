@@ -88,6 +88,12 @@ private:
   
   // Cache for scrollable lines
   std::vector<std::string> cached_lines;
+  // the layout's shadowtext: 0 draws the words with no black copy behind
+  // them (measured 11-22, the Lab's Play original: Tutorial 1's first popup,
+  // confirml.lyt Message shadowtext=0 - plain brown words; ours had shadowed
+  // every text)
+  bool shadowText() const { return ini_reader->getInt(name, "shadowtext", 1) != 0; }
+  int wrapped_width = -1; // the box width cached_lines were wrapped to (-1: by setText's count)
 
   bool editable = false;
   Uint32 edit_started = 0;

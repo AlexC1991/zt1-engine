@@ -940,7 +940,7 @@ void World::update(const bool *state, float deltaTime, float inputSeconds) {
         ex->donationsTotal += b.donated;
       }
     for (const Fences::Exhibit &ex : fences.exhibits())
-      if (ex.builtAt < 0)
+      if (!ex.builtKnown())
         if (Fences::Exhibit *e = fences.exhibit(ex.id))
           e->builtAt = guests.clock;
     guests.updateSounds(deltaTime);
@@ -1907,27 +1907,38 @@ bool World::pickFence(int x, int y, float &wx, float &wy) {
   return true;
 }
 
-Fences::Edge World::nearestEdge(float wx, float wy) const {
-  float fx = wx - std::floor(wx), fy = wy - std::floor(wy);
-  int tx = static_cast<int>(std::floor(wx)), ty = static_cast<int>(std::floor(wy));
-  float d[4] = {fy, 1 - fy, fx, 1 - fx}; // top, bottom, left, right
-  int best = 0;
-  for (int i = 1; i < 4; i++)
-    if (d[i] < d[best])
-      best = i;
-  Fences::Edge e;
-  switch (best) {
-  case 0: e = {true, tx, ty}; break;
-  case 1: e = {true, tx, ty + 1}; break;
-  case 2: e = {false, tx, ty}; break;
-  default: e = {false, tx + 1, ty}; break;
+// The side of a tile (zoo.exe's 0 top, 2 right, 4 bottom, 6 left) as an edge
+static Fences::Edge sideEdge(int tx, int ty, int side) {
+  switch (side) {
+  case 0: return {true, tx, ty};
+  case 4: return {true, tx, ty + 1};
+  case 6: return {false, tx, ty};
+  default: return {false, tx + 1, ty};
   }
-  return e;
+}
+
+// zoo.exe zooViewMouse 0x4ded90 (0x4e04a9): the side of the tile under the
+// cursor by the tile's diagonals, in 64ths: x < y: left if y <= 64 - x,
+// else bottom; else top if y <= 64 - x, else right
+static int sideUnder(int sx, int sy) {
+  if (sx < sy)
+    return sy <= 64 - sx ? 6 : 4;
+  return sy <= 64 - sx ? 0 : 2;
+}
+
+Fences::Edge World::nearestEdge(float wx, float wy) const {
+  const int x64 = static_cast<int>(std::lround(wx * 64)), y64 = static_cast<int>(std::lround(wy * 64));
+  const int tx = static_cast<int>(std::floor(x64 / 64.0)), ty = static_cast<int>(std::floor(y64 / 64.0));
+  return sideEdge(tx, ty, sideUnder(x64 - tx * 64, y64 - ty * 64));
 }
 
 void World::setFenceTool(int type) {
   this->fenceTool = type;
-  this->worldRenderer.setToolGrid(type >= 0); // the grid, as in the original
+  // (no grid for a fence or tank wall in hand - measured 11-25, the Lab's Play
+  // original, Marine Mania tutorial: Concrete Edge and Glass held and dragged
+  // with no grid drawn; it shows with the terrain tools - Dinosaur Digs
+  // tutorial, Modify Terrain)
+  this->worldRenderer.setToolGrid(this->terrain.isActive() || !this->pathTool.empty());
   this->fences.previewType = type;
   this->fences.preview.clear();
   this->hoverPrice = -1;
@@ -2020,7 +2031,7 @@ void World::setPathTool(const std::string &type, int cost) {
   this->line = {};
   this->deckPreview.clear();
   this->hoverPrice = -1;
-  this->worldRenderer.setToolGrid(!type.empty() || this->fenceTool >= 0);
+  this->worldRenderer.setToolGrid(!type.empty() || this->terrain.isActive());
   if (!type.empty())
     this->bulldozer = false;
 }
@@ -3102,7 +3113,7 @@ void World::sellAnimal(int id) {
 void World::setTerrainTool(bool active, bool painting, int type, int size, int mode) {
   if (active != this->terrain.isActive()) {
     this->terrain.setActive(active);
-    this->worldRenderer.setToolGrid(active || this->fenceTool >= 0 || !this->pathTool.empty());
+    this->worldRenderer.setToolGrid(active || !this->pathTool.empty());
     this->hoverPrice = -1;
     if (active)
       this->bulldozer = false;
@@ -3524,11 +3535,29 @@ Fences::Fit World::objectFit(const std::string &file, float x, float y, int faci
       const MapTile *t = this->worldMap.getTile(tx, ty);
       if (!t || !this->fences.insideZoo(tx, ty))
         return Fences::Fit::Outside;
-      if (t->terrainType == 9 || t->terrainType == 10 || this->worldMap.isPath(tx, ty))
+      // (a path is no bar: zoo.exe's object check 0x4f7fbd asks no path
+      // flag - measured 11-24, the Lab's Play original, Dinosaur Digs
+      // tutorial: a fern bush put down on a brick path and on the paved rim
+      // inside the new exhibit; ours refused both)
+      // (water terrain - tile +0x83 & 3, the lake's 9 and 10 - takes only
+      // what swims: unitFootprintFits 0x4f7fbd, not lenient, refuses a water
+      // tile when slot 0xbc (cSwims, scenery type +0x12f) is clear and a land
+      // tile when slot 0xc0 (cOnlySwims, +0x133) is set; measured 11-25, the
+      // Lab's Play original, Marine Mania tutorial: the Swim with Dolphins
+      // put down on the lagoon)
+      const bool lake = t->terrainType == 9 || t->terrainType == 10;
+      if (lake && !flags.swims && !flags.onlySwims)
         return Fences::Fit::Outside;
-      const auto *pool=this->fences.exhibit(this->fences.exhibitAt(tx,ty));
-      if(flags.deadOnLand && (!pool || !pool->tank || pool->water<=0)) {
-        this->fitMessage=10564;return Fences::Fit::Outside;
+      // cOnlySwims (scenery type +0x133, the object's class slot 0xc0) only on
+      // water terrain: "This object must be placed on water terrain." (zoo.exe
+      // 0x505c0a, after tankCheckPlacement). Kelp has cDeadOnLand, not
+      // cOnlySwims: it goes down on dry land and shows dead there - measured
+      // 11-25, the Lab's Play original, Marine Mania tutorial: three of six
+      // kelp clicked off the water stood dry on the slab and counted for the
+      // tutorial's six; ours refused them with that message
+      if (flags.onlySwims && !lake) {
+        this->fitMessage = 10564;
+        return Fences::Fit::Outside;
       }
       // In a tank (zoo.exe 0x4df688): only what goes under the water or on
       // its surface ("This object can not be placed in a tank."); a surface
@@ -3735,6 +3764,20 @@ bool World::cancelLine() {
 // measured: in the original (the Lab's Play original, 2026-11-11) a right
 // click while a fence or path is being dragged takes the drag back - its
 // preview gone, nothing laid when the button's let go - and keeps the tool
+// zoo.exe zooViewMouse 0x4ded90: a unit put down where another stands is
+// refused, "This object cannot be placed because there is something in the
+// way." (10555) - tileThingsCross 0x427360, each thing on the tile whose
+// screen box crosses the new one's. ours: the boxes taken as half a tile
+// round each, as Animals::canPlace takes them for another animal. measured
+// 11-23, the Lab's Play original, Tutorial 2: a zookeeper over the Bengal
+// tiger just adopted, red and refused with 10555; ours hired it there
+bool World::animalInTheWay(float x, float y) const {
+  for (const Animals::Member &m : this->animals.members())
+    if (!m.hidden && std::fabs(m.x - x) < 0.5f && std::fabs(m.y - y) < 0.5f)
+      return true;
+  return false;
+}
+
 bool World::cancelTool() {
   if (this->cancelLine())
     return true;
@@ -3784,6 +3827,107 @@ const char *World::fenceModeName(FenceMode m) {
   case FenceMode::Straight: return "Straight";
   default: return "Rectangle";
   }
+}
+
+// zoo.exe 0x48e56c (fences: the zoo view's +0x3af set): the drag's fence,
+// from the piece pressed (its tile and side) to the cursor (in 64ths of a
+// tile). An L: first along the pressed piece's own way (x for a top or
+// bottom side, y for a left or right one), then across. The far leg's side
+// is picked by where the cursor is from the pressed piece's middle
+// (0x40f26c with 0x49336d's point: 32,0 top, 63,32 right, 32,63 bottom,
+// 0,32 left), moving the cursor's tile one back or on so the leg runs up
+// the grid line the cursor is nearest; once the cursor is across the
+// pressed piece (its tile's far half, or a tile beyond), a piece turns the
+// corner (0x48ed20's cases), and a far leg going back over the first leg's
+// end starts one tile short of it. Each leg 0x48ec4b (x) and 0x48eb89 (y).
+void World::layOriginalDrag(int x64, int y64) {
+  this->fences.preview.clear();
+  auto add = [&](int tx, int ty, int side) {
+    const Fences::Edge e = sideEdge(tx, ty, side);
+    for (auto &p : this->fences.preview)
+      if (p.first == e)
+        return;
+    this->fences.preview.push_back({e, this->fences.canPlace(e, this->worldMap)});
+  };
+  auto sign = [](int v) { return v > 0 ? 1 : v < 0 ? -1 : 0; };
+  const int ax = this->pressTileX, ay = this->pressTileY, side = this->pressSide;
+  int cx = static_cast<int>(std::floor(x64 / 64.0)), cy = static_cast<int>(std::floor(y64 / 64.0));
+  const int subX = x64 - cx * 64, subY = y64 - cy * 64;
+  // The pressed piece's middle
+  static const int mid[8][2] = {{32, 0}, {63, 0}, {63, 32}, {63, 63}, {32, 63}, {0, 63}, {0, 32}, {0, 0}};
+  const int px = ax * 64 + mid[side & 7][0], py = ay * 64 + mid[side & 7][1];
+  const bool xFirst = side == 0 || side == 4; // (+0x3d0: 1, else 2)
+  int xSide = side, ySide = side;             // (+0x3d8, +0x3dc)
+  if (xFirst) {
+    if (side == 0) {
+      if (x64 < px) {
+        if (y64 < py) { ySide = 2; cx--; } else ySide = 6;
+      } else {
+        if (y64 < py) { ySide = 6; cx++; } else ySide = 2;
+      }
+    } else {
+      if (x64 > px) {
+        if (y64 > py) { ySide = 6; cx++; } else ySide = 2;
+      } else {
+        if (y64 <= py) ySide = 6; else { ySide = 2; cx--; }
+      }
+    }
+  } else {
+    if (side == 6) {
+      if (y64 < py) {
+        if (x64 < px) { xSide = 4; cy--; } else xSide = 0;
+      } else {
+        if (x64 < px) { xSide = 0; cy++; } else xSide = 4;
+      }
+    } else {
+      if (y64 > py) {
+        if (x64 > px) { xSide = 0; cy++; } else xSide = 4;
+      } else {
+        if (x64 <= px) xSide = 0; else { xSide = 4; cy--; }
+      }
+    }
+  }
+  int dx = cx - ax, dy = cy - ay;
+  const int sx = sign(dx), sy = sign(dy);
+  // Across the pressed piece: a piece turns the corner
+  bool corner = false;
+  switch (side) {
+  case 0: corner = sy > 0 || (sy == 0 && subY > 32); break;
+  case 4: corner = sy < 0 || (sy == 0 && subY < 32); break;
+  case 2: corner = sx < 0 || (sx == 0 && subX < 32); break;
+  default: corner = sx > 0 || (sx == 0 && subX > 32); break;
+  }
+  // The far leg going back over the near leg's end
+  const bool back = xFirst ? ((ySide == 6 && sx > 0) || (ySide == 2 && sx < 0))
+                           : ((xSide == 4 && sy < 0) || (xSide == 0 && sy > 0));
+  add(ax, ay, side);
+  int tx = ax, ty = ay;
+  auto legX = [&](int n) { for (int i = 0; i != n; i += sx) { tx += sx; add(tx, ty, xSide); } };
+  auto legY = [&](int n) { for (int i = 0; i != n; i += sy) { ty += sy; add(tx, ty, ySide); } };
+  if (xFirst) {
+    if (back)
+      dx -= sx;
+    if (sx)
+      legX(dx);
+    if (back)
+      tx += sx;
+    if (corner)
+      add(tx, ty, ySide);
+    if (sy)
+      legY(dy);
+  } else {
+    if (back)
+      dy -= sy;
+    if (sy)
+      legY(dy);
+    if (back)
+      ty += sy;
+    if (corner)
+      add(tx, ty, xSide);
+    if (sx)
+      legX(dx);
+  }
+  this->dragMoved = this->fences.preview.size() > 1;
 }
 
 // The drag's fence from the press's grid point to the one at the cursor,
@@ -4192,13 +4336,36 @@ void World::mouseMove(int x, int y) {
     }
     this->animals.previewType = this->animalTool;
     this->animals.previewFemale = this->animalFemale;
-    this->animals.previewX = wx;
-    this->animals.previewY = wy;
     // (its facing +0x12c, zoo.exe zooViewMouse 0x4e00d3: from Adopt's
     // rotation and the view's - worldFacing, as staff and objects)
     this->animals.previewFacing = this->worldFacing(this->animalFacing);
+    // Snapped as an object is (zooViewMouse 0x4ded90: every held unit, by
+    // its class slot 0x94 footprint - an egg its egg's - then 0x40f26c):
+    // one half tile, its quarter's middle; more, the tile's middle when half
+    // the footprint is odd, its corner when even. measured 11-25, the Lab's
+    // Play original, Marine Mania tutorial 2: the orca (4 x 6 half tiles) put
+    // down at 31.0, 34.5; ours took the point under the pointer, by the far
+    // wall, and its footprint wouldn't fit
+    {
+      const Animals::Type &at = this->animals.types()[this->animalTool];
+      const bool egg = this->animals.adoptsAsEgg(this->animalTool);
+      int fx = std::max(1, egg ? at.eggX : at.footX), fy = std::max(1, egg ? at.eggY : at.footY);
+      if ((this->animals.previewFacing & 6) == 2 || (this->animals.previewFacing & 6) == 6)
+        std::swap(fx, fy);
+      auto snap = [](float v, int n) {
+        const float tile = std::floor(v);
+        if (n == 1)
+          return tile + (v - tile < 0.5f ? 0.25f : 0.75f);
+        return tile + ((n / 2) % 2 == 1 ? 0.5f : 0.0f);
+      };
+      wx = snap(wx, fx);
+      wy = snap(wy, fy);
+    }
+    this->animals.previewX = wx;
+    this->animals.previewY = wy;
     this->animals.previewFit = this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences,
-                                                      this->animals.previewFacing);
+                                                      this->animals.previewFacing,
+                                                      this->animals.adoptsAsEgg(this->animalTool));
     // (zoo.exe 0x5ce19f: more than the cash, red - #71)
     this->animals.previewPoor =
         this->animals.previewFit == Fences::Fit::Ok && !this->canAfford(this->animals.types()[this->animalTool].cost);
@@ -4223,6 +4390,8 @@ void World::mouseMove(int x, int y) {
     this->staff.previewX = point.first;
     this->staff.previewY = point.second;
     this->staff.previewFit = this->staff.canPlaceType(this->staffTool, wx, wy, this->worldMap, this->fences, facing);
+    if (this->staff.previewFit == Fences::Fit::Ok && this->animalInTheWay(point.first, point.second))
+      this->staff.previewFit = Fences::Fit::InTheWay;
     // (zoo.exe 0x5ce19f: more than the cash, red - #71)
     this->staff.previewPoor =
         this->staff.previewFit == Fences::Fit::Ok && !this->canAfford(this->staff.types()[this->staffTool].salary);
@@ -4252,7 +4421,7 @@ void World::mouseMove(int x, int y) {
     this->fences.hoverPlatform =
         this->staff.hovered >= 0 || !this->pathTool.empty() || this->staffTool >= 0
             ? -1
-            : this->fences.platformAt(lx, ly, worldRenderer);
+            : this->fences.platformAt(lx, ly, worldRenderer, worldMap);
     this->hoverTipText.clear();
     this->hoverWallTop = false;
     if (this->fences.hoverPlatform >= 0) {
@@ -4334,44 +4503,8 @@ void World::mouseMove(int x, int y) {
     // first leg; it's decided afresh while the cursor is near the start.
     int vx = static_cast<int>(std::lround(wx)), vy = static_cast<int>(std::lround(wy));
     if (!Features::fenceModes) {
-      // The original: the fence follows the grid points the mouse goes
-      // through (back over them takes pieces off)
-      auto &path = this->followPath;
-      if (path.empty())
-        path.push_back({this->pressVertexX, this->pressVertexY});
-      for (size_t i = 0; i < path.size(); i++)
-        if (path[i] == std::make_pair(vx, vy)) {
-          path.resize(i + 1);
-          break;
-        }
-      if (path.back() != std::make_pair(vx, vy)) {
-        auto [px, py] = path.back();
-        bool xFirst = std::abs(vx - px) >= std::abs(vy - py);
-        for (int pass = 0; pass < 2; pass++) {
-          if ((pass == 0) == xFirst)
-            while (px != vx) { px += vx > px ? 1 : -1; path.push_back({px, py}); }
-          else
-            while (py != vy) { py += vy > py ? 1 : -1; path.push_back({px, py}); }
-        }
-      }
-      if (path.size() > 1)
-        this->dragMoved = true;
-      this->fences.preview.clear();
-      if (!this->dragMoved) {
-        this->fences.preview = {{this->pressEdge, this->fences.canPlace(this->pressEdge, this->worldMap)}};
-      } else {
-        for (size_t i = 1; i < path.size(); i++) {
-          auto [ax, ay] = path[i - 1];
-          auto [bx, by] = path[i];
-          Fences::Edge e = ax != bx ? Fences::Edge{true, std::min(ax, bx), ay}
-                                    : Fences::Edge{false, ax, std::min(ay, by)};
-          bool dup = false;
-          for (auto &q : this->fences.preview)
-            dup = dup || q.first == e;
-          if (!dup)
-            this->fences.preview.push_back({e, this->fences.canPlace(e, this->worldMap)});
-        }
-      }
+      // The original's drag, laid afresh from the press at every move
+      this->layOriginalDrag(static_cast<int>(std::lround(wx * 64)), static_cast<int>(std::lround(wy * 64)));
       this->hoverPrice = this->fencePreviewPrice();
       return;
     }
@@ -4929,7 +5062,14 @@ World::ToolResult World::mouseDown(int x, int y) {
       this->animals.react(ex, Animals::Change::Object, this->objectTool, -1, false, this->worldMap, this->fences);
     } else if (this->objectGhost) {
       Sound::get().play("sounds/noplace");
-      r.messageId = this->fitMessage;
+      // (something standing where it would go, and no message of its own:
+      // "This object cannot be placed because there is something in the
+      // way." - zoo.exe zooViewMouse 0x4ded90 sets 0x293b (10555) when
+      // 0x4dfc95 finds what's in the way; measured 11-24, the Lab's Play
+      // original, Dinosaur Digs tutorial: the dinosaur cave over fern
+      // bushes; ours refused it silently)
+      r.messageId = this->fitMessage ? this->fitMessage
+                                     : this->ghostFit == Fences::Fit::InTheWay ? 10555 : 0;
     }
     if (this->objectGhost && this->ghostFit == Fences::Fit::Outside &&
                !this->fences.insideZoo(static_cast<int>(std::floor(this->ghostX)),
@@ -4945,7 +5085,8 @@ World::ToolResult World::mouseDown(int x, int y) {
     wx=this->animals.previewX;wy=this->animals.previewY;
     int ex = this->fences.exhibitAt(static_cast<int>(std::floor(wx)), static_cast<int>(std::floor(wy)));
     const int facing = this->worldFacing(this->animalFacing);
-    bool fits = this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing) ==
+    const bool egg = this->animals.adoptsAsEgg(this->animalTool);
+    bool fits = this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing, egg) ==
                 Fences::Fit::Ok;
     if (fits && !this->canAfford(this->animals.types()[this->animalTool].cost)) {
       Sound::get().play("sounds/noplace"); // (red: refused, no message - zoo.exe 0x5ce19f, #71)
@@ -4976,7 +5117,7 @@ World::ToolResult World::mouseDown(int x, int y) {
       this->animals.react(ex, Animals::Change::Animal, "", this->animalTool, false, this->worldMap, this->fences);
     } else {
       Sound::get().play("sounds/noplace");
-      if (this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing) ==
+      if (this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing, egg) ==
           Fences::Fit::Outside)
         // ("Animals can only be placed in exhibits, ..."; a tank's reasons its own)
         r.messageId = this->animals.placeMessage ? this->animals.placeMessage : 10108;
@@ -4990,6 +5131,18 @@ World::ToolResult World::mouseDown(int x, int y) {
     if (!this->canAfford(this->staff.types()[this->staffTool].salary)) {
       Sound::get().play("sounds/noplace"); // (red: refused, no message - zoo.exe 0x5ce19f, #71)
       return r;
+    }
+    {
+      const int facing = this->worldFacing(this->staffFacing);
+      const auto point = this->staff.placementPoint(this->staffTool, wx, wy, facing);
+      if (this->animalInTheWay(point.first, point.second) ||
+          this->staff.canPlaceType(this->staffTool, wx, wy, this->worldMap, this->fences, facing) ==
+              Fences::Fit::InTheWay) {
+        Sound::get().play("sounds/noplace");
+        r.messageId = 10555;
+        this->mouseMove(x, y);
+        return r;
+      }
     }
     int id = this->staff.hire(this->staffTool, wx, wy, this->worldMap, this->fences,
                               this->worldFacing(this->staffFacing));
@@ -5073,7 +5226,7 @@ World::ToolResult World::mouseDown(int x, int y) {
       Camera &c = worldRenderer.getCamera();
       float saved = c.zoom;
       c.zoom = zoom;
-      int tank = this->fences.platformAt(lx, ly, worldRenderer);
+      int tank = this->fences.platformAt(lx, ly, worldRenderer, worldMap);
       c.zoom = saved;
       if (tank >= 0) {
         r.exhibit = tank;
@@ -5102,6 +5255,13 @@ World::ToolResult World::mouseDown(int x, int y) {
   this->dragCount++;
   this->pickFence(x, y, wx, wy);
   this->pressEdge = this->nearestEdge(wx, wy);
+  {
+    // (zoo.exe 0x48f4cd: the tile under the press, the side the cursor's on)
+    const int x64 = static_cast<int>(std::lround(wx * 64)), y64 = static_cast<int>(std::lround(wy * 64));
+    this->pressTileX = static_cast<int>(std::floor(x64 / 64.0));
+    this->pressTileY = static_cast<int>(std::floor(y64 / 64.0));
+    this->pressSide = sideUnder(x64 - this->pressTileX * 64, y64 - this->pressTileY * 64);
+  }
   // The press's grid point: the end of that piece nearest the cursor
   int ax = this->pressEdge.x, ay = this->pressEdge.y;
   int bx = this->pressEdge.alongX ? ax + 1 : ax, by = this->pressEdge.alongX ? ay : ay + 1;
@@ -5111,7 +5271,6 @@ World::ToolResult World::mouseDown(int x, int y) {
   this->pressVertexY = da <= db ? ay : by;
   this->dragMoved = false;
   this->firstAxis = -1;
-  this->followPath.clear();
   this->fences.preview = {
       {this->pressEdge, this->fences.canPlace(this->pressEdge, this->worldMap)}};
   this->hoverPrice = this->fencePreviewPrice();
