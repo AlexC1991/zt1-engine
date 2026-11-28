@@ -269,6 +269,9 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
     item.downloaded = downloaded.count(file) > 0;
     item.height = integer("cheight");
     item.showFence = integer("cisshowfence") != 0;
+    item.habitatFence = std::find(ai.order.begin(), ai.order.end(), "habitatfence") != ai.order.end();
+    item.tankFence = std::find(ai.order.begin(), ai.order.end(), "tankfence") != ai.order.end();
+    item.habitatFence = item.habitatFence || item.tankFence;
     item.capacity = integer("ccapacity");
     item.prefIcon = value("characteristics/strings", "cpreficon");
     item.name = item.nameId ? rm->getString(item.nameId) : "";
@@ -321,8 +324,15 @@ bool ItemCatalog::isAvailable(const CatalogItem &item) const {
   auto it = this->forced.find(item.file);
   if (it != this->forced.end())
     return it->second;
+  // measured: a scenario offers every item the freeform unlock lists name,
+  // whatever its month, and nothing that is in none of them - research's
+  // own items - until research, a trigger or an earned reward brings it
+  // (11-28, the Lab's Play original, Forest Zoo: Concrete Shelter 8108 and
+  // Wood Shelter 8111, in unlock.scn's later lists, are on sale on the
+  // first day; Large Concrete 8109 and Large Wood 8112, research only, are
+  // not - ours had them all)
   if (this->scenario)
-    return true;
+    return item.unlockMonth >= 0;
   return item.unlockMonth >= 0 && item.unlockMonth <= this->month;
 }
 
@@ -368,19 +378,31 @@ ItemCatalog::inCategory(const std::string &category, bool availableOnly) const {
                        return a->cost < b->cost;
                      });
   } else if (c == "fence") {
-    // Habitat fences (tank walls, dinosaur and chain-link fences ...) first,
-    // tallest then cheapest; the zoo's own fences after, as listed
-    // Things listed with the fences that aren't fences (the Tank Filter, a
-    // building) come first (measured in June)
-    auto key = [](const CatalogItem *i) {
-      bool fence = i->file.rfind("fences/", 0) == 0;
-      bool habitat = i->members.count("habitatfences") > 0;
-      return std::make_tuple(fence ? 1 : 0, habitat ? 0 : 1, habitat ? -i->height : 0,
-                             habitat ? i->cost : 0);
+    // zoo.exe 0x4db6cd (buildListForTab 0x4db311's Fences tab, 0xcb3): what
+    // isn't a fence (the Tank Filter) first; then the tank walls ([TankFence])
+    // - plain ones by price, then the show walls (cIsShowFence) by price;
+    // then the other habitat fences, tallest first; then the rest. Ties keep
+    // the list's order (an insertion sort for a list this short, 0x4ea8e9).
+    // Measured 11-28, the Lab's Play original, Ice Age Animal Zoo: Concrete
+    // and Iron Bar ($240) before Reinforced Concrete ($225), both 4 high -
+    // ours had sorted ties by price
+    auto rank = [](const CatalogItem *i) {
+      if (i->file.rfind("fences/", 0) != 0)
+        return 0;
+      if (i->tankFence)
+        return i->showFence ? 2 : 1;
+      return i->habitatFence ? 3 : 4;
     };
     std::stable_sort(list.begin(), list.end(),
                      [&](const CatalogItem *a, const CatalogItem *b) {
-                       return key(a) < key(b);
+                       const int ra = rank(a), rb = rank(b);
+                       if (ra != rb)
+                         return ra < rb;
+                       if (ra == 1 || ra == 2)
+                         return a->cost < b->cost;
+                       if (ra == 3)
+                         return a->height > b->height;
+                       return false;
                      });
   } else {
     std::stable_sort(list.begin(), list.end(),

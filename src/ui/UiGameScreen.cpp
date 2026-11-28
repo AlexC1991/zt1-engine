@@ -1033,7 +1033,11 @@ void UiGameScreen::showDetails(BuyPanel &p, const CatalogItem *item) {
       t->setText(std::to_string(item->capacity));
 
   bool fence = c == "fence";
-  show(p.fenceLabel, fence || raises);
+  // (only for a fence itself - measured 11-28, the Lab's Play original,
+  // Orca Show: the Tank Filter, listed first on the Fences tab, has no
+  // "Fence Type:" line; ours had called it an Exhibit fence)
+  const bool fenceItem = item && item->file.rfind("fences/", 0) == 0;
+  show(p.fenceLabel, (fence && (!item || fenceItem)) || raises);
   if (raises)
     if (UiText *t = dynamic_cast<UiText *>(element(p.fenceLabel)))
       t->setText(this->walkwayText);
@@ -1044,8 +1048,8 @@ void UiGameScreen::showDetails(BuyPanel &p, const CatalogItem *item) {
     if (fence && !this->fenceLabelText.empty())
       t->setText(this->fenceLabelText);
   }
-  show(p.fenceType, fence && item);
-  if (fence && item)
+  show(p.fenceType, fence && fenceItem);
+  if (fence && fenceItem)
     if (UiText *t = dynamic_cast<UiText *>(element(p.fenceType)))
       t->setText(this->resource_manager->getString(
           item->showFence ? 3299
@@ -6562,6 +6566,14 @@ void UiGameScreen::showExhibit(int id) {
       this->centreOn = nullptr;
       this->refreshExhibits();
       this->centreOn = centre;
+      // (a show tank's platform clicked again while its tank is the one
+      // picked: its Show Script opens all the same - the click selects the
+      // platform, 0x599ae7 -> ui_main_4b2322, whatever the list held. Ours
+      // opened it only when the pick changed: Marine Mania Tutorial 2's
+      // "add the trick" step, the list left on Show Tank 1, got nothing)
+      if (const Fences::Exhibit *ex = this->fences ? this->fences->exhibit(id) : nullptr;
+          ex && ex->show && (!this->isPanelOpen(41) || this->shownShow != ex->id))
+        this->showShow(ex->id, true);
     }
 }
 

@@ -763,6 +763,10 @@ private:
   std::vector<Type> typeList;
   std::vector<Guest> list;
   int nextId = 1;
+  // The number in a new guest's name, "Guest N" (zoo.exe classNameCounter
+  // 0x4f6cc5's "guests" entry - its own count, not the guest's id: a zoo
+  // read in keeps the original's ids)
+  int nameCounter = 0;
   int entranceX = -1, entranceY = -1;
   float spawnClock = 0;
   double income = 0;

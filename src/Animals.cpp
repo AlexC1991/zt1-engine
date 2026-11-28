@@ -4206,7 +4206,14 @@ const Animals::ObjectInfo &Animals::infoOf(const std::string &file) const {
       o.shelter = ai->getInt(ints, "cshelter", 0) != 0;
       o.capacity = ai->getInt(ints, "ccapacity", 0);
       o.toy = ai->getInt(ints, "ctoysatisfaction", 0);
-      o.building = file.find("/building/") != std::string::npos;
+      // (a building by its registry's [building] list - bldg.cfg names
+      // scenery/other/rckcave1, rckcave2, leanto1 and stable1 too - not its
+      // folder: zoo.exe ZTBuildingType, the class 0x507150 takes a habitat's
+      // shelters and toys from. Measured 11-29, the Lab's Play original, Ice
+      // Age Animal Zoo: a smilodon's exhibit with the snowy rock cave rated
+      // objects 29.064 there, ours 28.736 - the cave left out of the shelters)
+      const CatalogItem *listed = ItemCatalog::get().find(file);
+      o.building = file.find("/building/") != std::string::npos || (listed && listed->registrySection == "building");
       o.adultChange = static_cast<float>(ai->getInt(ints, "cadultchange", 0));
       o.childChange = static_cast<float>(ai->getInt(ints, "cchildchange", 0));
       o.hungerChange = static_cast<float>(ai->getInt(ints, "chungerchange", 0));
@@ -4753,8 +4760,22 @@ int Animals::exhibitHappiness(int exhibit) const {
   return ev == this->evaluations.end() ? 0 : ev->second.happiness;
 }
 
+// (zoo.exe 0x410def, the habitat's animals as the goal rules 0x41da81 and
+// 0x4b0c83 take them: a stale habitat, +0x2d, rated again first, 0x444827 -
+// so a goal sees an exhibit's animals as they rate it now, not as they last
+// looked at it. Measured 11-28, Small Zoo: the original's "suitable for 3
+// exhibits" popup a second or two after the giraffe, moose and camel went in;
+// ours waited for the animals' own habitat checks, 15 s)
 int Animals::exhibitSuitability(int exhibit, const std::function<bool(const Member &)> &keep) const {
   auto ev = this->evaluations.find(exhibit);
+  bool stale = ev == this->evaluations.end() || ev->second.dirty;
+  for (const Member &m : this->list) // (an animal new to it: not rated there yet)
+    if (!stale && m.exhibit == exhibit && !ev->second.kinds.count(m.type))
+      stale = true;
+  if (stale && this->mapRef && this->fencesRef) {
+    const_cast<Animals *>(this)->evaluate(exhibit, *this->mapRef, *this->fencesRef);
+    ev = this->evaluations.find(exhibit);
+  }
   if (ev == this->evaluations.end())
     return keep ? -1 : 0;
   float sum = 0;

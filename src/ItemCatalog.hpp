@@ -58,6 +58,9 @@ struct CatalogItem {
   int workCheck = -1; // cWorkCheck (staff; -1 = none)
   int height = 0;     // cHeight (fences)
   bool showFence = false; // cIsShowFence
+  // ([HabitatFence] / [TankFence] sections: fence type +0x192 / +0x192 and
+  // +0x193, the ZTFenceType loader 0x4bb6f6)
+  bool habitatFence = false, tankFence = false;
   int capacity = 0;   // cCapacity (shelters)
   std::string prefIcon; // cPrefIcon: what the animal likes (an object icon)
   int dutiesTextId = 0; // cDutiesTextID (staff: what they do)

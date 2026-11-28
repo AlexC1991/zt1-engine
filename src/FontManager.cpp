@@ -6,7 +6,17 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <sstream>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -125,6 +135,50 @@ int FontManager::getLineHeight(int fontId, int fontSizeId) {
   // Layout metric: always measured at 1x
   TTF_Font *font = getFont(fontId, fontSizeId, 1.0f);
   return font ? TTF_GetFontHeight(font) : 14;
+}
+
+// zoo.exe's text boxes break their lines with DrawText's DT_WORDBREAK (the
+// box's size 0x44389c, each line drawn 0x419b0c: 0x810 / 0x40c10), which
+// fits a line by its width with the font's kerning pairs taken off - "r,",
+// "AV", "Te" - where GetTextExtentPoint32 counts none. Measured 11-29:
+// Holiday Tree Farm's holiday tree popup (confirmm.lyt Message, 309 wide,
+// border 1: 307 for the text) keeps "...for a reindeer, you are now" on its
+// first line, 308 px unkerned, 307 kerned; DrawText breaks it at 306. So the
+// width is asked of GDI with the original's font (the face, its point size
+// at 96 dpi, bold for a bold face): DT_CALCRECT | DT_SINGLELINE
+int FontManager::getWrapWidth(int fontId, int fontSizeId, const std::string &text) {
+#ifdef _WIN32
+  if (text.empty() || !strings)
+    return 0;
+  static HDC dc = CreateCompatibleDC(nullptr);
+  static std::map<std::pair<int, int>, HFONT> gdiFonts;
+  HFONT &font = gdiFonts[{fontId, fontSizeId}];
+  if (!font && dc) {
+    const std::string face = strings(fontId);
+    int points = 0;
+    for (int id : {fontSizeId, fontId + 1, fontId + 2})
+      if (id > 0 && points <= 0)
+        points = std::atoi(strings(id).c_str());
+    if (points <= 0)
+      points = 10;
+    std::string name = face;
+    if (const size_t at = name.find(" Bold"); at != std::string::npos)
+      name.erase(at, 5);
+    font = CreateFontA(-MulDiv(points, 96, 72), 0, 0, 0, isBold(face) ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, name.c_str());
+  }
+  if (font && dc) {
+    SelectObject(dc, font);
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring wide(static_cast<size_t>(std::max(n, 0)), L'\0');
+    if (n > 0)
+      MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), wide.data(), n);
+    RECT r{0, 0, 0, 0};
+    DrawTextW(dc, wide.c_str(), n, &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    return r.right - r.left;
+  }
+#endif
+  return getTextWidth(fontId, fontSizeId, text);
 }
 
 int FontManager::getTextWidth(int fontId, int fontSizeId, const std::string &text) {

@@ -310,7 +310,7 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
       while (words >> word) {
         any = true;
         const std::string candidate = current.empty() ? word : current + " " + word;
-        if (!current.empty() && resource_manager->getTextWidth(font, fontSize, candidate) > dest_rect.w) {
+        if (!current.empty() && resource_manager->getWrapWidth(font, fontSize, candidate) > dest_rect.w) {
           lines.push_back(current);
           current = word;
         } else {
@@ -352,7 +352,10 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
         std::string word;
         while (words >> word) {
           std::string candidate = current.empty() ? word : current + " " + word;
-          if (!current.empty() && width(candidate) > dest_rect.w) {
+          // (fitted as zoo.exe's DrawText fits it: getWrapWidth - the
+          // texture is a little wider; measured 11-29, the holiday tree
+          // popup's "...you are now" on its first line)
+          if (!current.empty() && resource_manager->getWrapWidth(font, fontSize, candidate) > dest_rect.w) {
             lines.push_back(current);
             current = word;
           } else {
@@ -500,13 +503,9 @@ void UiText::drawRows(SDL_Renderer *renderer) {
     this->rowsText = this->text_string;
     this->rowsWidth = dest_rect.w;
     this->rows.clear();
-    auto width = [&](const std::string &s) {
-      SDL_Texture *t = resource_manager->getStringTexture(renderer, font, s, SDL_Color{255, 255, 255, 255}, fontSize);
-      int w = 0, h = 0;
-      if (t)
-        resource_manager->getTextSize(t, &w, &h);
-      return w;
-    };
+    // (measured as the unscrolled box measures its words - zoo.exe's
+    // DrawText with DT_WORDBREAK - not by the drawn texture, a little wider)
+    auto width = [&](const std::string &s) { return resource_manager->getWrapWidth(font, fontSize, s); };
     std::istringstream paragraphs(this->text_string);
     std::string paragraph;
     while (std::getline(paragraphs, paragraph)) {
@@ -514,7 +513,11 @@ void UiText::drawRows(SDL_Renderer *renderer) {
       std::string word, current;
       while (words >> word) {
         const std::string candidate = current.empty() ? word : current + " " + word;
-        if (!current.empty() && width(candidate) > dest_rect.w - 4) {
+        // (wrapped to the box's whole width, the first letter at its
+        // corner - measured 11-28, the Lab's Play original, Forest Zoo's
+        // story on the scenario screen: "...a small plot of land in" on
+        // one line, as the box without a bar)
+        if (!current.empty() && width(candidate) > dest_rect.w) {
           this->rows.push_back(current);
           current = word;
         } else
@@ -534,7 +537,7 @@ void UiText::drawRows(SDL_Renderer *renderer) {
       continue;
     int w = 0, h = 0;
     resource_manager->getTextSize(t, &w, &h);
-    SDL_Rect dst = {dest_rect.x + 2, dest_rect.y + (i - this->rowScroll) * rowH, w, h};
+    SDL_Rect dst = {dest_rect.x, dest_rect.y + (i - this->rowScroll) * rowH, w, h};
     this->addInk(dst);
     ZT_RenderCopy(renderer, t, NULL, &dst);
   }

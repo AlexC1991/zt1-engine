@@ -126,8 +126,8 @@ inline constexpr float elevationCost = 8.0f;
 
 // The zoo rating's esthetics term (zooRatingTerms 0x41fcc1): the zoo's
 // esthetics x 10 (0x630d60), no more than 100 (0x630d64) nor less than 0,
-// x -0.1 (0x630d74) rounded (fistp: to the nearest, halves to even) and
-// taken off - so 0 to 10 points, rounded, not cut down
+// x -0.1 (0x630d74) cut toward zero (its fistp at 0x41fe41 in the chop mode)
+// and taken off - so 0 to 10 points, cut down
 inline constexpr float ratingEstheticScale = 10.0f;
 inline constexpr float ratingEstheticMax = 100.0f;
 inline constexpr float ratingEstheticBack = -0.1f;

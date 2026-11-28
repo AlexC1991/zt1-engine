@@ -138,6 +138,7 @@ static std::string g_nextScenario;
 
 UiListBox *g_scenarioListBox = nullptr;
 static int g_scenarioLastPick = -1; // (the Tutorial & Scenario list's row picked last)
+static Goals g_goals; // its scenario goals (freeform: awards, donations)
 UiListBox *g_freeformListBox = nullptr;
 UiText *g_scenarioDescText = nullptr;
 UiText *g_freeformDescText = nullptr;
@@ -558,7 +559,15 @@ static ZooSim g_sim; // the game clock and the zoo's books
 // The months played as the unlock goals count them (rule 7/2, zoo.exe
 // 0x41d665: the game manager's month + year * 12, both from 0 - measured:
 // 0 all of the first January)
-static int monthsPlayed() { return g_sim.month() + (g_sim.year() - 1) * 12; }
+// The game manager's month count, as every goal rule, the time limit and the
+// freeform unlocks read it (zoo.exe 0x41d9b9 / 0x42425d: +0x15c + +0x160 x
+// 12): the month from 1 (+0x15c), the year from 0 (+0x160) - measured
+// 11-29, the Lab's Play original: a new scenario and a new freeform zoo both
+// read 1 and 0 in January, and Small Zoo read 7 on 1 July, the day its six
+// months ran out and it was lost. Ours had counted from 0: the scenario went
+// on into July, "one month left" came a month late, and the timed unlocks
+// a month after the original's
+static int monthsPlayed() { return g_sim.month() + 1 + (g_sim.year() - 1) * 12; }
 namespace FrameProfile {void start();void begin();void end();void phase(const char *name);}
 #ifdef _WIN32
 namespace D3D11Util {void installTextureMaker(SDL_Renderer *renderer);} // (D3D11Util.hpp)
@@ -1368,6 +1377,9 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
       }
       int r = 0;
       long zooValue = 0; // (the value term before it's kept to 0-30000)
+      int researchTerm = 0;
+      double estheticE = 0, estheticBonus = 0;
+      size_t estheticTiles = 0;
       if (n > 0)
         r += 15 * (n - sick) / n;
       int s = static_cast<int>(kinds.size());
@@ -1448,7 +1460,8 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               done += pr.done || pr.cost <= 0 ? 1 : 0;
             }
         int pct = total ? 100 * done / total : 100;
-        r += pct * 5 / 100;
+        researchTerm = pct * 5 / 100;
+        r += researchTerm;
       }
       // Esthetics: every object's EstheticBonus to guests (man, woman, boy,
       // girl) and every fence's (a broken one -45 each, worn down -11 more),
@@ -1483,10 +1496,33 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
             b = bonusOf.emplace(file, std::make_pair(sum, fx * 100 + fy)).first;
           }
           bonus += b->second.first;
-          int fx = b->second.second / 100, fy = b->second.second % 100;
-          for (int j = 0; j < (fy + 1) / 2; j++)
-            for (int k = 0; k < (fx + 1) / 2; k++)
-              tiles.insert({static_cast<int>(o.x - fx / 4.0f) + k, static_cast<int>(o.y - fy / 4.0f) + j});
+          // (the tiles counted are those with any of their four quarter
+          // slots held, zooRatingUpdate 0x41f881: a quarter is the object's
+          // when its middle is under the footprint - as the world's index
+          // takes them, footprints found the same way, one quarter for a
+          // type that gives none (the foliage). Measured 11-29, the Lab's
+          // Play original, Ice Age Animal Zoo: its +0x74 esthetics 6.994475,
+          // the bonus 1266 over 181 tiles, the quarter slots of 181 tiles
+          // held; ours had counted 168 - a rock on a tile corner as one
+          // tile, a wall at y 56.25 a row too high, the gate pieces as one
+          // tile each)
+          {
+            auto [fx, fy] = g_world->getIndex().footprintOf(o.subClass, o.typeName, rm);
+            if (fx <= 0 || fy <= 0)
+              fx = fy = 1;
+            if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+              std::swap(fx, fy);
+            const float hx = fx / 4.0f, hy = fy / 4.0f;
+            for (int qy = static_cast<int>(std::floor((o.y - hy) * 2)); qy <= static_cast<int>(std::floor((o.y + hy) * 2)); qy++)
+              for (int qx = static_cast<int>(std::floor((o.x - hx) * 2)); qx <= static_cast<int>(std::floor((o.x + hx) * 2)); qx++) {
+                const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
+                // (above the low edge, up to and on the high one: a one-quarter
+                // object on a tile's middle holds its south-east quarter, a
+                // wall at y 56.25 the row of 56 - measured, as above)
+                if (mx > o.x - hx && mx <= o.x + hx && my > o.y - hy && my <= o.y + hy)
+                  tiles.insert({static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my))});
+              }
+          }
         }
         // (fences: zoo walls count nothing)
         const Fences &fn = g_world->getFences();
@@ -1531,12 +1567,15 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
             }
         }
         double e = tiles.empty() ? 0 : bonus / tiles.size();
+        estheticE = e, estheticBonus = bonus, estheticTiles = tiles.size();
         {
-          // (zooRatingTerms 0x41fcc1: x 10, kept to 0-100, x -0.1 rounded
-          // to the nearest - halves to even - and taken off)
+          // (zooRatingTerms 0x41fcc1: x 10, kept to 0-100, x -0.1 cut
+          // toward zero - its fistp at 0x41fe41 in the chop mode, the
+          // control word | 0xc00 - and taken off. Measured 11-29: 6.994475
+          // gave 6 points, the rating 72; ours had rounded it to 7)
           const float x = std::clamp(static_cast<float>(e) * Original::ratingEstheticScale, 0.0f,
                                      Original::ratingEstheticMax);
-          g_esthetic = -static_cast<int>(std::nearbyint(double(x) * double(Original::ratingEstheticBack)));
+          g_esthetic = -static_cast<int>(std::trunc(double(x) * double(Original::ratingEstheticBack)));
         }
         r += g_esthetic;
       }
@@ -1549,6 +1588,14 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         r -= std::max(0, 50 - 2 * days);
       }
       int rating = std::clamp(r, 0, 100);
+      // (ours: ZT_RATING_TERMS=1 logs the terms, as the original's game
+      // manager keeps them - +0x30 animals, +0x34 sick, +0x38 kinds, +0x6c
+      // and +0x70 happiness, +0x5c value, +0x74 esthetics, +0x1184 research)
+      if (std::getenv("ZT_RATING_TERMS"))
+        SDL_Log("[Rating] %d: animals %d sick %d kinds %d of %d, happiness %d / %d, value %ld, esthetics %d (%.4f = %.0f over "
+                "%zu tiles), research %d",
+                rating, n, sick, s, Original::economy().speciesAvailable, avgA, avgG, zooValue, g_esthetic, estheticE,
+                estheticBonus, estheticTiles, researchTerm);
       g_sim.setRating(rating);
       // (the main bar's rating meter 1015, zoo.exe ZTGameMgr::update
       // 0x435055 -> mainBarRating 0x41d22f, once a second)
@@ -2850,6 +2897,75 @@ static void updateScenarioDetails(UiLayout *layout,
   if (playButton)
     playButton->setDisabled(true);
 
+  // A scenario just over (the scenario manager's +0x30, allGoalsMet's
+  // outcome: 1 won, 2 lost - ours g_goals.outcome, kept till another
+  // scenario loads): the list opens on it rather than on a row (0x4cacf3:
+  // scenario_ScenarioList_click(-1)), with its winstory and winpicture, or
+  // losestory and losepicture, and its own goals, Play left greyed
+  // (0x58e9bb -> 0x48a922 / 0x48a978, 0x60005e / 0x600037). Measured 11-29,
+  // the Lab's Play original: Small Zoo lost on 1 July, No - the lose
+  // picture, "You have failed to achieve all the objectives...", "Months to
+  // complete: 6" and its two goals, Play greyed; ours showed the row picked
+  // last, its start story and picture
+  if ((g_goals.outcome == 1 || g_goals.outcome == 2) && !g_goals.script().empty()) {
+    const bool won = g_goals.outcome == 1;
+    const std::string scn = g_goals.script();
+    std::string storyKey, picture;
+    if (IniReader *ini = resourceManager->getIniReader(scn)) {
+      storyKey = ini->get("desc", won ? "winstory" : "losestory");
+      picture = ini->get("desc", won ? "winpicture" : "losepicture");
+      delete ini;
+    }
+    auto trim = [](std::string s) {
+      while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+        s.pop_back();
+      while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
+        s.erase(s.begin());
+      return s;
+    };
+    storyKey = trim(storyKey);
+    picture = trim(picture);
+    if (!g_scenarioDescText) {
+      g_scenarioDescText = dynamic_cast<UiText *>(layout->getElementById(50004));
+      if (g_scenarioDescText)
+        if (UiScrollBar *bar = dynamic_cast<UiScrollBar *>(layout->getElementById(50005)))
+          g_scenarioDescText->linkScrollBar(bar);
+    }
+    if (g_scenarioDescText) {
+      std::string story;
+      if (!storyKey.empty() && std::all_of(storyKey.begin(), storyKey.end(), ::isdigit))
+        story = resourceManager->getString(static_cast<uint32_t>(std::atoi(storyKey.c_str())));
+      else if (!storyKey.empty())
+        story = langText(storyKey);
+      while (!story.empty() && (story.back() == '\n' || story.back() == ' '))
+        story.pop_back();
+      g_scenarioDescText->setText(story);
+    }
+    if (!g_scenarioMap)
+      g_scenarioMap = dynamic_cast<UiImage *>(layout->getElementById(SCENARIO_PREVIEW_IMAGE_ID));
+    if (g_scenarioMap) {
+      // (a folder and file, such as ui/scenario/lose/lose: its N frame and
+      // palette, 0x4b1aa0)
+      const size_t slash = picture.find_last_of('/');
+      const std::string raw = slash == std::string::npos ? "" : picture.substr(0, slash) + "/N";
+      const std::string pal = picture + ".pal";
+      if (!raw.empty() && resourceManager->hasResource(raw) && resourceManager->hasResource(pal))
+        g_scenarioMap->setZt1Image(raw, pal);
+      else
+        g_scenarioMap->setImage("");
+    }
+    if (UiListBox *objList = dynamic_cast<UiListBox *>(layout->getElementById(50006))) {
+      objList->clear();
+      Goals page;
+      page.load(resourceManager, scn);
+      const std::vector<Goals::Line> lines = page.lines();
+      objList->setWrapped(!lines.empty());
+      for (const Goals::Line &line : lines)
+        objList->addItem(line.text, "", line.icon);
+    }
+    return;
+  }
+
   int selectedIdx = g_scenarioListBox->getSelectedIndex();
   if (selectedIdx < 0)
     return;
@@ -2871,6 +2987,13 @@ static void updateScenarioDetails(UiLayout *layout,
     UiElement *elem = layout->getElementById(50004);
     if (elem)
       g_scenarioDescText = dynamic_cast<UiText *>(elem);
+    // The story scrolls by the layout's own bar (scenario.lyt Story,
+    // scrollbar=50005): measured 11-28, the Lab's Play original, Forest
+    // Zoo - its arrows and thumb just right of the box, the text clear of
+    // them (ours had drawn a plain bar over the lines' ends)
+    if (g_scenarioDescText)
+      if (UiScrollBar *bar = dynamic_cast<UiScrollBar *>(layout->getElementById(50005)))
+        g_scenarioDescText->linkScrollBar(bar);
   }
   if (g_scenarioDescText) {
     if (g_scenarioDescText) {
@@ -3037,9 +3160,14 @@ static void populateScenarioList(UiLayout *layout,
       // picked and shown at once - scenario_ScenarioList_click 0x58e9bb.
       // measured: the original opens on Tutorial 1 with its picture,
       // description and objectives; ours opened on none)
+      // (a scenario just over: the row picked last, if any, and no other -
+      // 0x4cacf3, the outcome 1 or 2)
       const int rows = static_cast<int>(g_scenarioListBox->getItemCount());
+      const bool over = g_goals.outcome == 1 || g_goals.outcome == 2;
       if (rows > 0)
-        g_scenarioListBox->setSelectedIndex(g_scenarioLastPick >= 0 && g_scenarioLastPick < rows ? g_scenarioLastPick : 0);
+        g_scenarioListBox->setSelectedIndex(g_scenarioLastPick >= 0 && g_scenarioLastPick < rows ? g_scenarioLastPick
+                                            : over                                                ? -1
+                                                                                                  : 0);
     }
   }
 }
@@ -3107,7 +3235,6 @@ static int g_renderCheckTileWidth = 0;
 // Optional comma-separated map stems to render (empty = all)
 static std::string g_renderCheckOnly;
 static bool g_labModContext = false;
-static Goals g_goals;                 // its scenario goals (freeform: awards, donations)
 
 // zoo.exe 0x532c75: screenshots/Zoo%03d.jpg (one past the highest there,
 // Zoo001 first, back to Zoo000 after 999; JPEG quality 75, else a BMP),
@@ -3277,10 +3404,10 @@ static void setupGoals(ResourceManager *rm) {
   h.measure = [](const Goals::Goal &g) -> int {
     if (!g_world)
       return 0;
-    // (the game manager's month +0x15c and year +0x160, both from 0 -
-    // measured: February of year 1 reads 1 and 0 in the running original)
-    const int month = g_sim.month(), year = g_sim.year() - 1;
-    const int months = month + year * 12;
+    // (the game manager's month +0x15c, from 1, and year +0x160, from 0:
+    // monthsPlayed)
+    const int month = g_sim.month() + 1, year = g_sim.year() - 1;
+    const int months = monthsPlayed();
     Animals &an = g_world->getAnimals();
     if (g.rulea == 1) {
       // (not before month arga: 0x41d665)
@@ -3613,8 +3740,8 @@ static void setupGoals(ResourceManager *rm) {
     if (g_hud)
       g_hud->setAwards(g_goals.awards);
   };
-  // (the game manager's month + year * 12, both from 0, as the rules')
-  h.months = []() { return g_sim.month() + (g_sim.year() - 1) * 12; };
+  // (the game manager's month count, as the rules': monthsPlayed)
+  h.months = []() { return monthsPlayed(); };
   h.available = [](int kind, const std::vector<int> &ids, bool on) {
     bool changed = false;
     for (const CatalogItem &item : ItemCatalog::get().all()) {
@@ -4538,6 +4665,14 @@ static bool startScenario(ResourceManager *rm, const ScenarioInfo &info) {
       }
       if (all || scn->getInt("start", "resetguests", 0) > 0)
         g_world->getGuests().clear();
+      // resetanimals= (0x4c9fd4): the animals' name counters to 0;
+      // resethabitats= sets the habitat manager's exhibit counter (+0x68)
+      // to 1 - ours is 1 after every load already (Fences::nameCounter);
+      // resetfences= (0x4ca4fa, reset= doesn't imply it): every piece new
+      if (all || scn->getInt("start", "resetanimals", 0) > 0)
+        g_world->getAnimals().resetNameCounts();
+      if (scn->getInt("start", "resetfences", 0) > 0)
+        g_world->getFences().renewPieces();
       delete scn;
     }
     if (setCash)
@@ -4741,6 +4876,18 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       const int keptBa = Settings::getInt("scenario", "ba", 3), keptAa = Settings::getInt("scenario", "aa", 3);
       const int keptCount = Settings::getInt("user", "unlockCount", 0);
       const ScenarioInfo *small = find("scenario/scn03/scn03.scn"), *tut1 = find("scenario/scn01a/scn01a.scn");
+      // Forest Zoo's gate: its side piece fgate2 (a building from
+      // scenery/other, 2 tiles at 15.0,41.5) holds both its tiles' quarters,
+      // so a donated crate skips 14,41 as the original's search does (zoo.exe
+      // 0x5a17a8: measured 11-29, the crocodile at 12.5,38.5)
+      if (const ScenarioInfo *forest = find("scenario/scn04/scn04.scn")) {
+        startScenario(rm, *forest);
+        g_world->reindex();
+        WorldIndex &index = g_world->getIndex();
+        check("Forest Zoo: the gate's side piece holds tiles 14,41 and 15,41 (quarters " +
+                  std::to_string(index.quarterMask(14, 41)) + ", " + std::to_string(index.quarterMask(15, 41)) + ")",
+              index.quarterMask(14, 41) == 15 && index.quarterMask(15, 41) == 15);
+      }
       if (small && tut1) {
         Settings::setInt("scenario", "ba", 3);
         startScenario(rm, *small);
@@ -5078,6 +5225,58 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             const bool shown = burk && choose(burk) && g_scenarioDescText && !want.empty() &&
                                g_scenarioDescText->getText() == want;
             check("a locked scenario shows its own lockedstory text (\"" + want.substr(0, 40) + "...\")", shown);
+          }
+          // A scenario just lost: the list opens on its losestory and
+          // losepicture with its own goals, no row picked, Play greyed
+          // (0x4cacf3 -> scenario_ScenarioList_click(-1), 0x58e9bb); a row
+          // picked shows that row again
+          {
+            const int keptPick = g_scenarioLastPick, keptOutcome = g_goals.outcome;
+            std::string want;
+            if (IniReader *ini = rm->getIniReader(g_goals.script())) {
+              std::string key = ini->get("desc", "losestory");
+              delete ini;
+              while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+                key.pop_back();
+              want = langText(key);
+              while (!want.empty() && (want.back() == '\n' || want.back() == ' '))
+                want.pop_back();
+            }
+            Goals page;
+            page.load(rm, g_goals.script());
+            g_scenarioLastPick = -1;
+            g_goals.outcome = 2;
+            populateScenarioList(menu, sm);
+            updateScenarioDetails(menu, sm, rm);
+            const UiListBox *goalsList = dynamic_cast<UiListBox *>(menu->getElementById(50006));
+            const bool shown = g_scenarioListBox && g_scenarioListBox->getSelectedIndex() < 0 && g_scenarioDescText &&
+                               !want.empty() && g_scenarioDescText->getText() == want && play && play->isDisabled() &&
+                               goalsList && goalsList->getItemCount() == page.lines().size();
+            g_goals.outcome = 0; // (a row picked: SCENARIO_LIST_SELECTION)
+            const bool back = choose(s3) && play && !play->isDisabled() && g_scenarioDescText->getText() != want;
+            check("lost, the list: \"" + want.substr(0, 40) + "...\" (losestory), its " +
+                      std::to_string(page.lines().size()) + " goal lines, no row, Play greyed; a row picked shows that row",
+                  shown && back);
+            // (won: its winstory, the same way)
+            std::string won;
+            if (IniReader *ini = rm->getIniReader(g_goals.script())) {
+              std::string key = ini->get("desc", "winstory");
+              delete ini;
+              while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+                key.pop_back();
+              won = langText(key);
+              while (!won.empty() && (won.back() == '\n' || won.back() == ' '))
+                won.pop_back();
+            }
+            g_scenarioLastPick = -1;
+            g_goals.outcome = 1;
+            populateScenarioList(menu, sm);
+            updateScenarioDetails(menu, sm, rm);
+            check("won, the list: \"" + won.substr(0, 40) + "...\" (winstory), no row, Play greyed",
+                  g_scenarioListBox && g_scenarioListBox->getSelectedIndex() < 0 && g_scenarioDescText && !won.empty() &&
+                      g_scenarioDescText->getText() == won && play && play->isDisabled());
+            g_scenarioLastPick = keptPick;
+            g_goals.outcome = keptOutcome;
           }
           g_scenarioListBox = nullptr;
           g_scenarioDescText = nullptr;
@@ -7758,8 +7957,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     check("back on fences after terraform: the grid, not terraform",
           grid && !grid->isHidden() && page && page->isHidden());
     UiElement *fenceType = g_hud->getElementById(3299), *rotate = g_hud->getElementById(3258);
+    // (a fence picked shows its type; the Tank Filter, first in a marine
+    // zoo's list, none - as the original, measured 11-28)
+    const bool fencePicked = g_hud->selectedBuyItem(8).rfind("fences/", 0) == 0;
     check("fences show their type, no rotate arrows",
-          fenceType && !fenceType->isHidden() && (!rotate || rotate->isHidden()));
+          fenceType && fenceType->isHidden() != fencePicked && (!rotate || rotate->isHidden()));
     g_hud->showPanel(0, "");
   }
 
@@ -9341,9 +9543,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     }
 
     // Freeform: everything from the start (the Tank Filter first); the
-    // original's timed release (months played from 0: unlock02.scn's
-    // SECOND_UNLOCK, 6): in July the Tank Filter is there, first, Black Bar
-    // and Glass fifth
+    // original's timed release (the months count from 1 in January,
+    // monthsPlayed: unlock02.scn's SECOND_UNLOCK, 6): in June the Tank
+    // Filter is there, first, Black Bar and Glass fifth
     {
       ItemCatalog::get().setMonth(unlockMonthFor(0));
       auto all = ItemCatalog::get().inCategory("fence");
@@ -9351,11 +9553,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             !Features::allUnlocked || (!all.empty() && all[0]->file == "scenery/other/filter1.ai"));
       ItemCatalog::get().setMonth(6);
       auto list = ItemCatalog::get().inCategory("fence");
-      check("July: Tank Filter first", !list.empty() && list[0]->file == "scenery/other/filter1.ai");
-      check("July: Black Bar and Glass fifth", list.size() > 4 && list[4]->file == "fences/tankwall.ai");
+      check("June: Tank Filter first", !list.empty() && list[0]->file == "scenery/other/filter1.ai");
+      check("June: Black Bar and Glass fifth", list.size() > 4 && list[4]->file == "fences/tankwall.ai");
       ItemCatalog::get().setMonth(5);
-      auto june = ItemCatalog::get().inCategory("fence");
-      check("June: no Tank Filter yet", !june.empty() && june[0]->file != "scenery/other/filter1.ai");
+      auto may = ItemCatalog::get().inCategory("fence");
+      check("May: no Tank Filter yet", !may.empty() && may[0]->file != "scenery/other/filter1.ai");
       ItemCatalog::get().setMonth(0);
       auto jan = ItemCatalog::get().inCategory("fence");
       check("January: no Tank Filter", !jan.empty() && jan[0]->file == "fences/tankwal2.ai");
@@ -14847,6 +15049,10 @@ int main(int argc, char *argv[]) {
     case UiAction::SCENARIO_LIST_SELECTION:
       if (g_scenarioListBox)
         g_scenarioLastPick = g_scenarioListBox->getSelectedIndex();
+      // (the row's scenario taken up, scenarioMgr slot 8 at 0x58e9d8: the
+      // last one's outcome is gone with it)
+      if (g_scenarioLastPick >= 0)
+        g_goals.outcome = 0;
       updateScenarioDetails(layout, g_scenarioManager, &resource_manager);
       break;
 

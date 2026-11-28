@@ -283,6 +283,7 @@ void Guests::clear() {
   this->thoughtLog.clear(); // (a zoo's own ZTThoughtMgr)
   this->notices.clear();
   this->nextId = 1;
+  this->nameCounter = 0; // (0x4c9d8c: resetguests= sets the counter to 0)
   this->income = 0;
   this->arrivals = 0;
   Sound::get().stop(this->bedChannel);
@@ -2202,7 +2203,7 @@ double Guests::admit(double admission) {
   // 0x4f6060): text 9507 "Guest", a space and the next number of the
   // guests' one counter (0x4f6cc5: a count per class, 0x63e260 - from 1 on
   // a new map, startMap; kept in the save, saveEntities)
-  g.name = (this->rm ? this->rm->getString(9507) : std::string("Guest")) + " " + std::to_string(g.id);
+  g.name = (this->rm ? this->rm->getString(9507) : std::string("Guest")) + " " + std::to_string(++this->nameCounter);
   // (set through setName - 0x4f72de, slot 0x1c 0x449515 - so through the
   // rename cheats 0x44940b: no cheat's name ends in a number, so only the
   // name table can match, its colours the guest's picks; not while a zoo

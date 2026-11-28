@@ -40,6 +40,10 @@ public:
   int getLineHeight(int fontId, int fontSizeId = 0);
   // A text's width in layout pixels (measured at 1x, as the line height)
   int getTextWidth(int fontId, int fontSizeId, const std::string &text);
+  // A line's width as zoo.exe's word breaks measure it (DrawText with
+  // DT_WORDBREAK: the font's kerning pairs counted) - on Windows asked of
+  // GDI itself, elsewhere getTextWidth
+  int getWrapWidth(int fontId, int fontSizeId, const std::string &text);
 
   // Screen pixels per layout pixel for text rendered from now on
   void setScale(float scale) { this->scale = scale > 0.0f ? scale : 1.0f; }

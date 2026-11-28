@@ -159,9 +159,40 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       for (const std::string &s : shows.species(tank))
         offered += s + " ";
       const Shows::Show *s = shows.show(tank);
-      SDL_Log("[LiveScene] show %d: offered [%s] show %s species '%s' admission %.2f tricks %zu", tank,
-              offered.c_str(), s ? "yes" : "no", s ? s->species.c_str() : "", s ? s->admission : 0.0,
-              s ? s->script.size() : 0);
+      SDL_Log("[LiveScene] show %d: offered [%s] show %s species '%s' admission %.2f tricks %zu; income %.2f / %.2f / "
+              "%.2f, upkeep %.2f / %.2f / %.2f, visitors %d / %d / %d",
+              tank, offered.c_str(), s ? "yes" : "no", s ? s->species.c_str() : "", s ? s->admission : 0.0,
+              s ? s->script.size() : 0, s ? s->incomeNow : 0.0, s ? s->incomeLast : 0.0, s ? s->income : 0.0,
+              s ? s->upkeepNow : 0.0, s ? s->upkeepLast : 0.0, s ? s->upkeepTotal : 0.0, s ? s->visitorsNow : 0,
+              s ? s->visitorsLast : 0, s ? s->visitors : 0);
+    } else if (cmd == "showset") {
+      // (showset <tank> <income> <upkeep> <visitors>: the show tank's show
+      // given the first species its home tanks offer, its first trick that
+      // needs nothing, and these books, all told and this month)
+      int tank = 0, visitors = 0;
+      double income = 0, upkeep = 0;
+      words >> tank >> income >> upkeep >> visitors;
+      Shows &shows = world.getShows();
+      const std::vector<std::string> offered = shows.species(tank);
+      ok = !offered.empty() && shows.selectSpecies(tank, offered.front());
+      if (ok) {
+        bool added = false;
+        for (const Shows::Trick &t : shows.tricks(offered.front()))
+          if (t.kind != 3 && shows.unavailable(tank, offered.front(), t).empty() && shows.add(tank, t.key)) {
+            added = true;
+            break;
+          }
+        Shows::Show *s = shows.show(tank);
+        ok = added && s;
+        if (s) {
+          s->income = s->incomeNow = income;
+          s->upkeepTotal = s->upkeepNow = upkeep;
+          s->visitors = s->visitorsNow = visitors;
+        }
+      }
+      if (const Shows::Show *s = shows.show(tank))
+        SDL_Log("[LiveScene] showset %d: species '%s' tricks %zu income %.2f upkeep %.2f visitors %d", tank,
+                s->species.c_str(), s->script.size(), s->income, s->upkeepTotal, s->visitors);
     } else if (cmd == "afit") {
       // ours: whether an animal could be adopted at a map point, and why not
       std::string file;
@@ -423,9 +454,9 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
                 sim.month() + 1, sim.dayOfMonth(), sim.cash(), n, n ? hu / n : 0.0, n ? th / n : 0.0, n ? ti / n : 0.0,
                 n ? ba / n : 0.0, trash, held, litter, dung, food, ah / na, aH / na);
       }
-      SDL_Log("[LiveScene] date %d/%d, guests %d happy %.1f on average, animals %zu happy %.1f on average", sim.month() + 1,
-              sim.dayOfMonth(), gN, gN ? gSum / gN : 0.0, animals.members().size(),
-              animals.members().empty() ? 0.0 : aSum / animals.members().size());
+      SDL_Log("[LiveScene] date %d/%d, guests %d happy %.1f on average, animals %zu happy %.1f on average, zoo rating %.1f",
+              sim.month() + 1, sim.dayOfMonth(), gN, gN ? gSum / gN : 0.0, animals.members().size(),
+              animals.members().empty() ? 0.0 : aSum / animals.members().size(), sim.rating());
       for (const Staff::Member &m : world.getStaff().members())
         SDL_Log("[LiveScene] staff %d %s at %.2f,%.2f job %d duty %d '%s' visit %d", m.id, m.name.c_str(), m.x, m.y,
                 static_cast<int>(m.job), m.dutyId, m.dutyArg.c_str(), m.visit);
@@ -441,6 +472,12 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       guests.entrance(ex, ey);
       SDL_Log("[LiveScene] map %d x %d, zoo %d,%d .. %d,%d, entrance %d,%d, %d path tiles, %zu exhibits", map.getWidth(),
               map.getHeight(), x0, y0, x1, y1, ex, ey, paths, fences.exhibits().size());
+      {
+        std::string counters;
+        for (const auto &[key, count] : world.mapReader().getNameCounters())
+          counters += " " + key + "=" + std::to_string(count);
+        SDL_Log("[LiveScene] the map's name counters:%s", counters.c_str());
+      }
       for (const Fences::Exhibit &e : fences.exhibits()) {
         int bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
         for (auto [x, y] : e.tiles)
@@ -574,6 +611,46 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
             if (const Fences::Piece *p = fences.at(e))
               SDL_Log("[LiveScene] fence %s at %d,%d%s gate %d owner %d,%d side %d", fences.types()[p->type].key.c_str(),
                       e.x, e.y, e.alongX ? "x" : "y", static_cast<int>(p->gate), p->ownerX, p->ownerY, p->facing);
+    } else if (cmd == "rating") {
+      // (rating: each exhibit rated afresh, every traced part of its animals'
+      // rating logged - the parts 0x415dd7 sums)
+      auto keep = LabTrace::sink;
+      const bool wasOn = LabTrace::on;
+      LabTrace::on = true;
+      LabTrace::sink = [](const LabTrace::Step &st) {
+        if (st.enter || !st.what || std::string(st.what).find("rating") == std::string::npos)
+          return;
+        std::string line = std::string(st.zoo ? st.zoo : "") + " " + st.what + ":";
+        for (const LabTrace::Val &v : st.vals) {
+          char buf[96];
+          if (v.isText)
+            std::snprintf(buf, sizeof buf, " %s=%s", v.name, v.text.c_str());
+          else
+            std::snprintf(buf, sizeof buf, " %s=%g", v.name, v.to);
+          line += buf;
+        }
+        SDL_Log("[LiveScene] %s", line.c_str());
+      };
+      animals.markDirty();
+      for (const Fences::Exhibit &e : fences.exhibits())
+        SDL_Log("[LiveScene] exhibit %d suitability %d", e.id, animals.exhibitSuitability(e.id));
+      LabTrace::sink = keep;
+      LabTrace::on = wasOn;
+    } else if (cmd == "objects") {
+      // (objects x0 y0 x1 y1: each object whose middle is in the box, and
+      // each tile's quarter mask as the world's index has it)
+      int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      words >> x0 >> y0 >> x1 >> y1;
+      for (const PlacedObjects::Object &o : world.getObjects().objects())
+        if (o.x >= x0 && o.x < x1 + 1 && o.y >= y0 && o.y < y1 + 1)
+          SDL_Log("[LiveScene] object %s/%s at %.2f,%.2f facing %d%s", o.subClass.c_str(), o.typeName.c_str(), o.x, o.y,
+                  o.facing, o.fence ? " (fence)" : "");
+      for (int y = y0; y <= y1; y++) {
+        std::string row;
+        for (int x = x0; x <= x1; x++)
+          row += " " + std::to_string(world.getIndex().quarterMask(x, y));
+        SDL_Log("[LiveScene] quarters row %d from %d:%s", y, x0, row.c_str());
+      }
     } else if (cmd == "readback") {
       // (readback <file>: a saved zoo's original part read as the original
       // reads it - each animal's stored happiness and needs)

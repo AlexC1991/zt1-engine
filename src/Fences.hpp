@@ -394,6 +394,15 @@ public:
   // resethabitats=, so the first exhibit made in a loaded zoo is "Exhibit 1"
   // whatever it has already
   int nextExhibitNumber() { return this->nameCounter++; }
+  // zoo.exe 0x4ca4fa (a scenario's resetfences=): every fence and tank wall
+  // piece made new (fenceStartCondition 0x5b391c: its cLife back, its own
+  // decay time drawn again)
+  void renewPieces() {
+    for (auto &kv : this->edges) {
+      kv.second.life = static_cast<float>(this->typeList[kv.second.type].life);
+      kv.second.period = 0;
+    }
+  }
   // Drains a tank (its Drain button): the water runs out a height unit an
   // update, the tank stays - at once while the game's paused
   void drainExhibit(int id);

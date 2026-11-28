@@ -104,6 +104,10 @@ public:
                                 int fontSize = 0, bool shadow = true);
   int getFontLineHeight(int font, int fontSize = 0);
   int getTextWidth(int font, int fontSize, const std::string &text);
+  // A line's width for the word breaks (FontManager::getWrapWidth)
+  int getWrapWidth(int font, int fontSize, const std::string &text) {
+    return font_manager.getWrapWidth(font, fontSize, text);
+  }
   // Text is rendered for this many screen pixels per layout pixel
   void setTextScale(float scale) { font_manager.setScale(scale); }
   // Size of a text texture in layout pixels

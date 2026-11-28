@@ -914,6 +914,14 @@ private:
   std::vector<Type> typeList;
   std::vector<Member> list;
   std::map<int, int> counts; // per type: how many were ever adopted
+public:
+  // zoo.exe 0x4c9fd4 (a scenario's reset= or resetanimals=): every animal
+  // type's name counter to 0 - the next one adopted is "<species> 1"
+  void resetNameCounts() {
+    for (size_t k = 0; k < this->typeList.size(); k++)
+      this->counts[static_cast<int>(k)] = 0;
+  }
+private:
   int nextId = 1;
   mutable std::map<std::string, Animation *> artCache;
   // ours: a species' animations loaded ahead, one at a time on another

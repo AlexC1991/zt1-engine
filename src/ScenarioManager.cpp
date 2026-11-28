@@ -4,6 +4,7 @@
 #include "Features.hpp"
 #include "IniReader.hpp"
 #include "Settings.hpp"
+#include "LangText.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <fstream>
@@ -434,7 +435,28 @@ ScenarioManager::loadScenarioDescription(const std::string &scenarioPath) {
     return "No description available.";
   std::string folder = scenarioPath.substr(0, lastSlash + 1);
 
-  // Priority: start.txt (Tutorials) > p01.txt > desc.txt
+  // The scenario's own story: its [desc] story=, a named TEXT resource of
+  // the language DLLs (zoo.exe 0x4f00f6, as the in-game Scenario
+  // Information reads it). Measured 11-28, the Lab's Play original: Holiday
+  // Tree Farm (scn18, from the Updates folder, no start.txt beside it) shows
+  // its story; ours had "No description available."
+  if (IniReader *scn = this->resource_manager->getIniReader(scenarioPath)) {
+    std::string key = scn->get("desc", "story");
+    delete scn;
+    while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+      key.pop_back();
+    while (!key.empty() && std::isspace(static_cast<unsigned char>(key.front())))
+      key.erase(key.begin());
+    if (!key.empty()) {
+      std::string story = langText(key);
+      while (!story.empty() && (story.back() == '\n' || story.back() == ' '))
+        story.pop_back();
+      if (!story.empty())
+        return story;
+    }
+  }
+
+  // (else the folder's text: start.txt (Tutorials) > p01.txt > desc.txt)
   std::vector<std::string> tryFiles = {folder + "start.txt", folder + "p01.txt",
                                        folder + "exstart.txt",
                                        folder + "desc.txt"};

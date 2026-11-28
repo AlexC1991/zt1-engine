@@ -15363,6 +15363,13 @@
    "provisional": false,
    "summary": "UI handler (registered with uiRegisterHandler): buldhab:FenceTab clicked"
   },
+  "0x4db6cd": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "buildListFenceOrder",
+   "provisional": false,
+   "summary": "The Construction Fences tab's sort comparator (buildListForTab 0x4db311 case 0xcb3, sorted by 0x4ea8e9): a non-fence first; then tank walls (type +0x193) - plain before show walls (+0x6f), each by price (slot 0xa4); then habitat fences (+0x192) tallest first (+0x64 cHeight); then the rest; ties keep the list order. Measured 11-28 (Ice Age Animal Zoo: Concrete and Iron Bar $240 before Reinforced Concrete $225). Engine: ItemCatalog::inCategory fence"
+  },
   "0x4dbc79": {
    "by": "zt1-engine (batty251, earlier sessions)",
    "confidence": "guess",
@@ -49504,6 +49511,51 @@
    "by": "Claude",
    "on": "2026-11-28",
    "what": "Note at 0x4a7272: The zoo view's pick (DAT_0063acf8 -> view +0x424): each selectable thing (+0x13e) as it's drawn is tested by 0x4333c2 - a run of type+0x70 + [0x63ad04] (0 here) pixels centred on the cursor's row against its frame (0x432ae5: a solid pixel in it) - and the last one drawn that passes wins. Tutorial 3, 11-28: the bulldozer took different trees in the two games at one pixel because the trees sway (frames differ), not by rule"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-28",
+   "what": "Named 0x4db6cd buildListFenceOrder"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x42425d: checkDeadline: lost when nummonths < gameMgr +0x15c (month from 1) + +0x160 (year from 0) x 12 - measured 11-29: Small Zoo (6 months) lost on 1 July (+0x15c = 7); the 6months.scn one-month message (rule 7/2 == 6) on 1 June"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x4cacf3: scenario_Panel_show's list fill: with scenarioMgr +0x30 (the outcome, 1 won / 2 lost) set, the list opens on no new row and scenario_ScenarioList_click(-1) shows the scenario's winstory/winpicture (0x48a978/0x48a922) or losestory/losepicture (0x600037/0x60005e) with its goals, Play greyed - measured 11-29 after Small Zoo lost + No. In the engine (updateScenarioDetails)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x5a17a8: goalTriggerGiveAnimal tile test, read 11-29: the tile's list at +0x00 must be empty (it was empty even under crates/objects in Forest Zoo), +0x83&3 == 0, the habitat entry +0x2c set; score = (+0x81 == 0) + (all four quarter slots +0x04..+0x10 empty) + (a slot empty or its object's slot 0xb4 avoidEdges). Forest Zoo second shipment measured: crocodile at 12.5,38.5 because fgate2 (scenery/other, building, 2 tiles at 15.0,41.5) fills tile 14,41's quarters (score 1). Engine: WorldIndex::footprintOf finds the .ai under any scenery folder"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x41fcc1: Read 11-29: the esthetics term's fistp at 0x41fe41 runs with the control word | 0xc00 (chop): -6.994 -> -6. The object is the game manager + 0x10 (rating int at gm+0x2c, inputs gm+0x30 animals, +0x34 sick, +0x38 kinds, +0x144 species available, +0x5c value, +0x6c/+0x70 happiness, +0x74 esthetics float, +0x1184 research %, +0x1188/+0x118c last escape). Measured Ice Age Animal Zoo: 15+2+21+18+10+0+6 = 72"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x41f881: Esthetics divisor, measured 11-29: the tiles with any of their four quarter slots (+0x04..+0x10) held - 181 in an Ice Age zoo, all scenery (vtable 0x62d950) and buildings (0x62e0b0); a quarter is an object's when its middle is above the footprint's low edge and at or below its high edge"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x507150: Measured 11-29: scenery/other/rckcave2 (bldg.cfg [building]) is a building here - a smilodon's record objects 29.064 with it as a shelter; the class comes from the registry section, not the folder (ours: Animals::infoOf)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x44389c: UIText sizing: DrawText(DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|0x40000) in +0x4c - 2*+0x84 wide. Measured 11-29 with GDI on this PC: DrawText's word break fits a line by its KERNED width (Arial 9: 'r,' 'AV' 'Te' pairs), GetTextExtentPoint32 is unkerned - '...a reindeer, you are now' 308 unkerned / 307 kerned stays on one line in 307. Engine: FontManager::getWrapWidth"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x46d779: Show record load (habitat show part): per species assignment (v>=99) species u32, program u16 +0x1c, u16 +0x1e, admission f32 +0x24, six dwords +0x28..+0x3c, date 8 bytes +0x40; then (v>=97) next start +0x6c, id u16 +0x70; v>=105 upkeep floats +0x88 this month, +0x8c last, +0x90 all told; v>=106 income floats +0x94/+0x98/+0x9c then attendance ints +0x7c/+0x80/+0x84; older versions recount (0x48a1d7). Engine reads/writes them since 11-29"
   }
  ],
  "notes": {
@@ -51214,8 +51266,8 @@
   },
   "0x41f881": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "r6: books row 25 (+0x600 = +0x150 + 25 x 0x30) cleared for this month (0x41f8ad), then +1.0 for each guest counted (0x41f669, with +0x44 the count): the guests in the zoo, plotted by Zoo Status' attendance graph (graphSeriesD 0x530bf2). Ported: ZooSim::countGuests"
+   "on": "2026-11-29",
+   "text": "Esthetics divisor, measured 11-29: the tiles with any of their four quarter slots (+0x04..+0x10) held - 181 in an Ice Age zoo, all scenery (vtable 0x62d950) and buildings (0x62e0b0); a quarter is an object's when its middle is above the footprint's low edge and at or below its high edge"
   },
   "0x41fb50": {
    "by": "Claude",
@@ -51224,8 +51276,8 @@
   },
   "0x41fcc1": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "Terms checked 2026-11-15 (sub-object = ZTGameMgr+0x10): kinds = min(kinds +0x28, cSpeciesAvailable +0x134) x 10 / cSpeciesAvailable (economy.cfg 20, default 44); value = clamp(+0x4c, 0, 30000) x 10 / 30000; esthetics: ROUND(clamp(+0x64 x 10.0 (0x630d60), 0, 100.0 (0x630d64)) x -0.1 (0x630d74)) taken off, i.e. added rounded; research +0x1174 x 5 / 100; escaped: max(0, zoo.ini [AI] cEscapedAnimalChange (0x6392a0, 50) - cEscapedAnimalTime (0x639294, 2) x whole days since the last loose animal (FILETIME +0x1178, refreshed by 0x50cde4 while one's loose)); 0-100"
+   "on": "2026-11-29",
+   "text": "Read 11-29: the esthetics term's fistp at 0x41fe41 runs with the control word | 0xc00 (chop): -6.994 -> -6. The object is the game manager + 0x10 (rating int at gm+0x2c, inputs gm+0x30 animals, +0x34 sick, +0x38 kinds, +0x144 species available, +0x5c value, +0x6c/+0x70 happiness, +0x74 esthetics float, +0x1184 research %, +0x1188/+0x118c last escape). Measured Ice Age Animal Zoo: 15+2+21+18+10+0+6 = 72"
   },
   "0x41ffdc": {
    "by": "Claude",
@@ -51369,8 +51421,8 @@
   },
   "0x42425d": {
    "by": "Claude",
-   "on": "2026-11-11",
-   "text": "Measured 2026-11-11 in the running original: a zoo in February of year 1 has gameMgr +0x15c = 1 and +0x160 = 0 - month and year both count from 0, so months played (month + year*12) is 0 in the first January. The deadline passes when nummonths < that (state 3, or 2 if any other goal isn't 1/3)."
+   "on": "2026-11-29",
+   "text": "checkDeadline: lost when nummonths < gameMgr +0x15c (month from 1) + +0x160 (year from 0) x 12 - measured 11-29: Small Zoo (6 months) lost on 1 July (+0x15c = 7); the 6months.scn one-month message (rule 7/2 == 6) on 1 June"
   },
   "0x424375": {
    "by": "Claude",
@@ -52277,6 +52329,11 @@
    "on": "2026-11-22",
    "text": "A text element's size: its text's one-line width (GetTextExtent, 0x62d33c) + 2 when outlined (+0xd4, colour +0x340 not -30001) against helpTypeSetting 0x442d19's widest (UI manager +0x164 short 200 / +0x168 long 400); wider, it is word-wrapped by DrawText (0x62d254, DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_WORD_ELLIPSIS) at min(widest, one-line x 3 / 5) (0x443057); then +0x4c/+0x50 = size + 2 x margins +0x84/+0x88. Tooltips' wrap (ours UiGameScreen::drawTooltip)"
   },
+  "0x44389c": {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "text": "UIText sizing: DrawText(DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|0x40000) in +0x4c - 2*+0x84 wide. Measured 11-29 with GDI on this PC: DrawText's word break fits a line by its KERNED width (Arial 9: 'r,' 'AV' 'Te' pairs), GetTextExtentPoint32 is unkerned - '...a reindeer, you are now' 308 unkerned / 307 kerned stays on one line in 307. Engine: FontManager::getWrapWidth"
+  },
   "0x443c1e": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -52834,8 +52891,8 @@
   },
   "0x46d779": {
    "by": "Claude",
-   "on": "2026-11-19",
-   "text": "plumbing: save-section reader of worldLoad/habitatMgrLoad (file reads and allocations into containers); direct calls only to crt/alloc/string helpers, no float, division or virtual call (round 17, digest of callees)"
+   "on": "2026-11-29",
+   "text": "Show record load (habitat show part): per species assignment (v>=99) species u32, program u16 +0x1c, u16 +0x1e, admission f32 +0x24, six dwords +0x28..+0x3c, date 8 bytes +0x40; then (v>=97) next start +0x6c, id u16 +0x70; v>=105 upkeep floats +0x88 this month, +0x8c last, +0x90 all told; v>=106 income floats +0x94/+0x98/+0x9c then attendance ints +0x7c/+0x80/+0x84; older versions recount (0x48a1d7). Engine reads/writes them since 11-29"
   },
   "0x46de22": {
    "by": "Claude",
@@ -54394,8 +54451,8 @@
   },
   "0x4cacf3": {
    "by": "Claude",
-   "on": "2026-11-11",
-   "text": "Each list icon: done (0x4cae6a) iconc, else open (0x58eb28) iconp, else iconf"
+   "on": "2026-11-29",
+   "text": "scenario_Panel_show's list fill: with scenarioMgr +0x30 (the outcome, 1 won / 2 lost) set, the list opens on no new row and scenario_ScenarioList_click(-1) shows the scenario's winstory/winpicture (0x48a978/0x48a922) or losestory/losepicture (0x600037/0x60005e) with its goals, Play greyed - measured 11-29 after Small Zoo lost + No. In the engine (updateScenarioDetails)"
   },
   "0x4cae17": {
    "by": "Claude",
@@ -55359,8 +55416,8 @@
   },
   "0x507150": {
    "by": "Claude",
-   "on": "2026-11-21",
-   "text": "Measured 2026-11-21 (Play original, shel-none / shel-cave.zoo from ZT_LANDJOIN_ZOO: a polar bear (amphibious, needs a shelter) in a pool inside a land, wall 4, an ice cave on the land): the bear's SHELTERS score stays 100 with or without the cave in the land's and the tank's records; its OBJECTS score changes - land -69.3, tank -16.9 against 0.0 and 0.0 without the cave - so the joined land's shelter building does reach the tank record (as an object value), by a formula not worked out (the tank's -16.9 doesn't equal the land's building value over its tile count). Ours: the tank's objects stay 0.0; not ported. The land's own -69.3 is (ports: objects divided by the land's own tile count, Animals::evaluateOne)"
+   "on": "2026-11-29",
+   "text": "Measured 11-29: scenery/other/rckcave2 (bldg.cfg [building]) is a building here - a smilodon's record objects 29.064 with it as a shelter; the class comes from the registry section, not the folder (ours: Animals::infoOf)"
   },
   "0x507645": {
    "by": "Claude",
@@ -56246,6 +56303,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x5a17a8": {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "text": "goalTriggerGiveAnimal tile test, read 11-29: the tile's list at +0x00 must be empty (it was empty even under crates/objects in Forest Zoo), +0x83&3 == 0, the habitat entry +0x2c set; score = (+0x81 == 0) + (all four quarter slots +0x04..+0x10 empty) + (a slot empty or its object's slot 0xb4 avoidEdges). Forest Zoo second shipment measured: crocodile at 12.5,38.5 because fgate2 (scenery/other, building, 2 tiles at 15.0,41.5) fills tile 14,41's quarters (score 1). Engine: WorldIndex::footprintOf finds the .ai under any scenery folder"
   },
   "0x5a188c": {
    "by": "Claude",

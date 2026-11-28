@@ -36,6 +36,25 @@ std::pair<int, int> WorldIndex::footprintOf(const std::string &subClass, const s
       }
       break;
     }
+  // (else the type's .ai in any scenery folder: the original finds an
+  // entity's type by its name among every scenery type it loaded,
+  // sceneryTypeLoad 0x4ba5b0 - the zoo gate's side pieces are saved as
+  // buildings, building/fgate2, from scenery/other/fgate2.ai, and are in no
+  // buy list. Measured 11-29, the Lab's Play original, Forest Zoo: the
+  // 2-tile fgate2 at 15.0,41.5 holds tile 14,41 too - its quarter slots and
+  // its entity list - so a donated crate goes elsewhere; ours had no
+  // footprint for it and put the crocodile there)
+  if (rm && !read) {
+    const std::string tail = "/" + Utils::string_to_lower(type) + ".ai";
+    for (const std::string &file : rm->listResources("scenery/", tail))
+      if (IniReader *ai = rm->getIniReader(file)) {
+        fp.first = ai->getInt("characteristics/integers", "cfootprintx", 0);
+        fp.second = ai->getInt("characteristics/integers", "cfootprinty", 0);
+        delete ai;
+        read = true;
+        break;
+      }
+  }
   if (rm && !read)
     for (const CatalogItem &item : ItemCatalog::get().all()) {
       if (Utils::string_to_lower(item.type) != Utils::string_to_lower(type))

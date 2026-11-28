@@ -555,17 +555,30 @@ bool ZooReader::readExact(const uint8_t *data, size_t size) {
       if (v <= 98)r.skipList(8);
       for(uint32_t k=0,n=r.count(v>=99?44:6);k<n&&r.ok;++k) {
         Habitat::ShowAssignment assignment;assignment.species=r.u32();assignment.program=r.u16();
-        if(v>=99){r.skip(2);assignment.admission=r.f32();r.skip(24+8);}
+        if(v>=99){
+          r.skip(2);assignment.admission=r.f32();
+          for(float &f:assignment.income)f=r.f32();
+          for(int32_t &n:assignment.visitors)n=r.i32();
+          r.skip(8);
+        }
         b.showAssignments.push_back(assignment);
       }
       if (v >= 97) {
         r.skipList(20);
         b.showNext=r.u32();b.showId=r.u16();
       }
-      if (v >= 105)
-        r.skip(12);
-      if (v >= 106)
-        r.skip(24);
+      if (v >= 105) {
+        for (float &f : b.showUpkeep)
+          f = r.f32();
+        b.showUpkeepRead = true;
+      }
+      if (v >= 106) {
+        for (float &f : b.showIncome)
+          f = r.f32();
+        for (int32_t &n : b.showAttendance)
+          n = r.i32();
+        b.showIncomeRead = true;
+      }
       if (v >= 97) {
         r.skip(16 + 5 + 16);
         r.skipList(14);
@@ -718,9 +731,11 @@ bool ZooReader::readExact(const uint8_t *data, size_t size) {
   }
   if (!r.ok)
     return failLate("the view and the scenario's block");
+  nameCounters.clear();
   for (uint32_t i = 0, n = r.count(8); i < n && r.ok; i++) {
-    r.str();
-    r.u32();
+    std::string key = r.str();
+    const uint32_t count = r.u32();
+    nameCounters.push_back({key, count});
   }
   if (!r.ok)
     return failLate("the name counters");
@@ -1244,7 +1259,7 @@ bool ZooReader::load(const AssetBuffer &buffer) {
   language = nextUnitId = rating = 0;
   contentFilter = 0;
   cash = 0;
-  research.clear(); thoughts.clear(); awards.clear(); marketing = 0; usedNames.clear(); worldClock = -1; aiTicks = 0; books = {};
+  research.clear(); nameCounters.clear(); thoughts.clear(); awards.clear(); marketing = 0; usedNames.clear(); worldClock = -1; aiTicks = 0; books = {};
   admission = 49.0f;
   std::fill(std::begin(date), std::end(date), 0);
   std::fill(std::begin(view), std::end(view), 0);

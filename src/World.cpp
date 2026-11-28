@@ -753,6 +753,10 @@ bool World::loadFreeform(const std::string &path) {
   else if (!zooReader.hasGame() || !worldRenderer.startViewSaved(worldMap, vw[1], vw[2], vw[3], vw[0]))
     worldRenderer.startViewAt(worldMap, zooReader.getStartCameraX(),
                               zooReader.getStartCameraY());
+  // (its zoom kept: update() takes the camera's zoom from g_ZoomLevel each
+  // frame - measured 11-28, the Lab's Play original: Holiday Tree Farm's
+  // map, saved zoomed out, opens zoomed out; ours had opened it at full size)
+  g_ZoomLevel = cam.zoom;
 
   if (!design.empty()) {
     int n = 0;

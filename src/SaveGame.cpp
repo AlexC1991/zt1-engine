@@ -37,7 +37,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x5A543153; // "S1TZ"
 constexpr uint32_t kMapMagic = 0x504D3153; // "S1MP": a map design (saveMap)
-constexpr uint32_t kVersion = 28; // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
+constexpr uint32_t kVersion = 29; // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
 
 // A little binary writer and reader: numbers as they are, strings with
 // their length, vectors with their count
@@ -440,6 +440,27 @@ bool SaveGame::loadOriginal(World &world, ZooSim &sim, UiGameScreen &hud) {
     return false;
   const ZooReader &z = world.zooReader;
   restoreOriginalManagers(world, hud);
+  // The name counters (zoo.exe classNameCounter 0x4f6cc5, map 0x63e260,
+  // saved by saveEntities 0x47a4d5 and read back with the zoo): the next
+  // animal, staff member or building of a type is numbered on from its
+  // type's count - keyed by the type's own name, its file's stem. Ours had
+  // counted only what stood in the zoo (measured 11-28: Marine Mania's
+  // second dolphin scenario keeps dolphin=4 with its animals)
+  for (const auto &[savedKey, count] : z.getNameCounters()) {
+    const std::string key = Utils::string_to_lower(savedKey);
+    const auto &animalTypes = world.animals.types();
+    for (size_t k = 0; k < animalTypes.size(); k++)
+      if (Utils::string_to_lower(animalTypes[k].key) == key)
+        world.animals.counts[static_cast<int>(k)] = static_cast<int>(count);
+    const auto &staffTypes = world.staff.types();
+    for (size_t k = 0; k < staffTypes.size(); k++)
+      if (Utils::string_to_lower(staffTypes[k].key) == key)
+        world.staff.counts[static_cast<int>(k)] = static_cast<int>(count);
+    if (key == "guests")
+      world.guests.nameCounter = static_cast<int>(count);
+    if (world.placedObjects.counts.count(savedKey) || world.placedObjects.counts.count(key))
+      world.placedObjects.counts[world.placedObjects.counts.count(savedKey) ? savedKey : key] = static_cast<int>(count);
+  }
   // The books: the cash (gameMgr +0xc), the date (+0x1194), the admission,
   // the rating
   if (z.hasGame()) {
@@ -972,6 +993,24 @@ bool SaveGame::loadOriginalWorld(World &world) {
       if(selected&&std::isfinite(selected->admission))
         show->admission=std::clamp(double(selected->admission),world.shows.settings.admissionMin,world.shows.settings.admissionMax);
       show->clock=0;
+      // (its books as the original kept them, 0x46d779)
+      auto money=[](float v){return std::isfinite(v)?double(v):0.0;};
+      if(hab.showUpkeepRead){show->upkeepNow=money(hab.showUpkeep[0]);show->upkeepLast=money(hab.showUpkeep[1]);show->upkeepTotal=money(hab.showUpkeep[2]);}
+      if(hab.showIncomeRead) {
+        show->incomeNow=money(hab.showIncome[0]);show->incomeLast=money(hab.showIncome[1]);show->income=money(hab.showIncome[2]);
+        show->visitorsNow=std::max(0,int(hab.showAttendance[0]));show->visitorsLast=std::max(0,int(hab.showAttendance[1]));
+        show->visitors=std::max(0,int(hab.showAttendance[2]));
+      } else {
+        // (before version 106 the show's own totals aren't in the file: the
+        // original adds its species' books up, 0x48a1d7 - ours keeps one
+        // species a show, the sum of what the file has)
+        show->incomeNow=show->incomeLast=show->income=0;show->visitorsNow=show->visitorsLast=show->visitors=0;
+        for(const auto &a:hab.showAssignments) {
+          show->incomeNow+=money(a.income[0]);show->incomeLast+=money(a.income[1]);show->income+=money(a.income[2]);
+          show->visitorsNow+=std::max(0,int(a.visitors[0]));show->visitorsLast+=std::max(0,int(a.visitors[1]));
+          show->visitors+=std::max(0,int(a.visitors[2]));
+        }
+      }
       break;
     }
   }
@@ -2168,6 +2207,7 @@ bool SaveGame::save(const std::string &path, World &world, ZooSim &sim, UiGameSc
     o.raw(g.attacked);
   }
   o.raw(gs.nextId);
+  o.raw(gs.nameCounter);
   o.raw(gs.clock);
   o.raw(world.clock);
   // The view
@@ -2605,6 +2645,10 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
       gs.list.push_back(g);
   }
   i.get(gs.nextId);
+  if (version >= 29)
+    i.get(gs.nameCounter);
+  else // (before 29: guests were named by their id)
+    gs.nameCounter = gs.nextId - 1;
   // (v26: each guide's followers, the guests read - Staff::resumeTour)
   if (!i.bad)
     for (const auto &[guide, followers] : tourFollowers)
@@ -3275,11 +3319,35 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       if(species) {
         record.raw(int32_t(species));record.raw(script);record.raw(uint16_t(0xffff));
         record.raw(float(show?show->admission:world.shows.settings.admission));
-        for(int k=0;k<6;++k)record.raw(uint32_t(0));record.raw(h.built); // (its date, +0x40: 0x474d1f's divisor counts from it)
+        // (the species' own books, the record's +0x28..+0x3c: income this
+        // month, last, all told - floats - then its visitors the same; what
+        // a show goal naming a species reads, rule 15 at 0x59ee68: Orca
+        // Show's "$100 for all Orca shows" is +0x30 less the show's upkeep
+        // +0x90 over its programmed species. Ours has one species a show,
+        // so the show's books are its species'. Written as 0 the original's
+        // goal began again from nothing - measured 11-29)
+        record.raw(float(show?show->incomeNow:0));record.raw(float(show?show->incomeLast:0));
+        record.raw(float(show?show->income:0));
+        record.raw(int32_t(show?show->visitorsNow:0));record.raw(int32_t(show?show->visitorsLast:0));
+        record.raw(int32_t(show?show->visitors:0));
+        record.raw(h.built); // (its date, +0x40: 0x474d1f's divisor counts from it)
       }
       if(z.version>=97){record.raw(uint32_t(0));record.raw(nextStart);record.raw(uint16_t(showId));}
-      if(z.version>=105)for(int k=0;k<3;++k)record.raw(uint32_t(0));
-      if(z.version>=106)for(int k=0;k<6;++k)record.raw(uint32_t(0));
+      // (its books, zoo.exe 0x46d779: upkeep this month, last, all told
+      // +0x88..+0x90 from 105; income the same +0x94..+0x9c and attendance
+      // +0x7c..+0x84 from 106 - floats, the attendance whole. Written as 0 the
+      // original began every show's books afresh, a show-profit goal - Orca
+      // Show's $100, rule 15 0x59ef30 - with them)
+      if(z.version>=105) {
+        record.raw(float(show?show->upkeepNow:0));record.raw(float(show?show->upkeepLast:0));
+        record.raw(float(show?show->upkeepTotal:0));
+      }
+      if(z.version>=106) {
+        record.raw(float(show?show->incomeNow:0));record.raw(float(show?show->incomeLast:0));
+        record.raw(float(show?show->income:0));
+        record.raw(int32_t(show?show->visitorsNow:0));record.raw(int32_t(show?show->visitorsLast:0));
+        record.raw(int32_t(show?show->visitors:0));
+      }
       if(z.version>=97) {
         record.raw(uint16_t(0));record.raw(uint16_t(showId));
         for(int k=0;k<3;++k)record.raw(uint32_t(0));

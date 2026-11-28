@@ -160,8 +160,19 @@ public:
     uint32_t showNext = 0; // the show's next start on the AI clock (+0x6c, 0x4f2947), -1 when never held
     uint16_t showId = 0;
     std::vector<uint32_t> showSpecies;
-    struct ShowAssignment { uint32_t species = 0; uint16_t program = 0; float admission = 5.5f; };
+    // (each species' own books, from version 99: income this month, last,
+    // all told +0x28..+0x30, its visitors +0x34..+0x3c - 0x46d779)
+    struct ShowAssignment {
+      uint32_t species = 0; uint16_t program = 0; float admission = 5.5f;
+      float income[3] = {}; int32_t visitors[3] = {};
+    };
     std::vector<ShowAssignment> showAssignments;
+    // Its show's books (zoo.exe 0x46d779): upkeep this month, last month and
+    // all told (+0x88, +0x8c, +0x90, from version 105), income the same
+    // (+0x94, +0x98, +0x9c) and attendance (+0x7c, +0x80, +0x84, from 106)
+    bool showUpkeepRead = false, showIncomeRead = false;
+    float showUpkeep[3] = {}, showIncome[3] = {};
+    int32_t showAttendance[3] = {};
   };
   struct ShowTrick { uint16_t id = 0; std::string behavior; std::vector<uint8_t> raw; };
   struct ShowProgram {
@@ -185,6 +196,10 @@ public:
   // The view the zoo was saved with: zoom, rotation, scroll x, scroll y,
   // the terraform brush's size
   const int32_t *getView() const { return view; }
+  // The name counters (zoo.exe 0x63e260, classNameCounter 0x4f6cc5: the
+  // last number handed out per name key - a class or a type's own key -
+  // saved by saveEntities 0x47a4d5), in the file's order
+  const std::vector<std::pair<std::string, uint32_t>> &getNameCounters() const { return nameCounters; }
   struct ResearchRecord { int kind = 0, id = 0; uint32_t value = 0; };
   const std::vector<ResearchRecord> &getResearch() const { return research; }
   const std::vector<int> &getAwards() const { return awards; }
@@ -250,6 +265,7 @@ private:
   std::vector<Habitat> habitats;
   float cash = 0, admission = 49.0f;
   std::vector<ResearchRecord> research;
+  std::vector<std::pair<std::string, uint32_t>> nameCounters;
   std::vector<Thought> thoughts;
   std::vector<int> awards;
   int marketing = 0;
