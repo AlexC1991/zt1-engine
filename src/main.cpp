@@ -15202,6 +15202,18 @@ int main(int argc, char *argv[]) {
             SDL_Log("[Lab] feature %s %s (this run only)", s.name, *s.value ? "on" : "off");
           }
       }
+      // ours: the Lab's Play "terrain x0 y0 x1 y1" - each tile's terrain type
+      // there, a row a line, to set beside the original's tiles (world +0x40,
+      // 0x8c bytes each, the type at +0x80)
+      if (int tx0 = 0, ty0 = 0, tx1 = 0, ty1 = 0; Embed::terrainAsked(tx0, ty0, tx1, ty1) && g_world)
+        for (int ty = ty0; ty <= ty1; ty++) {
+          std::string row;
+          for (int tx = tx0; tx <= tx1; tx++) {
+            const MapTile *t = g_world->getMap().getTile(tx, ty);
+            row += (t ? std::to_string(t->terrainType) : std::string("-")) + " ";
+          }
+          SDL_Log("[Terrain] %d: %s", ty, row.c_str());
+        }
       if (Embed::elementsAsked() && g_hud) {
         const UiTransform t = hudTransform(window.renderer);
         std::function<void(UiElement *, int)> list = [&](UiElement *e, int depth) {

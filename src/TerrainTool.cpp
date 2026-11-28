@@ -275,37 +275,24 @@ void TerrainTool::drag(int tx, int ty, float px, float py, float pixelsPerUnit) 
   if (!this->active || !this->held)
     return;
   if (this->painting) {
-    // Every tile the cursor passed over - the tiles between where it was
-    // and where it is too, a tile at a time (measured 11-23, the Lab's Play
-    // original, Tutorial 3: the 5x5 savannah brush pressed and dragged in
-    // one jump paints the band between the two ends, where ours painted the
-    // two ends alone (50 tiles) - the line's stepping fitted to these
-    // costs, not traced in its code: terrainPaintRect 0x4f8fd8 paints one
-    // brush at a time, its caller's loop not found)
-    int x = this->pickX, y = this->pickY;
-    if (this->map->getTile(x, y)) {
-      const int dx = std::abs(tx - x), dy = -std::abs(ty - y);
-      const int sx = x < tx ? 1 : -1, sy = y < ty ? 1 : -1;
-      int err = dx + dy;
-      // (a line of tiles, diagonal steps allowed - measured 11-23 on open
-      // grass, 5x5 savannah: one jump 600,120 to 900,170 costs $4,690 in
-      // both; a zigzag after it, the original $6,510 in all, ours $6,790 -
-      // four tiles apart, not explained)
-      while (x != tx || y != ty) {
-        const int e2 = 2 * err;
-        const bool stepX = e2 >= dy, stepY = e2 <= dx;
-        if (stepX) {
-          err += dy;
-          x += sx;
-        }
-        if (stepY) {
-          err += dx;
-          y += sy;
-        }
-        paintAt(x, y, false);
-      }
+    // zoo.exe 0x4dc202 (the terrain tool's mouse move, class slot 0x20,
+    // painting held): points on the screen line from the new mouse point
+    // back towards the last one - the new point alone when it moved 16 px
+    // or less each way, else t = 0, 0.1 .. 0.9 (a float stepped while under
+    // [0x635490], 1.0), each rounded - and each point's tile painted unless
+    // the brush is there already (slot 0x4c, 0x4dce9a); then the new point
+    // is the last one. (Measured 11-28, Tutorial 3: the savannah drag paints
+    // 61 of the lion's 64 tiles in the original; the tile-by-tile line ours
+    // had painted 51.)
+    const float ddx = px - this->lastX, ddy = py - this->lastY;
+    const float step = std::fabs(ddx) > 16 || std::fabs(ddy) > 16 ? 0.1f : 1.0f;
+    for (float t = 0; t < 1.0f; t += step) {
+      int stx = tx, sty = ty;
+      if (t > 0 && !(this->tileAtPixel && this->tileAtPixel(std::nearbyint(px - ddx * t),
+                                                            std::nearbyint(py - ddy * t), stx, sty)))
+        continue;
+      paintAt(stx, sty, false);
     }
-    paintAt(tx, ty, false);
     this->lastX = px;
     this->lastY = py;
     return;

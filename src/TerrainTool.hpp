@@ -47,6 +47,9 @@ public:
     bool allSwim = true, onlySwims = false, unit = false;
   };
   std::function<OnTile(int x, int y)> onTile;
+  // The tile under a point of the view, in its logical pixels (as drag's
+  // px, py): a painting drag paints the points between mouse moves too
+  std::function<bool(float px, float py, int &tx, int &ty)> tileAtPixel;
 
   // The tool picked (a tab of the terraform page) or not; picking it
   // starts a fresh account

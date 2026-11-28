@@ -15373,6 +15373,20 @@
    "provisional": true,
    "summary": "Smiles and frowns (one of three)"
   },
+  "0x4dc202": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "terrainToolMouseMove",
+   "provisional": false,
+   "summary": "The terrain tool's mouse move (class slot 0x20, table 0x63512c). Not held: the tile under the cursor; when it isn't the brush's middle, the brush moved there (0x4446f9) and its tiles' price shown (0x4dccf6, 0x4dc8a4). Held over the zoo view: points on the screen line from the new mouse point back towards the last (+0x34, +0x38) - the new point alone when it moved 16 px or less each way, else t = 0, 0.1 .. 0.9 (a float stepped while under [0x635490] = 1.0), each rounded - through slot 0x4c (0x4dce9a: that pixel's tile painted unless the brush is there already); then the new point is the last. Measured 11-28 (Tutorial 3 savannah drag: 61 of the lion's 64 tiles, tile for tile with ours after the port). Engine: TerrainTool::drag + World tileAtPixel"
+  },
+  "0x4dc5ba": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "terrainToolPress",
+   "provisional": false,
+   "summary": "The terrain tool's press (class slot 0x24): the press point kept as the last mouse point (+0x34, +0x38), the brush at its tile; painting: slot 0x4c with force 1 (the brush painted there); height tools: the start height kept (+0xc), slot 0x50"
+  },
   "0x4dc8a4": {
    "by": "Claude",
    "confidence": "sure",
@@ -49475,6 +49489,21 @@
    "by": "Claude",
    "on": "2026-11-25",
    "what": "Note at 0x505c0a: After tankCheckPlacement: the held object's class slot 0xc0 (cOnlySwims, type +0x133) true and its tile not water (+0x83 & 3) -> 10564 'This object must be placed on water terrain.' Kelp (cDeadOnLand, not cOnlySwims) goes on land (measured 11-25)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-28",
+   "what": "Named 0x4dc202 terrainToolMouseMove"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-28",
+   "what": "Named 0x4dc5ba terrainToolPress"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-28",
+   "what": "Note at 0x4a7272: The zoo view's pick (DAT_0063acf8 -> view +0x424): each selectable thing (+0x13e) as it's drawn is tested by 0x4333c2 - a run of type+0x70 + [0x63ad04] (0 here) pixels centred on the cursor's row against its frame (0x432ae5: a solid pixel in it) - and the last one drawn that passes wins. Tutorial 3, 11-28: the bulldozer took different trees in the two games at one pixel because the trees sway (frames differ), not by rule"
   }
  ],
  "notes": {
@@ -53692,6 +53721,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Read 2026-11-16: [0x638098] set, a guest, task not 0x71, not on water (0x410fe0: tile +0x83 & 3), rand%100 < type +0x258 (cLeaveChanceDone): +0x339 = 1, thought 10238. Called from Task64 whileGoing 0x4281be at 0x4a6bb3 after the visited list (+0x260) and +0x334 are cleared, when habitats-with-animals + 'fun' buildings (0x4281fd) <= +0x334"
+  },
+  "0x4a7272": {
+   "by": "Claude",
+   "on": "2026-11-28",
+   "text": "The zoo view's pick (DAT_0063acf8 -> view +0x424): each selectable thing (+0x13e) as it's drawn is tested by 0x4333c2 - a run of type+0x70 + [0x63ad04] (0 here) pixels centred on the cursor's row against its frame (0x432ae5: a solid pixel in it) - and the last one drawn that passes wins. Tutorial 3, 11-28: the bulldozer took different trees in the two games at one pixel because the trees sway (frames differ), not by rule"
   },
   "0x4a746a": {
    "by": "Claude",

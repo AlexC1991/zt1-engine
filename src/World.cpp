@@ -660,6 +660,18 @@ bool World::loadFreeform(const std::string &path) {
     WorldIndex::What w = this->index.at(x, y);
     return w == WorldIndex::What::Object || w == WorldIndex::What::Building;
   };
+  // (a painting drag's points between mouse moves, zoo.exe 0x4dc202: the
+  // tile under each, picked as the cursor's own - the view's pixels back to
+  // the window's)
+  terrain.tileAtPixel = [this](float px, float py, int &tx, int &ty) {
+    float wx, wy;
+    if (!this->pick(static_cast<int>(std::lround(this->viewRect.x + px * this->viewScale)),
+                    static_cast<int>(std::lround(this->viewRect.y + py * this->viewScale)), wx, wy))
+      return false;
+    tx = static_cast<int>(std::floor(wx));
+    ty = static_cast<int>(std::floor(wy));
+    return true;
+  };
   // zoo.exe 0x4f8f0b's look at a tile: the objects in its four cells - each
   // object whose footprint reaches into it, its path, food, dung and litter
   // (ours: in its cells, as tankContents takes them) - each by its type's

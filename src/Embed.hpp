@@ -16,6 +16,8 @@
 //   elements   (every element on screen - id, name, where in the window's
 //               pixels - into the log: [Elements] lines, for driving the
 //               game and the original by the same clicks)
+//   terrain <x0> <y0> <x1> <y1>   (each tile's terrain type in that
+//               rectangle of tiles, a row a line - [Terrain] lines)
 //   shot <file.bmp>   (the next frame as drawn, saved there - the same line
 //                      the original's hook answers, so the Lab's Play
 //                      picture works for both games)
@@ -42,6 +44,9 @@ const bool *keyboardState();
 bool snapAsked();
 // Asked for the elements on screen (elements): true once, then cleared
 bool elementsAsked();
+// Asked for a rectangle of tiles' terrain (terrain x0 y0 x1 y1): true once
+// with its corners, then false
+bool terrainAsked(int &x0, int &y0, int &x1, int &y1);
 // Where the next frame is to be saved (shot <file>): the path once, then ""
 std::string shotAsked();
 // A switch flipped for this run only (feature <name> on|off): the line once,

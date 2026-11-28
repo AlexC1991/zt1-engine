@@ -16,7 +16,8 @@
 #include "SessionVolume.hpp"
 
 namespace {
-std::atomic<bool> g_active{false}, g_quit{false}, g_hidden{true}, g_snap{false}, g_elements{false};
+std::atomic<bool> g_active{false}, g_quit{false}, g_hidden{true}, g_snap{false}, g_elements{false}, g_terrain{false};
+int g_terrainBox[4] = {};
 std::atomic<bool> g_heldKeys[SDL_SCANCODE_COUNT]{};
 std::atomic<bool> g_pressed{false}; // (press / release: a drag's button held)
 // (shot <file>: set by the listening thread, taken by the game's)
@@ -241,6 +242,9 @@ bool command(const char *line) {
     g_snap = true;
   } else if (std::strncmp(line, "elements", 8) == 0) {
     g_elements = true;
+  } else if (std::sscanf(line, "terrain %d %d %d %d", &g_terrainBox[0], &g_terrainBox[1], &g_terrainBox[2],
+                         &g_terrainBox[3]) == 4) {
+    g_terrain = true;
   } else if (std::strncmp(line, "shot ", 5) == 0) {
     std::string path = line + 5;
     while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' '))
@@ -365,6 +369,12 @@ const bool *keyboardState() {
 }
 bool snapAsked() { return g_snap.exchange(false); }
 bool elementsAsked() { return g_elements.exchange(false); }
+bool terrainAsked(int &x0, int &y0, int &x1, int &y1) {
+  if (!g_terrain.exchange(false))
+    return false;
+  x0 = g_terrainBox[0], y0 = g_terrainBox[1], x1 = g_terrainBox[2], y1 = g_terrainBox[3];
+  return true;
+}
 std::string featureAsked() {
   std::lock_guard<std::mutex> hold(g_shotLock);
   std::string line;
