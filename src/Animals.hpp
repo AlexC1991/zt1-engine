@@ -168,10 +168,11 @@ public:
       float slow = 0, medium = 0, fast = 0;
       int attractiveness = 0, chaseAnimalChance = 0, bash = 0, testFenceChance = 0;
       bool jumper = false, climber = false;
+      int footX = 0, footY = 0; // cFootprintX/Y (the young's are smaller)
     } young;
     Age forAge(bool baby) const {
       return baby ? young
-                  : Age{slow, medium, fast, attractiveness, chaseAnimalChance, bash, testFenceChance, jumper, climber};
+                  : Age{slow, medium, fast, attractiveness, chaseAnimalChance, bash, testFenceChance, jumper, climber, footX, footY};
     }
     // Testing a live electric fence (zoo.exe 0x438ebc): a cTestFenceChance
     // in 100 every cZapCheck ticks to try one cTestFenceOffset tiles off; each zap

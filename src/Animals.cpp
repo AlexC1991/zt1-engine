@@ -432,6 +432,10 @@ void Animals::loadTypes(ResourceManager *rm) {
       t.young.testFenceChance = young("ctestfencechance", t.testFenceChance);
       t.young.jumper = young("cisjumper", t.jumper ? 1 : 0) == 1;
       t.young.climber = young("cisclimber", t.climber ? 1 : 0) == 1;
+      // (the young type's own cFootprintX/Y, type +0xb4/+0xb8 - loader
+      // 0x4b5681 over setDefaults 0x4b659e; 39 species give the young less)
+      t.young.footX = young("cfootprintx", t.footX);
+      t.young.footY = young("cfootprinty", t.footY);
     }
     t.laysEggs = num("clayseggs", 0) != 0;
     // (cExpansionID: ZTEntityType::loadConfig 0x4b4903 reads it from
@@ -446,7 +450,13 @@ void Animals::loadTypes(ResourceManager *rm) {
     for (int s = 0; s < 3; s++) {
       static const char *subs[3] = {"m", "f", "y"};
       std::vector<std::string> list = ai->getList(std::string(subs[s]) + "/characteristics/integers", "cprey");
-      if (list.empty() && s > 0)
+      // (none of its own: the default subtype's - ZTAnimalType::setDefaults
+      // 0x4b659e loads that section first, then its own. The male lion,
+      // DefaultSubtype f, has no list of its own: it hunts the female's -
+      // measured 11-30, the Lab's Play original, seen.zoo: its lion chased
+      // and caught a zebra, the zebras fled it 57% of the time; ours' male
+      // lion hunted nothing and they never ran)
+      if (list.empty())
         list = ai->getList(sectionOf("cprey"), "cprey");
       for (const std::string &p : list) {
         int id = std::atoi(p.c_str());
@@ -944,15 +954,29 @@ bool Animals::occupied(const Member &m) const {
 // 0x4369b9: 7, cPredatorRadius - whatever it's doing), or one chasing it
 // at play
 const Animals::Member *Animals::threatTo(const Member &m, float radius) const {
+  // (by tiles, zoo.exe animalFindPredator 0x4369b9: the one it's already
+  // running from kept while it's within the radius each way - a square, so
+  // further on the slant; else the nearest by tiles, squared distance under
+  // the radius's square. measured 11-30, the Lab's Play original,
+  // seen.zoo: its zebras ran from the lion 57% of the time; ours, dropping
+  // it past 7 tiles straight-line, 10%)
+  const int r = static_cast<int>(radius);
+  const int mx = static_cast<int>(std::floor(m.x)), my = static_cast<int>(std::floor(m.y));
+  auto threatens = [&](const Member &o) {
+    return o.exhibit == m.exhibit && !busy(o) && (o.huntAnimal == m.id || hunts(o, m));
+  };
+  if (m.fleeFrom >= 0)
+    if (const Member *o = this->member(m.fleeFrom); o && threatens(*o) &&
+                                                     std::abs(static_cast<int>(std::floor(o->x)) - mx) <= r &&
+                                                     std::abs(static_cast<int>(std::floor(o->y)) - my) <= r)
+      return o;
   const Member *best = nullptr;
-  float bestD = radius * radius;
+  int bestD = r * r;
   for (const Member &o : this->list) {
-    if (o.exhibit != m.exhibit || busy(o))
+    if (!threatens(o))
       continue;
-    bool chasing = o.huntAnimal == m.id;
-    if (!chasing && !hunts(o, m))
-      continue;
-    float d = (o.x - m.x) * (o.x - m.x) + (o.y - m.y) * (o.y - m.y);
+    const int dx = static_cast<int>(std::floor(o.x)) - mx, dy = static_cast<int>(std::floor(o.y)) - my;
+    const int d = dx * dx + dy * dy;
     if (d < bestD) {
       bestD = d;
       best = &o;
@@ -1422,7 +1446,8 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   // got the footprint-wide check 0x4f7fbd above: footprintFits)
   {
     const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
-    int fx = t.footX, fy = t.footY;
+    int fx = held && held->type == type ? t.forAge(held->baby).footX : t.footX,
+        fy = held && held->type == type ? t.forAge(held->baby).footY : t.footY;
     if ((held && held->type == type && held->egg) || (!held && asEgg))
       fx = t.eggX, fy = t.eggY;
     else if (held && held->type == type && held->boxed)
@@ -1477,7 +1502,8 @@ bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, con
   if (held)
     facing = facingOf(*held);
   const bool turned = (facing & Original::footprintSwapMask) != 0;
-  int fx = t.footX, fy = t.footY;
+  const Type::Age age = t.forAge(held && held->baby);
+  int fx = age.footX, fy = age.footY;
   if (egg)
     fx = t.eggX, fy = t.eggY;
   else if (boxed)
@@ -1486,7 +1512,7 @@ bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, con
     std::swap(fx, fy);
   if (fx <= Original::animalFootprintCheckOver && fy <= Original::animalFootprintCheckOver)
     return true; // (0x4f86fb doesn't call it)
-  const int gx = turned ? t.footY : t.footX, gy = turned ? t.footX : t.footY;
+  const int gx = turned ? age.footY : age.footX, gy = turned ? age.footX : age.footY;
   if (fx == 0 || fy == 0)
     return false;
   const bool lenient = !boxed, swims = !egg && t.swims;
@@ -1555,7 +1581,8 @@ std::pair<int, int> Animals::footprint(const Member &m, bool map) const {
     return {t.eggX, t.eggY};
   if (m.boxed)
     return {t.boxX, t.boxY};
-  return map ? std::pair<int, int>{t.mapFoot, t.mapFoot} : std::pair<int, int>{t.footX, t.footY};
+  return map ? std::pair<int, int>{t.mapFoot, t.mapFoot}
+             : std::pair<int, int>{t.forAge(m.baby).footX, t.forAge(m.baby).footY};
 }
 
 // zoo.exe 0x4137df (its counterpart 0x4402ed takes it off): the unit on the
@@ -3835,13 +3862,14 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     // came over the fence beside it while it stood or played in place
     const Type &ty = this->typeList[m.type];
     float frontDepth = depth;
-    if (!m.boxed && (ty.footX > 2 || ty.footY > 2)) {
+    const Type::Age age = ty.forAge(m.baby); // (a young one's own footprint)
+    if (!m.boxed && (age.footX > 2 || age.footY > 2)) {
       float ux = m.fx, uy = m.fy, len = std::hypot(ux, uy);
       if (len < 0.001f)
         ux = 0, uy = 1, len = 1;
       ux /= len;
       uy /= len;
-      float halfAlong = ty.footY / 4.0f, halfAcross = ty.footX / 4.0f;
+      float halfAlong = age.footY / 4.0f, halfAcross = age.footX / 4.0f;
       const float gz = groundAt(map, m.x, m.y);
       float px[4], py[4], cxs[4], cds[4];
       for (int k = 0; k < 4; k++) {
