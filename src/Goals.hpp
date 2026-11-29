@@ -144,6 +144,9 @@ public:
   // (version: its own) holds no composite's states: a composite reads
   // nothing then (0x5950fd), so its states stop at the first composite
   std::vector<int> originalStates(const std::vector<int> &base, uint32_t version) const;
+  // Whether a saved zoo of that version holds every goal's state (none
+  // of version 85 or before past the first composite - heldStates)
+  bool statesFit(uint32_t version) const;
   // An original saved game's states put back by the same order (silently,
   // as restore)
   void restoreOriginal(const std::vector<int> &states, uint32_t version);

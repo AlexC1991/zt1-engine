@@ -423,7 +423,9 @@ void SaveGame::restoreOriginalBooks(World &world, ZooSim &sim) {
         }
     // Row 14 is the net total, already represented by these income/expense
     // rows; adding it would count every transaction twice.
-    entry.rating = sim.zooRating;
+    // (row 16: the month's rating, its last - zooRatingTerms 0x41fef3)
+    entry.rating = books.monthly.size() > 16 && std::isfinite(books.monthly[16][entry.month])
+                       ? books.monthly[16][entry.month] : sim.zooRating;
     // (row 25: the guests in the zoo at the month's last rating update)
     if (books.monthly.size() > 25 && std::isfinite(books.monthly[25][entry.month]))
       entry.guests = books.monthly[25][entry.month];
@@ -2796,7 +2798,15 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   const bool needsMarine=std::any_of(world.fences.exhibitList.begin(),world.fences.exhibitList.end(),
       [](const auto &ex){return ex.tank;});
   const bool hasShows=std::any_of(world.fences.exhibitList.begin(),world.fences.exhibitList.end(),[](const auto &ex){return ex.show;});
-  if((needsMarine && z.version<100) || (hasShows && z.version<103)) {
+  // (a goal tree with composites - freeform's unlock02, the chains - needs
+  // a zoo past version 85 to hold their states; written older, the
+  // original fires those goals again on every load. Measured 11-29, the
+  // Lab's Play original: our freeform zoo at the map's version 70 held 80
+  // of its 213 goal states and showed "More animals and objects have
+  // become available for purchase." each time; its own save of the same
+  // zoo, at its own version, didn't)
+  const bool goalsNeedNewer=SaveGame::goals && !SaveGame::goals->script().empty() && !SaveGame::goals->statesFit(z.version);
+  if((needsMarine && z.version<100) || (hasShows && z.version<103) || goalsNeedNewer) {
     // The native section keeps the full older archive. For the compatible
     // stream, promote to Marine Mania's stock manager layout and build every
     // live record afresh in that version.
@@ -3379,7 +3389,11 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   }
   z.nextUnitId=next;z.cash=float(sim.money);z.rating=uint32_t(std::clamp(sim.zooRating,0.0,100.0));
   z.admission=hud.zooInfo().admission;
-  z.contentFilter=uint32_t(hud.contentFilter()); // (saveZooDialog 0x476e19: the filter, 0x638d4c)z.marketing=hud.marketingLevel;
+  z.contentFilter=uint32_t(hud.contentFilter()); // (saveZooDialog 0x476e19: the filter, 0x638d4c)
+  // (the marketing funding level, ZTMarketingMgr::load 0x594129 - measured
+  // 11-29, the Lab's Play original: our save at "$200 min" opened at
+  // "$0 none"; this line had been left inside the comment above)
+  z.marketing=hud.marketingLevel;
   z.worldClock=world.ambient.worldClock(); // (the flyers' spawn clock: worldSave 0x47704c)
   z.guestPathCost=world.guests.nonPathCost; // (ZTGuest::clearGoal 0x422763: cNonPathCost)
   auto researchValue=[&](int kind,int id,uint32_t value) {
@@ -3490,6 +3504,16 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   // count, set not added, so in the monthly table only)
   if(financeRows>25)for(const auto &month:sim.months)
     if((month.year-1)*12+month.month>latestSerial-12)z.books.monthly[25][month.month]=float(month.guests);
+  // Row 16, the zoo's rating (zoo.exe zooRatingTerms 0x41fcc1: set at each
+  // rating, 0x41fef3 this month's slot, 0x41ff02 the year's, the lifetime
+  // cell last) - Zoo Status' rating graph. Measured 11-29, the Lab's Play
+  // original: a 14-month zoo of ours showed every month 0 but the current
+  if(financeRows>16)for(const auto &month:sim.months) {
+    const float rated=float(std::floor(month.rating));
+    if((month.year-1)*12+month.month>latestSerial-12)z.books.monthly[16][month.month]=rated;
+    if(month.year>sim.year()-20)z.books.yearly[16][yearSlot(month.year)]=rated;
+    z.books.total[16]=rated;
+  }
   z.books.month=uint32_t(sim.month()+1);z.books.year=uint32_t(yearSlot(sim.year()));
   // Original thought references must never point to deleted or omitted
   // engine-only actors. Surviving original records keep their native ids.

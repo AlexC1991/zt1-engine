@@ -49556,6 +49556,11 @@
    "by": "Claude",
    "on": "2026-11-29",
    "what": "Note at 0x46d779: Show record load (habitat show part): per species assignment (v>=99) species u32, program u16 +0x1c, u16 +0x1e, admission f32 +0x24, six dwords +0x28..+0x3c, date 8 bytes +0x40; then (v>=97) next start +0x6c, id u16 +0x70; v>=105 upkeep floats +0x88 this month, +0x8c last, +0x90 all told; v>=106 income floats +0x94/+0x98/+0x9c then attendance ints +0x7c/+0x80/+0x84; older versions recount (0x48a1d7). Engine reads/writes them since 11-29"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "what": "Note at 0x52fa39: Corrected 2026-11-29: Zoo Cash 3926, Zoo Value 3928 and Net Income 3991 are cut toward zero, not rounded: each fistp runs with the control word's rounding set to chop (or ah 0xc at 0x52faf6, 0x52fbaf, 0x52fc66). The month columns (0x52f820) chop the same way (0x52f945, 0x52f9ab). Measured in the Lab's Play original: cash 75057.59 is shown as $75,057 and Recycling Benefit 57.59 as $57."
   }
  ],
  "notes": {
@@ -55683,6 +55688,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
+  },
+  "0x52fa39": {
+   "by": "Claude",
+   "on": "2026-11-29",
+   "text": "Corrected 2026-11-29: Zoo Cash 3926, Zoo Value 3928 and Net Income 3991 are cut toward zero, not rounded: each fistp runs with the control word's rounding set to chop (or ah 0xc at 0x52faf6, 0x52fbaf, 0x52fc66). The month columns (0x52f820) chop the same way (0x52f945, 0x52f9ab). Measured in the Lab's Play original: cash 75057.59 is shown as $75,057 and Recycling Benefit 57.59 as $57."
   },
   "0x52fc9a": {
    "by": "Claude",

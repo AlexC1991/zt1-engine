@@ -1192,6 +1192,97 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
   updateHudClock(rm);
 }
 
+// The books once the money has moved (ours: the game frame's and the test
+// scenes' - a new month rolled: filters, shows, wages, members, upkeep;
+// the unlocks; the HUD money and Zoo Status' staff)
+static void booksMoved(ResourceManager *rm) {
+  // A new month can unlock things to buy
+  // Filters: this month's upkeep becomes last month's
+  int months = static_cast<int>(g_sim.history().size());
+  if (months != g_world->getFences().month()) {
+    if (g_world->getFences().month() > 0) {
+      g_world->getFences().newMonth();
+      // The shows' months roll too (zoo.exe monthlyUpkeep 0x483f11 -
+      // rollAllMonthly 0x4842a2 - rollMonthlyB 0x48b57e)
+      g_world->getShows().newMonth();
+      // Staff are paid every month (zoo.exe monthlyUpkeep 0x483f11:
+      // each one's wage, booked by kind - keepers and the DRT on
+      // bookExpense360 0x5ad038, tour guides on 0x48bd8b,
+      // maintenance workers on bookUpkeep 0x483d34 - all Employee
+      // Wages on Finances)
+      if (int wages = g_world->getStaff().monthlyWages())
+        g_sim.spend(ZooSim::Wages, wages);
+      // Members: each may lapse (rand 0-100 less cMembershipJoinFactor
+      // above the zoo rating); the rest give cEndowmentGiftLow to
+      // cEndowmentGiftHigh each (Private Donations): zoo.exe monthlyUpkeep
+      // 0x483f11 - the lapses booked first (0x5ad160), then one roll for
+      // them all, (rand % 101 x (high - low) x 0.01 (0x635048) + low) x
+      // members, on the Donations row (0x48442b, row 20)
+      {
+        const Original::Economy &e = Original::economy();
+        Guests &gs = g_world->getGuests();
+        int stay = 0;
+        for (int m = 0; m < gs.members; m++)
+          stay += std::rand() % 101 - e.membershipJoinFactor > static_cast<int>(g_sim.rating()) ? 0 : 1;
+        gs.members = stay;
+        if (stay > 0)
+          g_sim.earn(ZooSim::Donations, stay * (e.endowmentGiftLow + (std::rand() % 101) *
+                                                (e.endowmentGiftHigh - e.endowmentGiftLow) * 0.01));
+      }
+      // And every building's upkeep (its cUpkeep, Zoo Upkeep Cost:
+      // zoo.exe monthlyUpkeep 0x483f11 sums buildingMonthlyUpkeep
+      // 0x59e17c and books it once, bookExpense690 0x49bd80, row 28)
+      for (PlacedObjects::Object &o : g_world->objectsMutable().all()) {
+        if (o.label.empty())
+          continue;
+        // (this month's visitors become last month's: zoo.exe
+        // rollMonthlyCounters 0x4842b7, +0x198 into +0x194, for each
+        // building - rollAllMonthly 0x4842a2)
+        o.visitorsLast = o.visitorsNow;
+        o.visitorsNow = 0;
+        static std::map<std::string, float> upkeepOf;
+        std::string file = PlacedObjects::fileOf(o);
+        auto u = upkeepOf.find(file);
+        if (u == upkeepOf.end()) {
+          float v = 0;
+          if (IniReader *ai = rm->getIniReader(file)) {
+            std::string s = ai->get("characteristics/floats", "cupkeep");
+            v = s.empty() ? 0.0f : static_cast<float>(std::atof(s.c_str()));
+            delete ai;
+          }
+          u = upkeepOf.emplace(file, v).first;
+        }
+        float monthly = u->second;
+        // (an animal house: its program's upkeep instead of cUpkeep)
+        if (o.nameId) {
+          std::vector<const ResearchProgram *> shows = Research::get().collectionFor(o.nameId);
+          if (!shows.empty())
+            monthly = static_cast<float>(shows[std::clamp(o.program, 0, static_cast<int>(shows.size()) - 1)]->effectVal[0]);
+        }
+        if (monthly > 0) {
+          g_sim.spend(ZooSim::Upkeep, monthly);
+          o.upkeep += monthly;
+        }
+      }
+    }
+    g_world->getFences().setMonth(months);
+    if (g_hud)
+      g_hud->monthNumber = months;
+  }
+  int month = unlockMonthFor(monthsPlayed());
+  if (month != ItemCatalog::get().getMonth()) {
+    ItemCatalog::get().setMonth(month);
+    if (g_hud)
+      g_hud->refreshCatalog();
+  }
+  updateHudClock(rm);
+  if (g_hud) {
+    UiGameScreen::ZooInfo info = g_hud->zooInfo();
+    info.staffCount = static_cast<int>(g_world->getStaff().members().size());
+    g_hud->setZooInfo(info);
+  }
+}
+
 // The right button on the map (zoo.exe: the zoo view's class slot 0x5c,
 // 0x4f96fd -> 0x4f9621(0) - the right button, slot 0x58 its press, both
 // (x, y, flags)): the bulldozer out (+0x3f4) goes first and alone, its slot
@@ -1338,7 +1429,11 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
       updateHudClock(rm);
     }
     for (int id : gs.takeMessages())
-      g_hud->postMessage(rm->getString(id), id == 10021 || id == 10017 ? 1 : 0); // (good news: guests very happy, a good value)
+      // (good news, green: guests very happy - zoo.exe 0x420427 posts 10021
+      // with kind 1; "a really good value", 10017, comes white - guestArrival
+      // 0x429d57 posts it with kind 0, measured 11-29 in the Lab's Play
+      // original's message list)
+      g_hud->postMessage(rm->getString(id), id == 10021 ? 1 : 0);
     // A guest's own news ("%s is drowning!", "%s has drowned!": zoo.exe 0x4807c2)
     for (const Guests::Notice &n : gs.takeNotices())
       g_hud->postMessage(n.text, n.kind, UiGameScreen::Subject::Guest, n.guest);
@@ -1801,9 +1896,15 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
       if (auto *bar = dynamic_cast<UiStatusImage *>(g_hud->getElementById(1011)))
         bar->setValue(Original::mainBarMeter(n ? static_cast<int>(sumH / n) : 0, n));
       UiGameScreen::ZooInfo info = g_hud->zooInfo();
-      if (info.rating != rating || info.value != zooValue) {
+      // (the staff counted with the rest - Zoo Status' Number of Staff.
+      // Measured 11-29, the Lab's Play original: a zoo
+      // loaded paused shows its 2 staff at once; ours showed 0 until the
+      // money next changed, the only other place it was counted)
+      const int staffNow = static_cast<int>(g_world->getStaff().members().size());
+      if (info.rating != rating || info.value != zooValue || info.staffCount != staffNow) {
         info.rating = rating;
         info.value = zooValue; // (Finances' Zoo Value: zoo.exe 0x52fa39, row 15)
+        info.staffCount = staffNow;
         g_hud->setZooInfo(info);
       }
     }
@@ -5823,12 +5924,20 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     int tiles = 0;
     for (int y = 0; y < map.getHeight(); y++)
       for (int x = 0; x < map.getWidth(); x++) {
-        if (!fn.insideZoo(x, y) || nearGate(x + 0.5f, y + 0.5f))
+        if (!fn.insideZoo(x, y))
           continue;
         MapTile *t = map.getTileMutable(x, y);
         for (int c = 0; c < 4; c++)
           t->cornerHeight[c] = level;
         t->height = level;
+        // (ours: the ground by the gate at the same level, its path and
+        // terrain kept - left as the map had it, Death Mountain's rose to
+        // 2 a few tiles in, a step at x 14|15 no guest could walk up: every
+        // guest of a flat lab zoo kept between the gate and x 14)
+        if (nearGate(x + 0.5f, y + 0.5f)) {
+          t->edgeBits = 0;
+          continue;
+        }
         t->terrainType = 0; // grass
         t->edgeBits = 0;    // (its sides' cliff codes, byte 6, cleared too: flat ground has none)
         map.setPath(x, y, "");
@@ -5845,6 +5954,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       removed++;
     }
     world->reindex();
+    // (ours: rated again without the cleared objects - the zoo value had
+    // kept them, $25,000 on Death Mountain, until the next 4 s round)
+    g_rateNow = true;
     SDL_Log("[FlatLab] %d tiles flat at %d, %d objects cleared", tiles, level, removed);
   }
   // Timings also go to <outDir>/timings.txt (a real console isn't captured)
@@ -6941,6 +7053,36 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         g_hud->showPanel(n, arg);
         return true;
       }
+      // (ours: "admission <dollars>" - the adult admission price set, held
+      // to the economy's limits as the panel's arrows hold it)
+      if (what == "admission") {
+        double dollars = 0;
+        w >> dollars;
+        if (!g_hud)
+          return false;
+        UiGameScreen::ZooInfo zi = g_hud->zooInfo();
+        zi.admission = Original::clampAdmission(static_cast<float>(dollars));
+        g_hud->setZooInfo(zi);
+        return true;
+      }
+      // (ours: "messages" - the message list, newest first)
+      if (what == "messages") {
+        if (!g_hud)
+          return false;
+        for (size_t i = 0; i < g_hud->messageCount(); i++)
+          SDL_Log("[LiveScene] message %zu: %s", i, g_hud->messageText(i).c_str());
+        return true;
+      }
+      // (ours: "tab <panel> <tab button id>" - that tab of an open panel
+      // chosen, as the walk check's showTab)
+      if (what == "tab") {
+        int n = 0, id = 0;
+        w >> n >> id;
+        if (!g_hud)
+          return false;
+        g_hud->showTab(n, id);
+        return true;
+      }
       if (what == "mouse") {
         int x = 0, y = 0;
         w >> x >> y;
@@ -6991,6 +7133,36 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         world->setFenceTool(toolWas);
         return true;
       }
+      // (ours: "sell <x> <y>" - the bulldozer clicked on that tile's middle
+      // as a player would; the cash and the month's Recycling Benefit after,
+      // to the cent)
+      if (what == "sell") {
+        int tx = 0, ty = 0;
+        w >> tx >> ty;
+        int ax, ay, bx, by;
+        if (!world->vertexToWindow(tx, ty, ax, ay) || !world->vertexToWindow(tx + 1, ty + 1, bx, by))
+          return false;
+        const int cx = (ax + bx) / 2, cy = (ay + by) / 2;
+        const double was = g_sim.cash();
+        std::map<int, std::string> before;
+        for (const PlacedObjects::Object &o : world->getObjects().objects())
+          before[o.id] = o.subClass + "/" + o.typeName;
+        world->setBulldozer(true);
+        world->mouseMove(cx, cy);
+        handleToolResult(world->mouseDown(cx, cy), rm);
+        handleToolResult(world->mouseUp(cx, cy), rm);
+        world->setBulldozer(false);
+        for (const PlacedObjects::Object &o : world->getObjects().objects())
+          before.erase(o.id);
+        for (const auto &[id, name] : before)
+          SDL_Log("[LiveScene] sold: %s (object %d)", name.c_str(), id);
+        if (g_hud && g_hud->dialogOpen())
+          SDL_Log("[LiveScene] asked: '%s'", g_hud->dialogMessage().c_str());
+        const double recycled = g_sim.history().empty() ? 0.0 : g_sim.history().back().lines[ZooSim::Recycling];
+        SDL_Log("[LiveScene] sold at %d,%d: cash %.2f -> %.2f, this month's Recycling Benefit %.2f", tx, ty, was,
+                g_sim.cash(), recycled);
+        return g_sim.cash() != was;
+      }
       return false;
     };
     setGamePaused(false);
@@ -7007,6 +7179,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           g_sim.update(dt);
           g_goals.update(dt); // (a scenario's goals too, as the game's frame)
           worldInputs(renderer, rm, std::vector<Input>());
+          // (the month's books, as the frame: wages, upkeep, members - the
+          // scenes had run months without paying their staff)
+          if (g_sim.changed())
+            booksMoved(rm);
           // (a goal's popup answered: the game goes on, as the frame does -
           // ours had left the world paused after the first popup, its
           // animals still while the calendar and goals ran on)
@@ -15559,93 +15735,8 @@ int main(int argc, char *argv[]) {
       // 0x49bec7: its cost spent and booked as the buildings' upkeep)
       if (int upkeep = g_world->getFences().takeUpkeep())
         g_sim.spend(ZooSim::Upkeep, upkeep);
-      if (g_sim.changed()) {
-        // A new month can unlock things to buy
-        // Filters: this month's upkeep becomes last month's
-        int months = static_cast<int>(g_sim.history().size());
-        if (months != g_world->getFences().month()) {
-          if (g_world->getFences().month() > 0) {
-            g_world->getFences().newMonth();
-            // The shows' months roll too (zoo.exe monthlyUpkeep 0x483f11 -
-            // rollAllMonthly 0x4842a2 - rollMonthlyB 0x48b57e)
-            g_world->getShows().newMonth();
-            // Staff are paid every month (zoo.exe monthlyUpkeep 0x483f11:
-            // each one's wage, booked by kind - keepers and the DRT on
-            // bookExpense360 0x5ad038, tour guides on 0x48bd8b,
-            // maintenance workers on bookUpkeep 0x483d34 - all Employee
-            // Wages on Finances)
-            if (int wages = g_world->getStaff().monthlyWages())
-              g_sim.spend(ZooSim::Wages, wages);
-            // Members: each may lapse (rand 0-100 less cMembershipJoinFactor
-            // above the zoo rating); the rest give cEndowmentGiftLow to
-            // cEndowmentGiftHigh each (Private Donations): zoo.exe monthlyUpkeep
-            // 0x483f11 - the lapses booked first (0x5ad160), then one roll for
-            // them all, (rand % 101 x (high - low) x 0.01 (0x635048) + low) x
-            // members, on the Donations row (0x48442b, row 20)
-            {
-              const Original::Economy &e = Original::economy();
-              Guests &gs = g_world->getGuests();
-              int stay = 0;
-              for (int m = 0; m < gs.members; m++)
-                stay += std::rand() % 101 - e.membershipJoinFactor > static_cast<int>(g_sim.rating()) ? 0 : 1;
-              gs.members = stay;
-              if (stay > 0)
-                g_sim.earn(ZooSim::Donations, stay * (e.endowmentGiftLow + (std::rand() % 101) *
-                                                      (e.endowmentGiftHigh - e.endowmentGiftLow) * 0.01));
-            }
-            // And every building's upkeep (its cUpkeep, Zoo Upkeep Cost:
-            // zoo.exe monthlyUpkeep 0x483f11 sums buildingMonthlyUpkeep
-            // 0x59e17c and books it once, bookExpense690 0x49bd80, row 28)
-            for (PlacedObjects::Object &o : g_world->objectsMutable().all()) {
-              if (o.label.empty())
-                continue;
-              // (this month's visitors become last month's: zoo.exe
-              // rollMonthlyCounters 0x4842b7, +0x198 into +0x194, for each
-              // building - rollAllMonthly 0x4842a2)
-              o.visitorsLast = o.visitorsNow;
-              o.visitorsNow = 0;
-              static std::map<std::string, float> upkeepOf;
-              std::string file = PlacedObjects::fileOf(o);
-              auto u = upkeepOf.find(file);
-              if (u == upkeepOf.end()) {
-                float v = 0;
-                if (IniReader *ai = resource_manager.getIniReader(file)) {
-                  std::string s = ai->get("characteristics/floats", "cupkeep");
-                  v = s.empty() ? 0.0f : static_cast<float>(std::atof(s.c_str()));
-                  delete ai;
-                }
-                u = upkeepOf.emplace(file, v).first;
-              }
-              float monthly = u->second;
-              // (an animal house: its program's upkeep instead of cUpkeep)
-              if (o.nameId) {
-                std::vector<const ResearchProgram *> shows = Research::get().collectionFor(o.nameId);
-                if (!shows.empty())
-                  monthly = static_cast<float>(shows[std::clamp(o.program, 0, static_cast<int>(shows.size()) - 1)]->effectVal[0]);
-              }
-              if (monthly > 0) {
-                g_sim.spend(ZooSim::Upkeep, monthly);
-                o.upkeep += monthly;
-              }
-            }
-          }
-          g_world->getFences().setMonth(months);
-          if (g_hud)
-            g_hud->monthNumber = months;
-        }
-        int month = unlockMonthFor(monthsPlayed());
-        if (month != ItemCatalog::get().getMonth()) {
-          ItemCatalog::get().setMonth(month);
-          if (g_hud)
-            g_hud->refreshCatalog();
-        }
-        updateHudClock(&resource_manager);
-        if (g_hud) {
-          UiGameScreen::ZooInfo info = g_hud->zooInfo();
-          info.staffCount = static_cast<int>(g_world->getStaff().members().size());
-          g_hud->setZooInfo(info);
-        }
-      }
+      if (g_sim.changed())
+        booksMoved(&resource_manager);
       return !g_world->isPaused();
       };
       if(gameBenchmark.enabled())gameBenchmark.beforeSimulation();

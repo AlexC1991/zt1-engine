@@ -26,6 +26,8 @@ UiGraph::UiGraph(IniReader *ini_reader, ResourceManager *resource_manager,
   };
   this->num_y_labels = std::max(2, integer("numylabels", 10));
   this->vert_padding = integer("vertpaddingpixels", 5);
+  if (auto it = section.find("vertpaddingpct"); it != section.end() && !it->second.empty())
+    this->vert_padding_pct = static_cast<float>(std::atof(it->second.c_str()));
   this->horiz_padding = integer("horizpaddingpixels", 20);
   this->x_label_padding = integer("xvallabelpadding", 3);
   this->max_bar_width = integer("maxbarwidth", 50);
@@ -60,8 +62,51 @@ SDL_Color UiGraph::color(const std::string &key, SDL_Color fallback) {
           (Uint8)std::atoi(v[2].c_str()), 255};
 }
 
+// zoo.exe 0x52fdb9: a graph's top rounded up past its leading digit - 0 to
+// 9 make 10, -9 to -1 make 0, else (leading digit + 1) x its power of ten
+// (87 -> 90, 90 -> 100, -87 -> -70)
+int UiGraph::niceUp(int v) {
+  if (v >= 0 && v < 10)
+    return 10;
+  if (v > -10 && v < 0)
+    return 0;
+  int lead = v, scale = 1;
+  while (lead / 10 != 0) {
+    lead /= 10;
+    scale *= 10;
+  }
+  return (lead + 1) * scale;
+}
+
+// zoo.exe 0x52fe2d: a graph's bottom rounded down to its leading digit - 0
+// to 9 make 0, -9 to -1 make -10, else the leading digit x its power of ten;
+// below -99, the two leading digits less one (-870 -> -880), but -10 to -99
+// keep their leading digit (-87 -> -80) as the original does
+int UiGraph::niceDown(int v) {
+  if (v >= 0 && v < 10)
+    return 0;
+  if (v > -10 && v < 0)
+    return -10;
+  int lead = v, scale = 1, digits = 0;
+  while (lead / 10 != 0) {
+    lead /= 10;
+    scale *= 10;
+    digits++;
+  }
+  if (v < 0 && scale > 10) {
+    lead = v;
+    for (int k = 0; k < digits - 1; k++)
+      lead /= 10;
+    lead -= 1;
+    scale /= 10;
+  }
+  return lead * scale;
+}
+
 std::string UiGraph::format(double value) const {
-  long v = static_cast<long>(std::floor(value));
+  // (cut toward zero: the Y labels' fistp in the chop mode, zoo.exe
+  // 0x532a7b)
+  long v = static_cast<long>(value);
   std::string digits = std::to_string(v < 0 ? -v : v);
   return std::string(v < 0 ? "-" : "") + (this->money ? "$" : "") + digits;
 }
@@ -102,19 +147,25 @@ void UiGraph::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   this->last_rect = rect;
   const bool art = RenderSettings::drawsUiArt();
 
-  // The value range: forced, else the data's (an empty or flat graph
-  // spans 0 to 10)
-  double lo = 0, hi = 0;
-  bool first = true;
+  // The value range (zoo.exe UIGraph: addPoint 0x530614 keeps the lowest
+  // and highest whole value at +0x370 / +0x374, both 0 from the
+  // constructor 0x520d38, unless ForcedMinY / ForcedMaxY holds that end;
+  // the range set 0x52f46b then pads them by VertPaddingPct (+0x398, 1.0
+  // when the layout doesn't say - 0x51a64b; none of the game's graphs do)
+  // and rounds the top up and the bottom down to the leading digit,
+  // 0x52fdb9 and 0x52fe2d - measured 11-29, the Lab's Play original: an
+  // attendance of 58, 81, 83, 83 drawn 0 to 90; ours had drawn 0 to 83)
+  int dataLo = 0, dataHi = 0;
   for (const Point &p : this->points) {
-    lo = first ? p.value : std::min(lo, p.value);
-    hi = first ? p.value : std::max(hi, p.value);
-    first = false;
+    dataLo = std::min(dataLo, static_cast<int>(p.value));
+    dataHi = std::max(dataHi, static_cast<int>(p.value));
   }
-  if (this->has_min)
-    lo = this->forced_min;
-  if (this->has_max)
-    hi = this->forced_max;
+  const int minV = this->has_min ? static_cast<int>(this->forced_min) : dataLo;
+  const int maxV = this->has_max ? static_cast<int>(this->forced_max) : dataHi;
+  const int range = maxV - minV;
+  const int pad = static_cast<int>(static_cast<float>(range) * this->vert_padding_pct) - range;
+  double hi = this->has_max ? this->forced_max : niceUp(maxV + pad / 2);
+  double lo = this->has_min ? this->forced_min : niceDown(minV - pad / 2);
   if (hi <= lo)
     hi = lo + 10;
 

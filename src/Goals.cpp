@@ -599,6 +599,11 @@ size_t heldStates(const std::vector<Goals::Slot> &slots, uint32_t version) {
 }
 } // namespace
 
+bool Goals::statesFit(uint32_t version) const {
+  const std::vector<Slot> slots = originalOrder(this->rm, this->scnPath);
+  return heldStates(slots, version) == slots.size();
+}
+
 std::vector<int> Goals::originalStates(const std::vector<int> &base, uint32_t version) const {
   std::vector<Slot> slots = originalOrder(this->rm, this->scnPath);
   slots.resize(heldStates(slots, version));

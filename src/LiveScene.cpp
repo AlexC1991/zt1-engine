@@ -19,6 +19,7 @@
 //   date <month 1-12> <day>         the calendar run on to that day
 //   log                             where every guest, animal and staff is
 //   save <file.zoo>                 saved shared, for the original
+//   ui sell <x> <y>                 the bulldozer on that tile (cash after)
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -682,6 +683,15 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       buf.size = bytes.size();
       ZooReader z;
       ok = !bytes.empty() && z.load(buf);
+      if (ok)
+        SDL_Log("[LiveScene] readback marketing level %d scenario '%s' goal states %d", z.getMarketing(),
+                z.getScenarioName().c_str(), static_cast<int>(z.getGoalStates().size()));
+      if (ok) {
+        std::string states;
+        for (int32_t s : z.getGoalStates())
+          states += std::to_string(s) + " ";
+        SDL_Log("[LiveScene] readback states %s", states.c_str());
+      }
       if (ok)
         for (const ZooReader::ZooObject &o : z.getObjects())
           if (o.className == "animals")

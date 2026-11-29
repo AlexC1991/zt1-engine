@@ -1984,7 +1984,11 @@ void UiGameScreen::refreshZooStatus() {
     UiText *t = dynamic_cast<UiText *>(z->getElementById(id));
     if (!t)
       return;
-    long v = std::lround(amount);
+    // (cut toward zero, as every figure here: zoo.exe 0x52f820 at
+    // 0x52f945 / 0x52f9ab - fistp with the control word's rounding set to
+    // chop, or ah 0xc; measured 11-29, the Lab's Play original: Recycling
+    // Benefit $57.59 shown $57)
+    long v = static_cast<long>(amount);
     t->setText(v < 0 ? "-" + formatPrice(-v) : formatPrice(v));
     t->setTextColor(cost || v < 0 ? red : green);
   };
@@ -1992,7 +1996,7 @@ void UiGameScreen::refreshZooStatus() {
     const ZooSim::Month *m = monthAt(columnBack[c]);
     int offset = c * 15;
     text(3920 + (c == 0 ? 0 : c), m ? this->resource_manager->getString(22101 + m->month) : "");
-    text(3930 + offset, m ? std::to_string(std::lround(m->lines[ZooSim::Admissions])) : "");
+    text(3930 + offset, m ? std::to_string(static_cast<long>(m->lines[ZooSim::Admissions])) : "");
     for (const auto &r : rows) {
       if (!m) {
         text(r.id + offset, "");
@@ -2010,10 +2014,13 @@ void UiGameScreen::refreshZooStatus() {
   double net = this->sim && !this->sim->history().empty()
                    ? this->sim->history().back().total()
                    : 0;
-  money(3926, std::lround(cash));                                   // total cash
+  // (Zoo Cash and Zoo Value cut toward zero too: financesRefresh 0x52fa39
+  // at 0x52faf6 and 0x52fbaf, the same chop - measured 11-29: cash
+  // $75,057.59 shown $75,057, as the money box)
+  money(3926, static_cast<long>(cash));                             // total cash
   signedMoney(3991, net, false);                                    // net income
   money(3928, this->zoo.value >= 0 ? this->zoo.value                // zoo value (0x52fa39: the
-                                   : std::lround(cash) + this->zoo.placedValue); // rating's, row 15)
+                                   : static_cast<long>(cash) + this->zoo.placedValue); // rating's, row 15)
 
   // The graphs: a point a month, this month's and the 11 before it at most
   // (zoo.exe zooGraphsRefresh 0x52ff4d: graphSeriesA-D 0x52feef, 0x530a0e,

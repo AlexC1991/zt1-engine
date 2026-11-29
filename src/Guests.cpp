@@ -1102,6 +1102,8 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
   // (Task67_GoToBuilding::whileGoing 0x42a0ab: a route to the entrance
   // point, cNonPathCost its cost off the paths; none, the task over)
   if (!walkTo(g, bx, by, this->typeList[g.type].speed)) {
+    ZT_STEP("0x42a0ab", "No route to the building's door: the task over", {"door x", bx}, {"door y", by},
+            {"from x", g.x}, {"from y", g.y});
     this->seekNoRoute = true;
     return false;
   }

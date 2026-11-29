@@ -53,6 +53,7 @@ private:
   int font = 0, font_size = 0;
   int num_y_labels = 10;
   int vert_padding = 5, horiz_padding = 20, x_label_padding = 3;
+  float vert_padding_pct = 1.0f; // (VertPaddingPct, +0x398)
   int max_bar_width = 50, bar_spacing = 10;
   bool has_min = false, has_max = false;
   double forced_min = 0, forced_max = 0;
@@ -64,6 +65,8 @@ private:
 
   SDL_Color color(const std::string &key, SDL_Color fallback);
   std::string format(double value) const;
+  static int niceUp(int v);
+  static int niceDown(int v);
   // Draws text with its top-left (or, centred, its top-centre) at x, y
   void text(SDL_Renderer *renderer, const std::string &s, SDL_Color c, int x,
             int y, int align); // align: -1 left, 0 centre, 1 right
