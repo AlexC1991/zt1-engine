@@ -20,6 +20,7 @@
 //   log                             where every guest, animal and staff is
 //   save <file.zoo>                 saved shared, for the original
 //   ui sell <x> <y>                 the bulldozer on that tile (cash after)
+//   tank <x> <y> salt|fresh|drain    that tank filled or drained
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -309,6 +310,20 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
             SDL_Log("[LiveScene] tank %d floor %d: filled %d", e->id, e->floorHeight,
                     static_cast<int>(fences.fillExhibit(e->id, true)));
       }
+    } else if (cmd == "tank") {
+      // (tank x y salt|fresh|drain: the tank at x, y filled with that water
+      // as Fill Tank does, or drained)
+      int x = 0, y = 0;
+      std::string how;
+      words >> x >> y >> how;
+      const int id = fences.exhibitAt(x, y);
+      ok = id >= 0;
+      if (ok && how == "drain")
+        fences.drainExhibit(id);
+      else if (ok)
+        ok = fences.fillExhibit(id, how != "fresh");
+      if (const Fences::Exhibit *e = ok ? fences.exhibit(id) : nullptr)
+        SDL_Log("[LiveScene] tank %d %s: salt %d", id, how.c_str(), static_cast<int>(e->salt));
     } else if (cmd == "filter") {
       // (filter <file> x y: a tank filter, its top-left tile there)
       std::string file;
@@ -691,6 +706,35 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         for (int32_t s : z.getGoalStates())
           states += std::to_string(s) + " ";
         SDL_Log("[LiveScene] readback states %s", states.c_str());
+        // (each guest's recent kinds seen, +0x278: how many have any)
+        int guests = 0, seen = 0;
+        std::string first;
+        for (const ZooReader::ZooObject &o : z.getObjects())
+          if (o.className == "guests") {
+            guests++;
+            if (!o.guest.seen.empty() && seen++ == 0)
+              for (uint32_t id : o.guest.seen)
+                first += std::to_string(id) + " ";
+          }
+        SDL_Log("[LiveScene] readback guests %d, %d with recent kinds seen (first: %s)", guests, seen, first.c_str());
+        // (readback <file> <type>: that type's records, class and subclass)
+        std::string only;
+        words >> only;
+        if (!only.empty())
+          for (const ZooReader::ZooObject &o : z.getObjects())
+            if (o.typeName == only || o.subClass == only)
+              SDL_Log("[LiveScene] readback %s: class '%s' subclass '%s' decoded %d at %.2f,%.2f", only.c_str(),
+                      o.className.c_str(), o.subClass.c_str(), static_cast<int>(o.decoded), o.x / 64.0, o.y / 64.0);
+        // (each show: its interval and next start on the AI clock, 0x4f2947)
+        for (const ZooReader::Habitat &h : z.getHabitats())
+          if (h.show)
+            SDL_Log("[LiveScene] readback show %u: interval %d next %u, AI clock %u (next - clock %lld)", h.showId,
+                    h.showInterval, h.showNext, z.getAiTicks(),
+                    static_cast<long long>(h.showNext) - static_cast<long long>(z.getAiTicks()));
+        // (the birds, each as the original reads it: its type, place in 64ths)
+        for (const ZooReader::ZooObject &o : z.getObjects())
+          if (o.className == "ambient")
+            SDL_Log("[LiveScene] readback bird %s at %.2f,%.2f z %d", o.typeName.c_str(), o.x / 64.0, o.y / 64.0, o.z);
       }
       if (ok)
         for (const ZooReader::ZooObject &o : z.getObjects())

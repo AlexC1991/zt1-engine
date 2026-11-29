@@ -1571,6 +1571,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
             priceOf[item.file] = item.cost;
         // (the cash rounded, 0x41f881's fistp, not cut down)
         long v = std::lrint(g_sim.cash()) + animalValue;
+        long partObjects = 0, partFilters = 0, partFences = 0, partPaths = 0;
         for (const PlacedObjects::Object &o : g_world->getObjects().objects()) {
           if (o.fence || !originalHas(rm, o)) {
             if (!o.fence && std::getenv("ZT_RATING_TERMS"))
@@ -1586,7 +1587,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               delete ai;
             }
           if (it != priceOf.end())
-            v += it->second;
+            v += it->second, partObjects += it->second;
         }
         // (tank filters: the original's entities, each its type's price -
         // measured 11-29, Save the Zoo: its five filters in the value)
@@ -1598,7 +1599,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               delete ai;
             }
           if (it != priceOf.end())
-            v += it->second;
+            v += it->second, partFilters += it->second;
         }
         // (every fence entity: a piece behind another on the same edge
         // too - measured 11-29, the Lab's Play original, the flat test map:
@@ -1608,12 +1609,42 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         for (const auto *pieces : {&fn.pieces(), &fn.piecesBehind()})
           for (const auto &kv : *pieces)
             if (kv.second.type >= 0 && kv.second.type < static_cast<int>(fn.types().size()))
-              v += fn.types()[kv.second.type].cost;
-        // (tank filters too: every 'objects' entity's type cost, slot 0xa4 -
-        // ZTTankFilterType's is its +0x100 like the scenery's; staff, whose
-        // unit types have none, add nothing)
-        for (const Fences::Filter &f : fn.filters())
-          v += fn.filterType(f.file).cost;
+              v += fn.types()[kv.second.type].cost, partFences += fn.types()[kv.second.type].cost;
+        // (staff, whose unit types have no price, add nothing; the filters
+        // are counted once, above - measured 11-29, the every-item zoo's one
+        // filter $200 in the original's value, ours had added it twice)
+        // (a wall two tanks share is two entities, one each tank's - the
+        // original's saves hold a record for each, SaveGame's writer too -
+        // and each is in the value, zoo.exe 0x41f62f: measured 11-29, the
+        // every-item zoo saved by the Lab's Play original, its 104 tankwal3
+        // pieces on 88 edges, $2,400 more in its value than ours)
+        for (const auto &kv : fn.pieces()) {
+          const Fences::Edge &e = kv.first;
+          if (kv.second.type < 0 || kv.second.type >= static_cast<int>(fn.types().size()) || !fn.types()[kv.second.type].tank)
+            continue;
+          const int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
+          const Fences::Exhibit *a = fn.exhibit(fn.exhibitAt(ax, ay)), *b = fn.exhibit(fn.exhibitAt(e.x, e.y));
+          if (a && b && a->tank && b->tank && a->id != b->id)
+            v += fn.types()[kv.second.type].cost, partFences += fn.types()[kv.second.type].cost;
+        }
+        // (the food piles are entities too, ZTFood, each its type's price -
+        // the same class slot 0xbc as the scenery's, 0x4f84c2: measured
+        // 11-29, the every-item zoo's 15 piles $3,458 in the original's value)
+        long partFood = 0;
+        for (const ZooItems::Item &it : g_world->getItems().items()) {
+          if (it.kind != ZooItems::Kind::Food)
+            continue;
+          const std::string file = ZooItems::foodFile(it.food);
+          auto pit = priceOf.find(file);
+          if (pit == priceOf.end() && rm)
+            if (IniReader *ai = rm->getIniReader(file)) {
+              pit = priceOf.emplace(file, ai->getInt("characteristics/integers", "cpurchasecost", 0)).first;
+              delete ai;
+            }
+          if (pit != priceOf.end())
+            v += pit->second, partFood += pit->second;
+        }
+        (void)partFood;
         // (each path tile is an object too)
         const WorldMap &wm = g_world->getMap();
         for (int y = 0; y < wm.getHeight(); y++)
@@ -1623,8 +1654,20 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               continue;
             auto it = priceOf.find("paths/" + wm.getPathTypes()[t] + ".ai");
             if (it != priceOf.end())
-              v += it->second;
+              v += it->second, partPaths += it->second;
           }
+        if (std::getenv("ZT_RATING_TERMS")) {
+          std::map<std::string, int> perType;
+          for (const auto *pieces : {&fn.pieces(), &fn.piecesBehind()})
+            for (const auto &kv : *pieces)
+              if (kv.second.type >= 0 && kv.second.type < static_cast<int>(fn.types().size()))
+                perType[fn.types()[kv.second.type].key + (pieces == &fn.piecesBehind() ? " (behind)" : "")]++;
+          for (const auto &[key, count] : perType)
+            SDL_Log("[Rating] fence pieces %s: %d", key.c_str(), count);
+        }
+        if (std::getenv("ZT_RATING_TERMS"))
+          SDL_Log("[Rating] value parts: cash %ld animals %ld objects %ld filters %ld fences %ld paths %ld food %ld", std::lrint(g_sim.cash()),
+                  static_cast<long>(animalValue), partObjects, partFilters, partFences, partPaths, partFood);
         zooValue = v;
         v = std::clamp(v, 0L, 30000L);
         r += static_cast<int>((v * 10 / 300) / 100);

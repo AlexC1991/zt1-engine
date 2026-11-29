@@ -443,11 +443,38 @@ void PlacedObjects::load(const ZooReader &reader, ResourceManager *rm) {
                                                "keeper",   "maint", "tour", "helicopter"};
     if (live.count(obj.className) || obj.typeName == "poo" || obj.typeName == "dinopoo" || obj.typeName == "trash")
       continue;
+    // (a tank's wall ripples and surface waves, saved by the original as
+    // they were at the time, all at 0,0: the tank makes its own - measured
+    // 11-29, the Lab's Play original made 316 tankripl after loading a zoo of
+    // ours that holds none; ours, Fences' ripples and waves. Kept, an
+    // original Marine Mania save drew 389 of them at the map's corner)
+    if (obj.typeName == "tankripl" || obj.typeName == "twaterwv" || obj.typeName == "frshwav")
+      continue;
     Object o;
     o.className = obj.className;
     o.subClass = obj.subClass;
     o.typeName = obj.typeName;
     resolveExt(o);
+    // (a registry's subclass needn't be the type's folder: the original
+    // finds a saved object's type by its class's type name - Marine Mania's
+    // show buoy is building/building/showarea, its file scenery/toys/showarea.ai.
+    // measured 11-29: a zoo the Lab's Play original saved with one was
+    // refused here, "Missing content: showarea.ai". Likewise a file the
+    // registry doesn't list - the lean-to and stable the original saves as
+    // building/leanto1 and building/stable1, an old copy in scenery/building
+    // but registered in scenery/other: ours left them out of the value)
+    if (this->rm && (!this->rm->hasResource(fileOf(o)) ||
+                     (!ItemCatalog::get().find(fileOf(o)) && !ItemCatalog::get().registered(fileOf(o)))))
+      for (const CatalogItem &item : ItemCatalog::get().all()) {
+        const size_t slash = item.file.find_last_of('/');
+        const size_t first = item.file.find('/');
+        if (slash == std::string::npos || first == slash || item.file.compare(0, 8, "scenery/") != 0 ||
+            item.file.compare(slash + 1, std::string::npos, obj.typeName + ".ai") != 0)
+          continue;
+        o.subClass = item.file.substr(first + 1, slash - first - 1);
+        resolveExt(o);
+        break;
+      }
     o.name = obj.name;
     o.label = obj.name;
     // (rubble: its group's ids and the type it was, ZTRubble::load 0x48e392)
