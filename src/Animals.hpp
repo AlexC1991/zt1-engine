@@ -445,6 +445,10 @@ public:
     // by whom); the one it's caught and the dust ball's time left. (Its prey,
     // +0x2e4, forgotten by ZTAnimal::clearPrey 0x4163ae, slot 0x258: -1)
     int huntAnimal = -1, fleeFrom = -1, caughtBy = -1, victim = -1, huntCheck = 0;
+    // A playmate after it at tag, noticed mid-set (zoo.exe 0x438514:
+    // "Running From Playmate!", +0x24c) - it runs only when its chooser
+    // next runs, chooseTask 0x436f5c, if the game is still on
+    int avoidPending = -1;
     bool tag = false;
     // This chase's stand-off is done (zoo.exe's chase state: once a chase)
     bool preattacked = false;
@@ -921,6 +925,21 @@ private:
   std::vector<Member> list;
   std::map<int, int> counts; // per type: how many were ever adopted
 public:
+  // ours: the line of its set it's on, "fMove(0,0,run,68)" (the one last
+  // started; "" with none) - for the test scenes' logs
+  std::string currentLine(const Member &m) const {
+    if (m.stack.empty())
+      return "";
+    const std::vector<Step> *steps = this->set(m, m.stack.back().first);
+    const size_t at = m.stack.back().second;
+    if (!steps || at == 0 || at > steps->size())
+      return "";
+    const Step &s = (*steps)[at - 1];
+    std::string text = s.fn + "(";
+    for (size_t k = 0; k < s.args.size(); k++)
+      text += (k ? "," : "") + s.args[k];
+    return text + ")";
+  }
   // zoo.exe 0x4c9fd4 (a scenario's reset= or resetanimals=): every animal
   // type's name counter to 0 - the next one adopted is "<species> 1"
   void resetNameCounts() {

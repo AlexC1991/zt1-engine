@@ -49561,6 +49561,16 @@
    "by": "Claude",
    "on": "2026-11-29",
    "what": "Note at 0x52fa39: Corrected 2026-11-29: Zoo Cash 3926, Zoo Value 3928 and Net Income 3991 are cut toward zero, not rounded: each fistp runs with the control word's rounding set to chop (or ah 0xc at 0x52faf6, 0x52fbaf, 0x52fc66). The month columns (0x52f820) chop the same way (0x52f945, 0x52f9ab). Measured in the Lab's Play original: cash 75057.59 is shown as $75,057 and Recycling Benefit 57.59 as $57."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "what": "Note at 0x435e57: Measured 2026-11-30 in the Lab's Play original (crowd.zoo zebras): a unit's behaviour runner is at unit +0x60 (null when none). Runner fields: +0x0c..+0x14 the current line's command name (std::string begin/end/cap, e.g. 'fMove'); +0x18 a vector of 12-byte entries (the current line's arguments); +0x28 a vector of 12-byte entries (the lines left, counting down); +0x34 the current line's text ('fMove(0,0,jump_high,68)'); +0x40 the set being played ('bHappy1': fPlaySetProb replaces it in place); +0x4c a nested runner or 0; +0x50 the unit; +0x59..+0x5c flags. The unit's +0x54 string is its mood set (bHappy, bCalm...)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "what": "Note at 0x435e57: Correction 2026-11-30: runner +0x34 (and the command name at +0x0c) is the NEXT line, already read, not the one playing. In crowd.zoo's zebras, bIdle1's 24 s fPlayTime(lie_idle,24) showed in 0.7% of samples and the line after it, fPlayReverse(lie_down), in 9.9%; bHappy3's fPlayTime(eat,10) the same against its next line fPlayReverse(head_ground) at 25%. The line playing is the one before +0x34 in the set (the last line when the set is about to end)."
   }
  ],
  "notes": {
@@ -51978,6 +51988,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Animals measured too (Claude, 2026-11-16, Lab Play, everything zoo): African buffalo rate 20 1 step/update 0.227-0.231 tiles/s; allosaur 120 8 steps 1.77-1.88; humpback swimming 66 4 steps 0.920. Ported for animals: Animals::loadTypes, fMove"
+  },
+  "0x435e57": {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "text": "Correction 2026-11-30: runner +0x34 (and the command name at +0x0c) is the NEXT line, already read, not the one playing. In crowd.zoo's zebras, bIdle1's 24 s fPlayTime(lie_idle,24) showed in 0.7% of samples and the line after it, fPlayReverse(lie_down), in 9.9%; bHappy3's fPlayTime(eat,10) the same against its next line fPlayReverse(head_ground) at 25%. The line playing is the one before +0x34 in the set (the last line when the set is about to end)."
   },
   "0x436161": {
    "by": "Claude",

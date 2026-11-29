@@ -1837,7 +1837,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         const auto was=tile->terrainType;tile->terrainType=9;
         Animals::Type &zt=a.typeList[zebra];const int keepDrink=zt.drinkWaterChance;
         if(zt.drinkWaterChance<=0)zt.drinkWaterChance=1;
-        z->stack.clear();z->hunger=0;z->boredCheck=1;z->waterCheck=1000;z->huntAnimal=-1;z->fleeFrom=-1;
+        // (the drink-or-play check due from 0 - 0x438ad7)
+        z->stack.clear();z->hunger=0;z->boredCheck=0;z->waterCheck=1000;z->huntAnimal=-1;z->fleeFrom=-1;
         a.tick(*z,map,f);
         const bool sent=z->drinkX==wx+0.5f&&z->drinkY==wy+0.5f&&!z->stack.empty()&&z->stack.back().first=="bfindotherfood";
         bool walked=false,ate=false;float nearest=1e9f;

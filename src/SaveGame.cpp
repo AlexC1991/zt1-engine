@@ -3159,7 +3159,9 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     a.dying=m.dying;a.crated=m.boxed;a.escaped=m.escaped;a.rampaging=m.rampaging;a.rampageTicks=m.rampageTicks;
     a.lastAte=dateTime(world.animals.now-m.lastAte);a.lastSlept=dateTime(world.animals.now-m.lastSlept);
     a.checks={m.hungerCheck,m.healthCheck,m.energyCheck,m.otherCheck,a.checks[4],m.captivityCheck,
-              m.habitatCheck,m.boredCheck,m.socialCheck,m.reproductionCheck};a.chaseCheck=m.huntCheck;
+              m.habitatCheck,std::max(0,m.boredCheck),m.socialCheck,m.reproductionCheck};a.chaseCheck=m.huntCheck;
+    // (the drink-or-play count never under 0: the original steps it down and
+    // runs the check only from 0 - from -1 its animals never drank or played)
     z.objects.push_back(std::move(o));
   }
   for(const auto &m:world.staff.list) {

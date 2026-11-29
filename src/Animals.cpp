@@ -1665,6 +1665,12 @@ int Animals::adopt(int type, bool female, float x, float y, const WorldMap &map,
   m.energyCheck = start(30);
   m.reproductionCheck = start(20);
   m.notHappyCheck = start(10);
+  // (the drink-or-play and water checks counted from the start too: left
+  // unset, -1, a zoo saved before an animal's first check had the original
+  // count its +0x318 down from -1, never through 0 - measured 11-30, the
+  // Lab's Play original, crowd.zoo: its zebras never drank or played tag)
+  m.boredCheck = start(30);
+  m.waterCheck = start(40);
   this->markDirty(m.exhibit);
   m.lastAte = m.lastSlept = this->now;
   // Facing as it was put down (zoo.exe zooViewMouse 0x4e00d3: +0x12c from
@@ -1980,6 +1986,22 @@ int Animals::chooseFood(Member &m) {
 // down, it goes to eat; worn out, it sleeps
 void Animals::chooseBehaviour(Member &m) {
   const Type &t = this->typeList[m.type];
+  // Avoiding a playmate (zoo.exe chooseTask 0x436f5c, +0x24c set): still
+  // after it at play, task 0x75 - it runs ("Started avoiding"); else
+  // "Stopping Avoiding"
+  if (m.avoidPending >= 0) {
+    const Member *p = this->member(m.avoidPending);
+    m.avoidPending = -1;
+    if (p && p->tag && p->huntAnimal == m.id && p->exhibit == m.exhibit && !busy(*p) && this->mapRef &&
+        this->fencesRef && std::hypot(p->x - m.x, p->y - m.y) <= 7.0f) {
+      ZT_STEP("0x436f5c", "Started avoiding", {"playmate", p->name});
+      m.fleeFrom = p->id;
+      m.huntAnimal = -1;
+      runFrom(m, *p, *this->mapRef, *this->fencesRef);
+      return;
+    }
+    ZT_STEP("0x436f5c", "Stopping Avoiding");
+  }
   // Loose and rampaging: bEscapedRampage, before anything else (zoo.exe
   // 0x437102: an escaped animal's set is bEscapedRampage while it rampages,
   // bEscaped otherwise - ahead of sleep and its moods)
@@ -2840,6 +2862,18 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
     }
     return;
   }
+  // Its sets all done: the next chosen at once (zoo.exe's behaviour update
+  // starts the next set the update after, 0x435cfb - measured 11-30, the
+  // Lab's Play original, crowd.zoo: its zebras never caught between sets;
+  // ours had stood a second, 11% of the time, so re-chose its mood more
+  // often). Once: a set that ends straight away stands as before
+  static int again = 0;
+  if (m.stack.empty() && !m.stepping && again == 0) {
+    again++;
+    nextStep(m, map, fences);
+    again--;
+    return;
+  }
   if (!m.stepping)
     play(m, "stand", Member::Mode::Loop, 1.0f);
 }
@@ -3104,7 +3138,9 @@ void Animals::waterTick(Member &m, const WorldMap &map, const Fences &fences) {
     m.waterCheck = std::uniform_int_distribution<int>(0, 39)(this->rng);
   if (m.boredCheck < 0)
     m.boredCheck = std::uniform_int_distribution<int>(0, 29)(this->rng);
-  if (--m.waterCheck <= 0) {
+  // (zoo.exe animalCheckTankWater 0x438a37: due when the count it steps
+  // down from, +0x2fc, is 0 - every cWaterCheck 40 ticks)
+  if (m.waterCheck-- == 0) {
     m.waterCheck = 39;
     std::vector<std::pair<int,int>> water,land,tanks;
     auto group=t.underwater && !t.onlyUnderwater ? fences.habitatGroup(m.exhibit,map) : std::set<int>{m.exhibit};
@@ -3131,7 +3167,9 @@ void Animals::waterTick(Member &m, const WorldMap &map, const Fences &fences) {
       if(!walkTo(m,x+0.5f,y+0.5f,map,fences))m.waterMode=previous;
     } else if(m.pathAt>=m.path.size())m.waterMode=wet;
   }
-  if (--m.boredCheck <= 0) {
+  // (zoo.exe 0x438ad7: due when the count it steps down from is 0 - every
+  // cBoredCheck 30 ticks; ours had fired a tick early, at 1)
+  if (m.boredCheck-- == 0) {
     m.boredCheck = 29;
     // A drink: beside the nearest fresh water, head down (its eat)
     bool kin = false;
@@ -3162,6 +3200,7 @@ void Animals::waterTick(Member &m, const WorldMap &map, const Fences &fences) {
           m.huntAnimal = mate->id;
           m.huntStart = this->now;
           m.tag = true;
+          ZT_STEP("0x438ad7", "Found a playmate!", {"playmate", mate->name});
         }
       }
     }
@@ -3418,6 +3457,16 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
       Member *p = this->member(m.huntAnimal);
       bool contact=p && bodyDistance(m,m.x,m.y,bodyHeight(m,m.x,m.y,m.swimZ),*p,p->x,p->y,
                        bodyHeight(*p,p->x,p->y,p->swimZ)) <= 1.08f;
+      // (at play, one of its own kind: caught once their footprint boxes
+      // meet - zoo.exe unitTouchesTarget 0x4a4ca0, IntersectRect of each
+      // one's class slot 0x24 0x42721a: its middle +/- cMapFootprint x 16
+      // 64ths, cMapFootprint in half tiles, so a tile across for most.
+      // measured 11-30, the Lab's Play original, crowd.zoo: games of tag of
+      // 0.3-4 s, most under a second; ours, ending at the bodies, ran on)
+      if (p && m.tag) {
+        const float reach = (this->typeList[m.type].mapFoot + this->typeList[p->type].mapFoot) * 0.25f;
+        contact = std::fabs(p->x - m.x) < reach && std::fabs(p->y - m.y) < reach;
+      }
       if (contact) {
         if (m.tag) {
           m.huntAnimal = -1;
@@ -5553,7 +5602,18 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
       m.huntCheck = 2;
       // (standing its ground in a stand-off: no running till it's over)
       const Member *threat = m.sleeping || standingOff(m) ? nullptr : threatTo(m, 7.0f);
-      if (threat) {
+      // (a playmate after it at tag, while it's in a set: only noted -
+      // zoo.exe 0x438514 sets +0x24c, "Running From Playmate!", and returns;
+      // it runs when its chooser next runs (chooseTask 0x436f5c, task 0x75)
+      // - measured 11-30, the Lab's Play original, crowd.zoo: chases of
+      // 0.3-4 s, the playmate running from them 0.6% of the time; ours, at
+      // once, 3.4%)
+      const bool playmate = threat && threat->tag && threat->huntAnimal == m.id && !hunts(*threat, m);
+      if (playmate && !m.stack.empty() && m.fleeFrom != threat->id) {
+        if (m.avoidPending != threat->id)
+          ZT_STEP("0x438514", "Running From Playmate!", {"playmate", threat->name});
+        m.avoidPending = threat->id;
+      } else if (threat) {
         ZT_STEP("0x438514", "A hunter's near: runs from it (within 7)", {"hunter", threat->name},
                 {"distance", std::hypot(threat->x - m.x, threat->y - m.y)});
         bool fresh = m.fleeFrom != threat->id || m.pathAt >= m.path.size();
