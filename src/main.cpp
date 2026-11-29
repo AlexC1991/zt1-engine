@@ -1493,6 +1493,18 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
           if (it != priceOf.end())
             v += it->second;
         }
+        // (tank filters: the original's entities, each its type's price -
+        // measured 11-29, Save the Zoo: its five filters in the value)
+        for (const Fences::Filter &f : g_world->getFences().filters()) {
+          auto it = priceOf.find(f.file);
+          if (it == priceOf.end() && rm)
+            if (IniReader *ai = rm->getIniReader(f.file)) {
+              it = priceOf.emplace(f.file, ai->getInt("characteristics/integers", "cpurchasecost", 0)).first;
+              delete ai;
+            }
+          if (it != priceOf.end())
+            v += it->second;
+        }
         // (every fence entity: a piece behind another on the same edge
         // too - measured 11-29, the Lab's Play original, the flat test map:
         // Death Mountain's rock wall behind the zoo wall by the gate, $150 in
@@ -1601,19 +1613,98 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         // (an animal in its crate holds its tile's quarters too - its
         // footprint the crate's, cBoxFootprint, with no bonus of its own.
         // Measured 11-29, the Lab's Play original, Arctic Zoo: the six donated
-        // crates by the gate, its esthetics 1632 over 283 tiles, ours 277)
-        for (const Animals::Member &m : an.members()) {
-          if (!m.boxed)
+        // crates by the gate, its esthetics 1632 over 283 tiles, ours 277.
+        // Crates put down over one another hold nothing - measured 11-29,
+        // Carnivore Zoo: of its ten donated crates only the three that touch
+        // no other held their tiles, each spinosaurus crate (4 wide) and the
+        // ones under it none; how the original comes to that isn't read yet)
+        {
+          std::vector<std::set<std::pair<int, int>>> crateQuarters;
+          for (const Animals::Member &m : an.members()) {
+            if (!m.boxed || !m.crateHolds)
+              continue;
+            auto [fx, fy] = an.footprint(m, false);
+            fx = std::max(1, fx), fy = std::max(1, fy);
+            const float hx = fx / 4.0f, hy = fy / 4.0f;
+            std::set<std::pair<int, int>> quarters;
+            for (int qy = static_cast<int>(std::floor((m.y - hy) * 2)); qy <= static_cast<int>(std::floor((m.y + hy) * 2)); qy++)
+              for (int qx = static_cast<int>(std::floor((m.x - hx) * 2)); qx <= static_cast<int>(std::floor((m.x + hx) * 2)); qx++) {
+                const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
+                if (mx > m.x - hx && mx <= m.x + hx && my > m.y - hy && my <= m.y + hy)
+                  quarters.insert({qx, qy});
+              }
+            crateQuarters.push_back(std::move(quarters));
+          }
+          for (size_t a = 0; a < crateQuarters.size(); a++) {
+            bool overlaps = false;
+            for (size_t b = 0; b < crateQuarters.size() && !overlaps; b++)
+              if (b != a)
+                for (const auto &q : crateQuarters[a])
+                  if (crateQuarters[b].count(q)) {
+                    overlaps = true;
+                    break;
+                  }
+            if (!overlaps)
+              for (const auto &[qx, qy] : crateQuarters[a])
+                tiles.insert({static_cast<int>(std::floor(qx * 0.5f + 0.25f)), static_cast<int>(std::floor(qy * 0.5f + 0.25f))});
+          }
+        }
+        // (dung: the original's piles are scenery - objects/other/poo, or
+        // dinopoo - with their EstheticBonus and quarters. Measured 11-29, the
+        // Lab's Play original, Jurassic Zoo: the map's two dinopoo piles,
+        // -25 to each guest kind, its esthetics -970 over 247 tiles; ours
+        // -770 over 246)
+        for (const ZooItems::Item &i : g_world->getItems().items()) {
+          if (i.kind != ZooItems::Kind::Dung)
             continue;
-          auto [fx, fy] = an.footprint(m, false);
-          fx = std::max(1, fx), fy = std::max(1, fy);
+          const std::string file = ZooItems::dinoDung(i) ? "scenery/other/dinopoo.ai" : "scenery/other/poo.ai";
+          auto b = bonusOf.find(file);
+          if (b == bonusOf.end()) {
+            int sum, fx, fy;
+            esthetic(file, sum, fx, fy);
+            b = bonusOf.emplace(file, std::make_pair(sum, fx * 100 + fy)).first;
+          }
+          bonus += b->second.first;
+          const int fx = std::max(1, b->second.second / 100), fy = std::max(1, b->second.second % 100);
           const float hx = fx / 4.0f, hy = fy / 4.0f;
-          for (int qy = static_cast<int>(std::floor((m.y - hy) * 2)); qy <= static_cast<int>(std::floor((m.y + hy) * 2)); qy++)
-            for (int qx = static_cast<int>(std::floor((m.x - hx) * 2)); qx <= static_cast<int>(std::floor((m.x + hx) * 2)); qx++) {
+          for (int qy = static_cast<int>(std::floor((i.y - hy) * 2)); qy <= static_cast<int>(std::floor((i.y + hy) * 2)); qy++)
+            for (int qx = static_cast<int>(std::floor((i.x - hx) * 2)); qx <= static_cast<int>(std::floor((i.x + hx) * 2)); qx++) {
               const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
-              if (mx > m.x - hx && mx <= m.x + hx && my > m.y - hy && my <= m.y + hy)
+              if (mx > i.x - hx && mx <= i.x + hx && my > i.y - hy && my <= i.y + hy)
                 tiles.insert({static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my))});
             }
+        }
+        // (keeper food piles - ZTFood - and tank filters - ZTTankFilter - are
+        // the original's entities on the tiles too: their EstheticBonus and
+        // quarters. Measured 11-29, the Lab's Play original, Save the Zoo:
+        // 660 tiles held, 2 by food piles and 5 by filters; ours 652)
+        {
+          auto addFile = [&](const std::string &file, float cx, float cy) {
+            auto b = bonusOf.find(file);
+            if (b == bonusOf.end()) {
+              int sum, fx, fy;
+              esthetic(file, sum, fx, fy);
+              b = bonusOf.emplace(file, std::make_pair(sum, fx * 100 + fy)).first;
+            }
+            bonus += b->second.first;
+            const int fx = std::max(1, b->second.second / 100), fy = std::max(1, b->second.second % 100);
+            const float hx = fx / 4.0f, hy = fy / 4.0f;
+            for (int qy = static_cast<int>(std::floor((cy - hy) * 2)); qy <= static_cast<int>(std::floor((cy + hy) * 2)); qy++)
+              for (int qx = static_cast<int>(std::floor((cx - hx) * 2)); qx <= static_cast<int>(std::floor((cx + hx) * 2)); qx++) {
+                const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
+                if (mx > cx - hx && mx <= cx + hx && my > cy - hy && my <= cy + hy)
+                  tiles.insert({static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my))});
+              }
+          };
+          for (const ZooItems::Item &i : g_world->getItems().items())
+            if (i.kind == ZooItems::Kind::Food && !i.food.empty())
+              addFile(ZooItems::foodFile(i.food), i.x, i.y);
+          for (const Fences::Filter &f : g_world->getFences().filters()) {
+            int sum, fx, fy;
+            esthetic(f.file, sum, fx, fy);
+            // (its footprint from its top-left tile: the middle half its width on)
+            addFile(f.file, f.x + std::max(1, fx) / 4.0f, f.y + std::max(1, fy) / 4.0f);
+          }
         }
         // (fences: zoo walls count nothing; a piece behind another on the
         // same edge counts too, as above - its 9 points, measured)
@@ -3942,6 +4033,18 @@ static void setupGoals(ResourceManager *rm) {
         m->grow = 0;
       }
     an.box(id); // (it comes in its crate: 0x505941)
+    if (Animals::Member *m = an.member(id))
+      m->crateHolds = true;
+    // (a crate bigger than a tile - cBoxFootprint 4, the spinosaurus's -
+    // ends on the tile found, its middle on that tile's corner: at the tile
+    // + 1 - footprint / 4. Measured 11-29, the Lab's Play original,
+    // Carnivore Zoo: its two spinosaurus crates at 13.0,69.0 and 13.0,77.0
+    // where ours had 13.5,69.5 and 13.5,77.5; the 2-wide crates at +0.5)
+    if (Animals::Member *m = an.member(id)) {
+      const auto [fx, fy] = an.footprint(*m, false);
+      m->x = bestX + 1.0f - std::max(1, fx) / 4.0f;
+      m->y = bestY + 1.0f - std::max(1, fy) / 4.0f;
+    }
     return true;
   };
   // goalFire 8, animals removed (zoo.exe 0x61c27d)

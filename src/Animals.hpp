@@ -463,6 +463,12 @@ public:
     // Darted by a keeper (asleep), crated (waiting to be put in an
     // exhibit), the keeper after it
     bool tranquilised = false, boxed = false;
+    // Its crate put down in this game, not read from a save: only such a
+    // crate holds its tiles' quarter slots - measured 11-29, the Lab's Play
+    // original, Dinosaur Island Research Lab: two smilodon crates held their
+    // tiles when the original gave them, none when it loaded them from a
+    // save (esthetics 1811 over 519 tiles, then 517). Never saved
+    bool crateHolds = false;
     float boxTimer = 0;
     // A crate that stays shut: the time to its next check (cBoxedCheck), the
     // time its rattle (box_used) has left, how often it has rattled
