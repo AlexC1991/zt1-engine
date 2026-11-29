@@ -4121,6 +4121,14 @@ void UiGameScreen::popup(const ScenarioPopup &spec) {
   };
   picture(base + 1, spec.background);
   picture(base + 2, spec.icon);
+  // (no icon given: none - confirm.lyt's Icon 45002 starts as the question
+  // mark; measured 11-29, the Lab's Play original, Saving the Great Cats:
+  // its $15,000 popup on confirm.lyt, icon= empty, shows the plain green
+  // circle; ours had kept the question mark. confirml / confirmm have no
+  // icon element)
+  if (spec.icon.empty())
+    if (UiElement *icon = d->getElementById(base + 2))
+      icon->setHidden(true);
   picture(base + 4, spec.image1);
   picture(base + 5, spec.image2);
   for (int id : {base + 10, base + 11, base + 13}) // just OK

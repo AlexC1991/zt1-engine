@@ -262,7 +262,15 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       words >> file >> x >> y >> sex;
       const int type = animals.typeOfFile(file);
       // ("egg": adopted as the player does - a dinosaur comes as its egg)
-      ok = type >= 0 && animals.adopt(type, sex == "f", x, y, map, fences, sex != "egg") >= 0;
+      // ("baby" / "fbaby": a young one, as a birth makes it - Animals' births)
+      const bool baby = sex == "baby" || sex == "fbaby";
+      const int id = type >= 0 ? animals.adopt(type, sex == "f" || sex == "fbaby", x, y, map, fences, sex != "egg") : -1;
+      ok = id >= 0;
+      if (ok && baby)
+        if (Animals::Member *m = animals.member(id)) {
+          m->baby = true;
+          m->grow = 0;
+        }
     } else if (cmd == "staff") {
       std::string file;
       float x = 0, y = 0;
@@ -419,9 +427,9 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         if (g.x > -999)
           gSum += g.happiness, gN++;
       for (const Animals::Member &m : animals.members()) {
-        SDL_Log("[LiveScene] animal %d %s at %.2f,%.2f anim %s happy %d hunger %d health %d", m.id, m.name.c_str(), m.x,
-                m.y, m.anim.c_str(), static_cast<int>(std::lround(m.happiness)), static_cast<int>(m.hunger),
-                static_cast<int>(m.health));
+        SDL_Log("[LiveScene] animal %d %s at %.2f,%.2f anim %s happy %d hunger %d health %d exhibit %d%s", m.id,
+                m.name.c_str(), m.x, m.y, m.anim.c_str(), static_cast<int>(std::lround(m.happiness)),
+                static_cast<int>(m.hunger), static_cast<int>(m.health), m.exhibit, m.escaped ? " escaped" : "");
         aSum += m.happiness;
       }
       for (const Fences::Exhibit &e : fences.exhibits())

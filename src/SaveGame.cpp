@@ -329,6 +329,16 @@ static int restoreOriginalFilters(const ZooReader &reader, Fences &fences, const
 }
 
 // Original dates are FILETIMEs in the zoo calendar, not wall-clock play time.
+// A young one's growing (zoo.exe animalGrowUp 0x438663): the original's
+// +0x32c counts down - each tick of one not crated or an egg, and at 0 a young
+// type grows up and it reloads cBabyToAdult - 1; ours counts up from 0 to
+// cBabyToAdult (Animals' babies). Measured 11-29, the Lab's Play original,
+// Endangered Species Zoo: our young black leopard, okapi and white tiger,
+// written with ours' 0, grew up as the original loaded them - the baby goals
+// unmet there - and an original zoo's young were read as nearly grown
+static int32_t growToOriginal(int grow, int babyToAdult) { return std::max(0, babyToAdult - 1 - grow); }
+static int growFromOriginal(int32_t left, int babyToAdult) { return std::max(0, babyToAdult - 1 - static_cast<int>(left)); }
+
 static double originalElapsed(const ZooReader &z, uint64_t then) {
   const auto *d = z.getDate();
   const int year = d[0], month = d[1], day = d[3];
@@ -779,7 +789,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
         m.sick = o.animal.sick; m.sleeping = o.animal.sleeping;
         m.dying = o.animal.dying;
         if (o.animal.hasLife) m.life = o.animal.life;
-        m.grow = o.animal.grow; m.ready = o.animal.ready;
+        m.grow = growFromOriginal(o.animal.grow, an.typeList[m.type].babyToAdult); m.ready = o.animal.ready;
         m.hungerCheck = o.animal.checks[0]; m.healthCheck = o.animal.checks[1];
         m.energyCheck = o.animal.checks[2]; m.otherCheck = o.animal.checks[3];
         m.captivityCheck = o.animal.checks[5]; m.habitatCheck = o.animal.checks[6];
@@ -800,7 +810,8 @@ bool SaveGame::loadOriginalWorld(World &world) {
         m.escaped = o.animal.escaped || m.exhibit < 0;
         if (o.animal.egg && an.typeList[m.type].laysEggs) {
           an.becomeEgg(m); m.hatchIn = o.animal.hatchIn;
-          m.health = static_cast<float>(o.animal.health); m.grow = o.animal.grow;
+          m.health = static_cast<float>(o.animal.health);
+          m.grow = growFromOriginal(o.animal.grow, an.typeList[m.type].babyToAdult);
         }
         if (m.dying) {
           m.stack.clear(); m.path.clear(); m.stepping = false;
@@ -1095,7 +1106,9 @@ std::string SaveGame::checkOriginalImport(World &world) {
           found && found->baby == (o.typeName == "y"));
     check("animal " + o.name + " original identity/status", found && found->id == static_cast<int>(o.id) &&
           found->sick == o.animal.sick && found->rampaging == o.animal.rampaging &&
-          found->dirty == o.animal.dung && found->grow == o.animal.grow && found->ready == o.animal.ready);
+          found->dirty == o.animal.dung &&
+          growToOriginal(found->grow, world.animals.typeList[found->type].babyToAdult) == o.animal.grow &&
+          found->ready == o.animal.ready);
     if (o.animal.hasLife) check("animal " + o.name + " remaining lifetime", found && found->life == o.animal.life);
     if (o.animal.egg) check("animal " + o.name + " hatch timer", found && found->egg && found->hatchIn == o.animal.hatchIn);
   }
@@ -3132,7 +3145,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     o.hasAnimal=true;o.movementMode=type.underwater?3:2;
     auto &a=o.animal;a.happiness=int(m.happiness);a.hunger=int(m.hunger);a.health=int(m.health);a.energy=int(m.energy);
     a.female=m.female;a.dung=int(m.dirty);a.sick=m.sick;a.sleeping=m.sleeping;
-    a.life=m.life;a.grow=m.grow;a.ready=m.ready;a.egg=m.egg;a.hatchIn=m.hatchIn;
+    a.life=m.life;a.grow=growToOriginal(m.grow,type.babyToAdult);a.ready=m.ready;a.egg=m.egg;a.hatchIn=m.hatchIn;
     a.dying=m.dying;a.crated=m.boxed;a.escaped=m.escaped;a.rampaging=m.rampaging;a.rampageTicks=m.rampageTicks;
     a.lastAte=dateTime(world.animals.now-m.lastAte);a.lastSlept=dateTime(world.animals.now-m.lastSlept);
     a.checks={m.hungerCheck,m.healthCheck,m.energyCheck,m.otherCheck,a.checks[4],m.captivityCheck,

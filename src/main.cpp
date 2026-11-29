@@ -6817,6 +6817,12 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       }
       // (ours: "dialogok" - the dialogs up answered OK / Yes, a new
       // exhibit's name as it's offered)
+      // (ours: "dialogok1" - the dialog on top answered OK, the rest left)
+      if (what == "dialogok1") {
+        if (g_hud && g_hud->dialogOpen())
+          g_hud->answerDialog(true);
+        return true;
+      }
       if (what == "dialogok") {
         for (int k = 0; k < 10 && g_hud && g_hud->dialogOpen(); k++)
           g_hud->answerDialog(true);

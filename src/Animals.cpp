@@ -661,8 +661,17 @@ void Animals::rehome(const WorldMap &map, const Fences &fences) {
         continue;
       }
     }
-    if (ex == m.exhibit)
+    // (in its own exhibit, loose no more: a map's animal can come with the
+    // escape flag set - measured 11-29, the Lab's Play original, Revitalize
+    // Burkitsville Zoo: its two chimps flagged in scn07.zoo, standing in the
+    // Monkey Pen, the original's loose list (0x638fb0, read by zooRatingTerms
+    // 0x41fe5d and guestArrivalCheck 0x4243ba) empty - no -50 on the rating,
+    // guests coming in; ours had kept them loose, the rating 8, no guests)
+    if (ex == m.exhibit) {
+      if (ex >= 0 && m.escaped && !m.boxed)
+        m.escaped = false;
       continue;
+    }
     this->markDirty(m.exhibit);
     this->markDirty(ex);
     m.exhibit = ex;

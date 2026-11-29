@@ -430,7 +430,18 @@ Object.assign(ACTIONS, {
       if (S.play.running) return { error: 'The game in Play didn’t stop.' };
     }
     LIVE.names = {};
-    const open = await ACTIONS.playOriginal(base + '.zoo');
+    let open = await ACTIONS.playOriginal(base + '.zoo');
+    // (held by a goal's popup as it opens - the units zoo's young bring the
+    // freeform donations, one popup each: each answered OK (the popups'
+    // confirmm.lyt OK at 836,448), and the zoo counted only once its clock
+    // runs, so a refused save still fails)
+    for (let k = 0; k < 16 && open && open.error && /no zoo runs/.test(open.error); k++) {
+      await ACTIONS.playSteps('click 836 448; wait 1500');
+      const a = await liveRead();
+      await sleep(1500);
+      const b = await liveRead();
+      if (a && b && a.date && b.date && JSON.stringify(a.date) !== JSON.stringify(b.date)) open = { ok: true, answered: k + 1 };
+    }
     if (!open || open.error) return { error: (open && open.error) || 'The original didn’t start.', picture: open && open.picture };
     // (read once the zoo runs - a census taken while it loaded counted
     // half-made things - and again if it fails: one more read, 2 s on)
