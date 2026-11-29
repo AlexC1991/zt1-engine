@@ -336,8 +336,9 @@ void animal(Cursor &r, ZooReader::ZooObject &o) {
     a.egg = r.u8() != 0;
     a.hatchIn = r.i32();
   }
-  if (v >= 87)
-    r.skip(8);
+  if (v >= 87) { // +0x360 its breath, +0x364 the breath check's countdown (0x455e84)
+    a.breath = r.i32(); a.breathCheck = r.i32(); a.hasBreath = true;
+  }
   if (v >= 101)
     r.skip(8);
   o.hasAnimal = true;
@@ -958,7 +959,7 @@ void zooAnimalOut(ZooOut &w, const ZooReader::ZooObject &o, uint32_t v) {
   if(v>=77) { f.keep(4);f.field(int32_t(a.rampageTicks)); }
   if(v>=78) f.keep(1);
   if(v>=79) { f.field(uint8_t(a.egg));f.field(int32_t(a.hatchIn)); }
-  if(v>=87) f.keep(8);
+  if(v>=87) { f.field(int32_t(a.breath)); f.field(int32_t(a.breathCheck)); }
   if(v>=101) f.keep(8);
   w.ok = w.ok && f.out.ok && (!f.kept || (f.in.ok && f.in.left==0));
   w.bytes(f.out.b);

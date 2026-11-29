@@ -37,7 +37,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x5A543153; // "S1TZ"
 constexpr uint32_t kMapMagic = 0x504D3153; // "S1MP": a map design (saveMap)
-constexpr uint32_t kVersion = 29; // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
+constexpr uint32_t kVersion = 30; // 30: animals' breath and its check's countdown. // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
 
 // A little binary writer and reader: numbers as they are, strings with
 // their length, vectors with their count
@@ -798,6 +798,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
         m.boredCheck = o.animal.checks[7]; m.socialCheck = o.animal.checks[8];
         m.reproductionCheck = o.animal.checks[9];
         m.preyCheck = m.huntCheck = o.animal.chaseCheck;
+        if (o.animal.hasBreath) m.breath = o.animal.breath, m.breathCheck = o.animal.breathCheck;
         m.lastAte = an.now - originalElapsed(z, o.animal.lastAte);
         m.lastSlept = an.now - originalElapsed(z, o.animal.lastSlept);
         m.rampaging = o.animal.rampaging; m.rampageTicks = o.animal.rampageTicks;
@@ -2108,6 +2109,7 @@ bool SaveGame::save(const std::string &path, World &world, ZooSim &sim, UiGameSc
     o.raw(m.swimZ); o.raw(m.swimTo);
     for (int value : {m.mate, m.mother, m.father, m.matePick, m.eaten ? 1 : 0}) o.raw(value);
     o.raw(m.zapCheck);
+    o.raw(m.breath); o.raw(m.breathCheck);
   }
   o.raw(an.nextId);
   o.raw(static_cast<uint32_t>(an.counts.size()));
@@ -2483,6 +2485,10 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
     }
     if (version >= 28)
       i.get(m.zapCheck);
+    if (version >= 30) {
+      i.get(m.breath);
+      i.get(m.breathCheck);
+    }
     m.exhibit = f.exhibitAt(static_cast<int>(m.x), static_cast<int>(m.y));
     m.food = 100 - m.hunger;
     if (m.type >= 0) {
@@ -3160,6 +3166,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     a.lastAte=dateTime(world.animals.now-m.lastAte);a.lastSlept=dateTime(world.animals.now-m.lastSlept);
     a.checks={m.hungerCheck,m.healthCheck,m.energyCheck,m.otherCheck,a.checks[4],m.captivityCheck,
               m.habitatCheck,std::max(0,m.boredCheck),m.socialCheck,m.reproductionCheck};a.chaseCheck=m.huntCheck;
+    a.breath=m.breath;a.breathCheck=m.breathCheck;
     // (the drink-or-play count never under 0: the original steps it down and
     // runs the check only from 0 - from -1 its animals never drank or played)
     z.objects.push_back(std::move(o));

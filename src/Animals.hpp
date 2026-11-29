@@ -450,6 +450,9 @@ public:
     // "Running From Playmate!", +0x24c) - it runs only when its chooser
     // next runs, chooseTask 0x436f5c, if the game is still on
     int avoidPending = -1;
+    // Wants a game of tag (zoo.exe +0x3a4, set by animalCheckDrinkOrPlay
+    // 0x42148a "Found a playmate!"): started by its chooser, not at once
+    bool tagWish = false;
     bool tag = false;
     // This chase's stand-off is done (zoo.exe's chase state: once a chase)
     bool preattacked = false;
@@ -1031,6 +1034,7 @@ private:
   // Under the water in a tank (the original's water state 4, unit +0x258)
   bool underwaterNow(const Member &m) const;
   void breathTick(Member &m);
+  const Member *playmateFor(const Member &m) const;
   bool walkSomewhere(Member &m, const WorldMap &map, const Fences &fences);
   int nearestFood(const Member &m) const;
   int chooseFood(Member &m);

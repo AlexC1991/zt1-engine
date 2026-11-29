@@ -2009,6 +2009,25 @@ int Animals::chooseFood(Member &m) {
   return pick->id;
 }
 
+// A playmate (zoo.exe class slot 0x2f8 at play): the nearest grown one of
+// its own kind in its exhibit within 5 tiles either way, not busy
+const Animals::Member *Animals::playmateFor(const Member &m) const {
+  const Member *mate = nullptr;
+  float bestD = 1e30f;
+  for (const Member &o : this->list) {
+    if (o.id == m.id || o.type != m.type || o.exhibit != m.exhibit || o.baby || busy(o))
+      continue;
+    if (std::fabs(o.x - m.x) > 5.0f || std::fabs(o.y - m.y) > 5.0f)
+      continue;
+    float d = (o.x - m.x) * (o.x - m.x) + (o.y - m.y) * (o.y - m.y);
+    if (d < bestD) {
+      bestD = d;
+      mate = &o;
+    }
+  }
+  return mate;
+}
+
 // How happy it is picks what it does ([AmbientAnims]); hungry with food
 // down, it goes to eat; worn out, it sleeps
 void Animals::chooseBehaviour(Member &m) {
@@ -2029,6 +2048,20 @@ void Animals::chooseBehaviour(Member &m) {
     }
     ZT_STEP("0x436f5c", "Stopping Avoiding");
   }
+  // A game of tag wanted (+0x3a4, zoo.exe chooseTask 0x436f5c -> 0x4a507a,
+  // ahead of buildings and air): not avoiding, its playmate found again
+  // (slot 0x2f8) and after nothing else - task 0x74. None near: it goes
+  // on choosing, the wish kept
+  if (m.tagWish && m.huntAnimal < 0 && m.fleeFrom < 0 && this->mapRef && this->fencesRef)
+    if (const Member *mate = playmateFor(m)) {
+      m.tagWish = false;
+      m.huntAnimal = mate->id;
+      m.huntStart = this->now;
+      m.tag = true;
+      ZT_STEP("0x4a507a", "Starts a game of tag", {"playmate", mate->name});
+      chase(m, *this->mapRef, *this->fencesRef);
+      return;
+    }
   // Loose and rampaging: bEscapedRampage, before anything else (zoo.exe
   // 0x437102: an escaped animal's set is bEscapedRampage while it rampages,
   // bEscaped otherwise - ahead of sleep and its moods)
@@ -3209,27 +3242,15 @@ void Animals::waterTick(Member &m, const WorldMap &map, const Fences &fences) {
     bool drink = false;
     if (m.hunger < t.hungerThreshold && t.drinkWaterChance + chase > 0 && m.huntAnimal < 0 && m.fleeFrom < 0) {
       drink = std::uniform_int_distribution<int>(1, t.drinkWaterChance + chase)(this->rng) <= t.drinkWaterChance;
-      if (!drink && !m.baby) {
-        const Member *mate = nullptr;
-        float bestD = 1e30f;
-        for (const Member &o : this->list) {
-          if (o.id == m.id || o.type != m.type || o.exhibit != m.exhibit || o.baby || busy(o))
-            continue;
-          if (std::fabs(o.x - m.x) > 5.0f || std::fabs(o.y - m.y) > 5.0f)
-            continue;
-          float d = (o.x - m.x) * (o.x - m.x) + (o.y - m.y) * (o.y - m.y);
-          if (d < bestD) {
-            bestD = d;
-            mate = &o;
-          }
-        }
-        if (mate) {
-          m.huntAnimal = mate->id;
-          m.huntStart = this->now;
-          m.tag = true;
+      // (a playmate found: only its wish set, +0x3a4 - 0x42148a; its
+      // chooser starts the game. measured 11-30, the Lab's Play original,
+      // tank.zoo: its dolphins never broke off going up for air to play;
+      // ours, starting at once, did - 8-16 s breaths instead of 6)
+      if (!drink && !m.baby && !m.tagWish && m.avoidPending < 0)
+        if (const Member *mate = playmateFor(m)) {
+          m.tagWish = true;
           ZT_STEP("0x438ad7", "Found a playmate!", {"playmate", mate->name});
         }
-      }
     }
     if (drink && t.drinkWaterChance > 0 && !m.waterMode && !onWater(m)) {
       int bx = -1, by = -1;

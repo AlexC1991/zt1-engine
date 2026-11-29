@@ -97,6 +97,10 @@ public:
       int32_t keepers = 1;
       int32_t dung = 0;
       std::array<int32_t, 10> checks{}; // hunger, health, energy, other, keeper, captivity, habitat, bored, social, reproduction
+      // +0x360 the breath held, +0x364 its check's countdown (version 87 on;
+      // a countdown under 0 never comes round again - zoo.exe 0x4389f7)
+      int32_t breath = 0, breathCheck = 0;
+      bool hasBreath = false;
       int32_t chaseCheck = 0, grow = 0, ready = 0, life = 0, hatchIn = 0, rampageTicks = 0;
       bool hasLife = false, sick = false, sleeping = false;
       uint64_t lastAte = 0, lastSlept = 0;
