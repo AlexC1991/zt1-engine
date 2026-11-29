@@ -1273,7 +1273,12 @@ static bool originalHas(ResourceManager *rm, const PlacedObjects::Object &o) {
   auto it = has.find(file);
   if (it != has.end())
     return it->second;
-  bool keep = ItemCatalog::get().find(file) != nullptr;
+  // (a registry's type, the map-only ones with no [Member] too - measured
+  // 11-29, the Lab's Play original, Beach Resort Zoo: its fountain, duck
+  // pond and waterfall, listed in scenery.cfg's [other] with an empty
+  // [Member], in its value ($2,150) and esthetics (70 over 41 tiles) - ours
+  // had left them out with the buy panels' catalog)
+  bool keep = ItemCatalog::get().find(file) != nullptr || ItemCatalog::get().registered(file);
   if (keep && rm)
     if (IniReader *ai = rm->getIniReader(file)) {
       keep = ai->getInt("characteristics/integers", "cistransient", 0) == 0;
@@ -1472,9 +1477,19 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         // (the cash rounded, 0x41f881's fistp, not cut down)
         long v = std::lrint(g_sim.cash()) + animalValue;
         for (const PlacedObjects::Object &o : g_world->getObjects().objects()) {
-          if (o.fence || !originalHas(rm, o))
+          if (o.fence || !originalHas(rm, o)) {
+            if (!o.fence && std::getenv("ZT_RATING_TERMS"))
+              SDL_Log("[Rating] left out: %s (%s)", PlacedObjects::fileOf(o).c_str(), sceneryFileOf(rm, o).c_str());
             continue;
-          auto it = priceOf.find(sceneryFileOf(rm, o));
+          }
+          const std::string file = sceneryFileOf(rm, o);
+          auto it = priceOf.find(file);
+          // (a type no buy panel lists: its own cPurchaseCost)
+          if (it == priceOf.end() && rm)
+            if (IniReader *ai = rm->getIniReader(file)) {
+              it = priceOf.emplace(file, ai->getInt("characteristics/integers", "cpurchasecost", 0)).first;
+              delete ai;
+            }
           if (it != priceOf.end())
             v += it->second;
         }
@@ -1583,6 +1598,23 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               }
           }
         }
+        // (an animal in its crate holds its tile's quarters too - its
+        // footprint the crate's, cBoxFootprint, with no bonus of its own.
+        // Measured 11-29, the Lab's Play original, Arctic Zoo: the six donated
+        // crates by the gate, its esthetics 1632 over 283 tiles, ours 277)
+        for (const Animals::Member &m : an.members()) {
+          if (!m.boxed)
+            continue;
+          auto [fx, fy] = an.footprint(m, false);
+          fx = std::max(1, fx), fy = std::max(1, fy);
+          const float hx = fx / 4.0f, hy = fy / 4.0f;
+          for (int qy = static_cast<int>(std::floor((m.y - hy) * 2)); qy <= static_cast<int>(std::floor((m.y + hy) * 2)); qy++)
+            for (int qx = static_cast<int>(std::floor((m.x - hx) * 2)); qx <= static_cast<int>(std::floor((m.x + hx) * 2)); qx++) {
+              const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
+              if (mx > m.x - hx && mx <= m.x + hx && my > m.y - hy && my <= m.y + hy)
+                tiles.insert({static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my))});
+            }
+        }
         // (fences: zoo walls count nothing; a piece behind another on the
         // same edge counts too, as above - its 9 points, measured)
         const Fences &fn = g_world->getFences();
@@ -1630,6 +1662,14 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         }
         double e = tiles.empty() ? 0 : bonus / tiles.size();
         estheticE = e, estheticBonus = bonus, estheticTiles = tiles.size();
+        // (ours: ZT_RATING_TILES=<file> writes the taken tiles, x y a line,
+        // to set beside the original's quarter slots)
+        if (const char *out = std::getenv("ZT_RATING_TILES"))
+          if (FILE *f = std::fopen(out, "w")) {
+            for (auto [tx, ty] : tiles)
+              std::fprintf(f, "%d %d\n", tx, ty);
+            std::fclose(f);
+          }
         {
           // (zooRatingTerms 0x41fcc1: x 10, kept to 0-100, x -0.1 cut
           // toward zero - its fistp at 0x41fe41 in the chop mode, the

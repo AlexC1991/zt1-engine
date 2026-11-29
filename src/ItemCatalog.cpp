@@ -86,7 +86,7 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
   static std::mutex loading;
   std::lock_guard<std::mutex> lock(loading);
   if (!rm) return;
-  if (force) { this->items.clear(); this->loaded = false; }
+  if (force) { this->items.clear(); this->registry.clear(); this->loaded = false; }
   if (this->loaded) return;
   this->loaded = true;
   Uint32 start = SDL_GetTicks();
@@ -122,6 +122,7 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
         if (path.size() > 3 && path.compare(path.size() - 3, 3, ".ai") == 0 &&
             seen.insert(path).second) {
           files.push_back(path);
+          this->registry.insert(path);
           fileSection[path] = section;
           fileKey[path] = Utils::string_to_lower(kv.first);
           const auto &subs = registry.lines[kv.first + "/subtypes"];

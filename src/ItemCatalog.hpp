@@ -91,6 +91,10 @@ public:
                                               bool availableOnly = true) const;
 
   const CatalogItem *find(const std::string &file) const;
+  // Whether a registry (the .cfg files' sections) lists the type - the
+  // map-only ones with no [Member] too (the fountain, the duck pond, the
+  // waterfall), which no buy panel shows but the game still has
+  bool registered(const std::string &file) const { return this->registry.count(file) != 0; }
   // The months played, from 0 (rule 7/2, zoo.exe 0x41d665: the game
   // manager's month + year * 12, measured 1 in February of year 1): an
   // unlock goal of "value 6" (rule >= 6) is met from July - the Tank Filter
@@ -121,6 +125,7 @@ public:
 
 private:
   std::vector<CatalogItem> items;
+  std::set<std::string> registry; // (every registry-listed type file)
   int month = 0;
   bool loaded = false;
   std::map<std::string, bool> forced; // (by file)
