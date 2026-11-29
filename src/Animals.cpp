@@ -513,8 +513,20 @@ void Animals::loadTypes(ResourceManager *rm) {
         t.sets[s][section.substr(prefix.size())] = steps;
       }
     }
-    // Female-only species (such as the mermaid) use their declared default.
-    if(t.sets[0].empty())t.sets[0]=t.sets[defSub=="f"?1:0];
+    // Each subtype has the default subtype's sets under its own (zoo.exe
+    // ZTAnimalType::setDefaults 0x4b659e: each subtype's type loads the
+    // [Global] DefaultSubtype's sections, then its own). The male lion (lion
+    // DefaultSubtype f) has no m\bTense or m\bUneasy: it plays the female's,
+    // which pick its own bTense1 and the rest - measured 11-29, the Lab's Play
+    // original, seen.zoo: its lion paced about where ours, finding no set,
+    // stood for 30 s (#393). Female-only species such as the mermaid too.
+    {
+      const int d = defSub == "f" ? 1 : defSub == "y" ? 2 : 0;
+      for (int s = 0; s < 3; s++)
+        if (s != d)
+          for (const auto &[name, steps] : t.sets[d])
+            t.sets[s].emplace(name, steps);
+    }
     // Show-only artwork comes from the actual trick definitions, rather than
     // guessing from names such as "swim" or "jump". Some stock ambient sets
     // reuse this artwork; those steps require a reserved, active performer.
@@ -1779,13 +1791,10 @@ int Animals::agoText(double since, bool slept) {
 // Behaviour
 // ----------------------------------------------------------------------------
 const std::vector<Animals::Step> *Animals::set(const Member &m, const std::string &name) const {
+  // (its own subtype's sets, the default subtype's under them - loadTypes)
   const Type &t = this->typeList[m.type];
-  for (int s : {sub(m), 0}) {
-    auto it = t.sets[s].find(name);
-    if (it != t.sets[s].end())
-      return &it->second;
-  }
-  return nullptr;
+  auto it = t.sets[sub(m)].find(name);
+  return it != t.sets[sub(m)].end() ? &it->second : nullptr;
 }
 
 bool Animals::mayPerform(const Member &m) const {
