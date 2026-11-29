@@ -1235,6 +1235,54 @@ static void settleTerrain(ResourceManager *rm) {
 // a window's X closes it, and the click mustn't then reach the tool under it)
 static std::vector<SDL_Point> g_uiClicks;
 
+// An object's type file as the original finds its type - by its name among
+// every scenery type (sceneryTypeLoad 0x4ba5b0): scenery/<subclass>/<type>,
+// else that type's .ai in any scenery folder. The map's benches, signs,
+// picnic tables and trash cans are saved as building/bench and the like,
+// their files under scenery/other (bldg.cfg [building]). Measured 11-29, the
+// Lab's Play original, Seasideville Dolphin Park: its value $1,685 over ours
+// - 23 benches at $40, the habitat sign $50, 7 picnic tables $95, 2 trash
+// cans $25 - and their scenery points, which ours had read from no file
+static std::string sceneryFileOf(ResourceManager *rm, const PlacedObjects::Object &o) {
+  static std::unordered_map<std::string, std::string> found;
+  const std::string file = PlacedObjects::fileOf(o);
+  if (!rm || rm->hasResource(file))
+    return file;
+  auto it = found.find(file);
+  if (it != found.end())
+    return it->second;
+  std::string real = file;
+  for (const std::string &f : rm->listResources("scenery/", "/" + Utils::string_to_lower(o.typeName) + ".ai")) {
+    real = f;
+    break;
+  }
+  found[file] = real;
+  return real;
+}
+
+// Whether the original has this object at all: a map's record whose type no
+// registry lists is skipped as it loads (lg_sandy's and Seasideville Dolphin
+// Park's jeep1, left out of scenery.cfg - census-verified), and a transient
+// one (cIsTransient: a tank's ripples and waves) is the original's own
+// passing effect, never saved. Measured 11-29, the Lab's Play original,
+// Seasideville Dolphin Park: its scenery tiles counted without the jeeps and
+// ripples ours had counted - ours
+static bool originalHas(ResourceManager *rm, const PlacedObjects::Object &o) {
+  static std::unordered_map<std::string, bool> has;
+  const std::string file = sceneryFileOf(rm, o);
+  auto it = has.find(file);
+  if (it != has.end())
+    return it->second;
+  bool keep = ItemCatalog::get().find(file) != nullptr;
+  if (keep && rm)
+    if (IniReader *ai = rm->getIniReader(file)) {
+      keep = ai->getInt("characteristics/integers", "cistransient", 0) == 0;
+      delete ai;
+    }
+  has[file] = keep;
+  return keep;
+}
+
 static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
                         const std::vector<Input> &raw) {
   if (!g_hud || !g_world)
@@ -1353,10 +1401,16 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
   {
     static float ratingClock = 0;
     static double lastEscape = -1e9;
-    static Uint32 lastTick = SDL_GetTicks();
-    Uint32 nowTick = SDL_GetTicks();
-    ratingClock += g_world->isPaused() ? 0.0f : (nowTick - lastTick) / 1000.0f;
-    lastTick = nowTick;
+    // (every 4 s of the game's own time: ZTGameMgr::update 0x435055 hands
+    // zooPeriodicTick 0x4351a9 the milliseconds the game moved on - the same
+    // ones that move its date - so none while paused, and more in a faster
+    // run; ours had counted real seconds. Read 11-29)
+    static double lastClock = -1;
+    const double nowClock = g_world->getGuests().clock;
+    if (lastClock < 0 || nowClock < lastClock)
+      lastClock = nowClock;
+    ratingClock += static_cast<float>(nowClock - lastClock);
+    lastClock = nowClock;
     if (ratingClock >= 4.0f || g_rateNow) {
       ratingClock = 0;
       g_rateNow = false;
@@ -1418,16 +1472,21 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         // (the cash rounded, 0x41f881's fistp, not cut down)
         long v = std::lrint(g_sim.cash()) + animalValue;
         for (const PlacedObjects::Object &o : g_world->getObjects().objects()) {
-          if (o.fence)
+          if (o.fence || !originalHas(rm, o))
             continue;
-          auto it = priceOf.find(PlacedObjects::fileOf(o));
+          auto it = priceOf.find(sceneryFileOf(rm, o));
           if (it != priceOf.end())
             v += it->second;
         }
+        // (every fence entity: a piece behind another on the same edge
+        // too - measured 11-29, the Lab's Play original, the flat test map:
+        // Death Mountain's rock wall behind the zoo wall by the gate, $150 in
+        // its value; ours had counted the edge's front piece only)
         const Fences &fn = g_world->getFences();
-        for (const auto &kv : fn.pieces())
-          if (kv.second.type >= 0 && kv.second.type < static_cast<int>(fn.types().size()))
-            v += fn.types()[kv.second.type].cost;
+        for (const auto *pieces : {&fn.pieces(), &fn.piecesBehind()})
+          for (const auto &kv : *pieces)
+            if (kv.second.type >= 0 && kv.second.type < static_cast<int>(fn.types().size()))
+              v += fn.types()[kv.second.type].cost;
         // (tank filters too: every 'objects' entity's type cost, slot 0xa4 -
         // ZTTankFilterType's is its +0x100 like the scenery's; staff, whose
         // unit types have none, add nothing)
@@ -1486,9 +1545,9 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
           }
         };
         for (const PlacedObjects::Object &o : g_world->getObjects().objects()) {
-          if (o.fence)
+          if (o.fence || !originalHas(rm, o))
             continue;
-          std::string file = PlacedObjects::fileOf(o);
+          std::string file = sceneryFileOf(rm, o);
           auto b = bonusOf.find(file);
           if (b == bonusOf.end()) {
             int sum, fx, fy;
@@ -1524,9 +1583,12 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
               }
           }
         }
-        // (fences: zoo walls count nothing)
+        // (fences: zoo walls count nothing; a piece behind another on the
+        // same edge counts too, as above - its 9 points, measured)
         const Fences &fn = g_world->getFences();
-        for (const auto &kv : fn.pieces()) {
+        std::vector<std::pair<Fences::Edge, Fences::Piece>> allPieces(fn.pieces().begin(), fn.pieces().end());
+        allPieces.insert(allPieces.end(), fn.piecesBehind().begin(), fn.piecesBehind().end());
+        for (const auto &kv : allPieces) {
           if (kv.second.type < 0 || kv.second.type >= static_cast<int>(fn.types().size()))
             continue;
           const auto &ft = fn.types()[kv.second.type];
@@ -2954,11 +3016,13 @@ static void updateScenarioDetails(UiLayout *layout,
       else
         g_scenarioMap->setImage("");
     }
+    // (its goals as they ended, each with the icon of its state - the
+    // scenario manager's own goals, 0x58e9bb's list: measured 11-29, the
+    // Lab's Play original, Seasideville Dolphin Park won - all five ticked;
+    // ours had read them afresh from the file, every one still to do)
     if (UiListBox *objList = dynamic_cast<UiListBox *>(layout->getElementById(50006))) {
       objList->clear();
-      Goals page;
-      page.load(resourceManager, scn);
-      const std::vector<Goals::Line> lines = page.lines();
+      const std::vector<Goals::Line> lines = g_goals.lines();
       objList->setWrapped(!lines.empty());
       for (const Goals::Line &line : lines)
         objList->addItem(line.text, "", line.icon);
@@ -3650,6 +3714,7 @@ static void setupGoals(ResourceManager *rm) {
     spec.image1 = popup.image1;
     spec.image2 = popup.image2;
     spec.text = popup.text;
+    spec.modal = popup.pause;
     g_hud->popup(spec);
     // (pause=1: the game waits until it's been read - zoo.exe
     // loadScenarioPopup 0x5a1b15 reads pause= and modal= alike into the
@@ -4954,26 +5019,45 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             resumeAfterPopup();
           };
           if (const ScenarioInfo *t1 = find("scenario/scn01a/scn01a.scn")) {
-            // Clicks before the goal asked twice don't count
-            startScenario(rm, *t1);
-            drawHud(renderer, rm);
-            g_goals.evaluateAll(); // (its first pass: the observer is registered)
-            drain(nullptr);
-            press(1004);           // (Game Options, shown by the goal show_options)
-            g_goals.evaluateAll(); // (the second ask: the button is entered; the click was before it)
-            drain(nullptr);
+            // Rule 10's click record (zoo.exe 0x4f052c, the observer 0x5b0f51):
+            // an element is on it once a goal asked about it twice - or once
+            // a goal greyed it out (0x5a0ddb), as Tutorial 1's disableUI does
+            // to Game Options (1004) at its start. A click counts only for an
+            // element on the record, after the observer's first look
             auto stateOf = [&](const char *name) {
               for (const Goals::Goal &goal : g_goals.all())
                 if (goal.name == name && goal.file == t1->scenarioPath)
                   return goal.state;
               return -1;
             };
-            const bool lost = stateOf("GAME_OPTIONS") == 0;
+            // (greyed at the start: on the record, a click after the first look counts)
+            startScenario(rm, *t1);
+            drawHud(renderer, rm);
+            g_goals.evaluateAll(); // (its first pass: the observer is registered)
+            drain(nullptr);
             press(1004);
             g_goals.evaluateAll();
-            const bool found = stateOf("GAME_OPTIONS") == 1;
+            const int greyed = stateOf("GAME_OPTIONS");
             drain(nullptr);
-            check("rule 10: a click before the goal's second look is lost, one after it counts (once)", lost && found);
+            // (not on the record - emptied, as the tutorial's end empties it,
+            // 0x592ea4 - asked by a goal of its own: the first look registers
+            // the observer, a click before the second look is lost, the second
+            // enters the element, a click then counts once)
+            g_goals.uiReset();
+            Goals::Goal click;
+            click.rulea = 10, click.ruleb = 1, click.arga = 1004, click.value = 1; // (ruleb 1: clicked; 0 is shown)
+            const int firstLook = g_goals.stateNow(click);
+            g_goals.noteClick(1004); // (lost)
+            const int before = g_goals.stateNow(click); // (the second look: entered)
+            g_goals.noteClick(1004);
+            const int after = g_goals.stateNow(click);
+            const int usedUp = g_goals.stateNow(click);
+            if (firstLook != 0 || usedUp != 0)
+              SDL_Log("[Checks] rule 10: first look %d, used up %d", firstLook, usedUp);
+            check("rule 10: a greyed element's click counts after the first look (" + std::to_string(greyed) +
+                      "); an unknown one's before the second look is lost, one after counts (" + std::to_string(before) +
+                      " then " + std::to_string(after) + ")",
+                  greyed == 1 && firstLook == 0 && before == 0 && after == 1 && usedUp == 0);
           }
           struct Run {
             const char *path;
@@ -4982,10 +5066,14 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           };
           for (const Run &run : {Run{"scenario/scn01a/scn01a.scn", "Tutorial 1", 8}, Run{"scenario/scn01/scn01.scn", "Tutorial 2", 13},
                                  Run{"scenario/scn02/scn02.scn", "Tutorial 3", 10},
-                                 Run{"scenario/scn19/scn19.scn", "Dinosaur Digs Tutorial", 11},
-                                 Run{"scenario/scn27/scn27.scn", "Marine Mania Tutorial 1", 12},
-                                 Run{"scenario/scn28/scn28.scn", "Marine Mania Tutorial 2", 10},
-                                 Run{"scenario/scn28b/scn28b.scn", "Marine Mania Tutorial 3", 6}}) {
+                                 // (each a popup its goals' triggers name: the tutorial files' own
+                                 // count, the side-by-side runs of 23-28 November matched them one
+                                 // by one - set before those tutorials reached their ends, these were
+                                 // 11, 12, 10 and 6)
+                                 Run{"scenario/scn19/scn19.scn", "Dinosaur Digs Tutorial", 15},
+                                 Run{"scenario/scn27/scn27.scn", "Marine Mania Tutorial 1", 13},
+                                 Run{"scenario/scn28/scn28.scn", "Marine Mania Tutorial 2", 11},
+                                 Run{"scenario/scn28b/scn28b.scn", "Marine Mania Tutorial 3", 7}}) {
             const ScenarioInfo *t = find(run.path);
             if (!t)
               continue;
@@ -5163,13 +5251,21 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           }
         g_goals.evaluateAll();
         const auto animalsNow = ItemCatalog::get().inCategory("animals");
+        // (hideall leaves downloaded animals - the Yeti - on sale, as the
+        // original: measured 11-23 and 11-28, the Adopt lists of Tutorial 2
+        // and Small Zoo)
         std::set<int> names;
+        size_t downloaded = 0;
         for (const CatalogItem *a : animalsNow)
-          names.insert(a->nameId);
-        check("Small Zoo: no animals at the start (" + std::to_string(animalsAtStart) + "), foliage still (" +
-                  std::to_string(treesAtStart) + "); the first check (its map has an exhibit: goals c, d, e) "
-                  "makes the giraffe, moose and camel available (" + std::to_string(animalsNow.size()) + ")",
-              animalsAtStart == 0 && treesAtStart > 0 && names == std::set<int>{5033, 5029, 5034});
+          if (a->downloaded)
+            downloaded++;
+          else
+            names.insert(a->nameId);
+        check("Small Zoo: no animals at the start but the downloaded ones (" + std::to_string(animalsAtStart) + ", " +
+                  std::to_string(downloaded) + " downloaded), foliage still (" + std::to_string(treesAtStart) +
+                  "); the first check (its map has an exhibit: goals c, d, e) makes the giraffe, moose and camel "
+                  "available (" + std::to_string(animalsNow.size()) + ")",
+              animalsAtStart == downloaded && treesAtStart > 0 && names == std::set<int>{5033, 5029, 5034});
         while (g_hud->hasDialog())
           g_hud->answerDialog(true);
         g_queuedActions.clear();
@@ -5526,9 +5622,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           ItemCatalog::get().setMonth(unlockMonthFor(0));
           startGoals(rm, g_currentMapPath);
           // (but the rewards kept: scenario 26's Deinosuchus, just above)
+          // (the downloaded ones - the Yeti - stay on sale through hideall, as
+          // the original: not counted)
           size_t before = 0;
           for (const CatalogItem *a : ItemCatalog::get().inCategory("animals"))
-            before += a->unlockMonth >= 0 ? 1 : 0;
+            before += a->unlockMonth >= 0 && !a->downloaded ? 1 : 0;
           g_goals.evaluateAll();
           while (g_hud->hasDialog())
             g_hud->answerDialog(true);
@@ -6760,6 +6858,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           g_sim.update(dt);
           g_goals.update(dt); // (a scenario's goals too, as the game's frame)
           worldInputs(renderer, rm, std::vector<Input>());
+          // (a goal's popup answered: the game goes on, as the frame does -
+          // ours had left the world paused after the first popup, its
+          // animals still while the calendar and goals ran on)
+          resumeAfterPopup();
         });
     setGamePaused(true);
     if (timings) std::fclose(timings);
@@ -7787,14 +7889,22 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     }
     return 0;
   }
-  // A new zoo's rating, worked out as the original does: 37 (measured)
+  // A new zoo's rating, worked out as the original does: 37 on Death
+  // Mountain (measured); 35 on the flat test map, whose trees, rocks, paths
+  // and water inside the zoo are gone - measured 11-29, that zoo saved and
+  // loaded in the Lab's Play original: game manager +0x2c 35, its terms
+  // 12 + 12 for no animals or guests, 10 for its value, 0 research, 1 for
+  // its scenery (+0x74 1.28)
   {
     std::vector<Input> none;
     worldInputs(renderer, rm, none);
-    SDL_Delay(4100);
+    g_rateNow = true; // (its next round now: see the guest meter's check)
     worldInputs(renderer, rm, none);
-    check(("a new zoo rates " + std::to_string(static_cast<int>(g_sim.rating())) + " (the original 37)").c_str(),
-          static_cast<int>(g_sim.rating()) == 37);
+    const int expected = std::getenv("ZT_FLAT_LAB") ? 35 : 37;
+    check(("a new zoo rates " + std::to_string(static_cast<int>(g_sim.rating())) + " (the original " +
+           std::to_string(expected) + (std::getenv("ZT_FLAT_LAB") ? ", flat test map)" : ")"))
+              .c_str(),
+          static_cast<int>(g_sim.rating()) == expected);
   }
 
   // The zoom buttons' three levels (zoo.exe 0x4b081b, 0x4b0779): from
@@ -12979,11 +13089,26 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           for (const Animals::Member &m : an.members())
             an.member(m.id)->happiness = was[i++];
           check("adopt lock: greyed under 25, back at 45", locked && unlocked);
+          for (int k = 0; k < 10 && g_hud->dialogOpen(); k++) // (the popups before it answered)
+            g_hud->answerDialog(true);
           for (Goals::Goal &gl : g_goals.mutableAll())
             if (gl.name == "best_exhibit1" || gl.name == "best_exhibit1_popup")
               gl.value = 0;
           g_goals.evaluateAll();
           capture("goal_award_popup");
+          // (an award's popup is pause=0: the game goes on under it, and it
+          // closes itself 10 s later - loadScenarioPopup 0x5a1b15 with
+          // dialogShowStyle 0x4ff63c, modal 0; measured 11-29, Surf and Turf)
+          {
+            const bool up = g_hud->dialogOpen(), holds = g_hud->dialogHolds();
+            SDL_Delay(Original::uiNoticeTimeoutMs + 100);
+            g_hud->handleInputs(none);
+            const bool after = g_hud->dialogOpen();
+            const std::string said = g_hud->dialogMessage();
+            check(("award popup: the game goes on under it, gone after 10 s (up " + std::to_string(up) + " holds " +
+                   std::to_string(holds) + " after " + std::to_string(after) + " '" + said.substr(0, 40) + "')").c_str(),
+                  up && !holds && !after);
+          }
           for (int k = 0; k < 4; k++)
             g_hud->closeTopmost();
           g_hud->showPanel(14, "");
@@ -14271,7 +14396,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     Guests &gs = g_world->getGuests();
     const auto *meter = dynamic_cast<UiStatusImage *>(g_hud->getElementById(1013));
     gs.clear();
-    SDL_Delay(4100);
+    // (the rating's next round asked for at once: it comes every 4 s of the
+    // game's own time, which a check standing still doesn't pass)
+    g_rateNow = true;
     worldInputs(renderer, rm, none);
     const int empty = meter ? meter->getValue() : -1;
     const bool noEntrance = !gs.hasEntrance();
@@ -14279,7 +14406,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       gs.setEntrance(40, 40);
     for (int k = 0; k < 3; k++)
       gs.admit(0);
-    SDL_Delay(4100);
+    g_rateNow = true;
     worldInputs(renderer, rm, none);
     const Guests::Census c = gs.census();
     const int shown = meter ? meter->getValue() : -1;

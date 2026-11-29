@@ -4128,6 +4128,17 @@ void UiGameScreen::popup(const ScenarioPopup &spec) {
       e->setHidden(true);
   if (UiButton *ok = dynamic_cast<UiButton *>(d->getElementById(base + 12)))
     ok->onClick = [this] { this->dialog.submit = true; };
+  // Not modal (pause=0 - the freeform awards, unlocks and milestones, some
+  // scenarios'): loadScenarioPopup 0x5a1b15 shows it with dialogShowStyle
+  // 0x4ff63c, modal 0 - the game goes on under it and it closes itself 10 s
+  // later, as an escape alert (alert() above). measured 11-29, the Lab's
+  // Play original, Surf and Turf Zoo: the Blue Ribbon Award up 2-7 s after
+  // the guests reached 95, gone by 11 s, the cash rising under it; ours held
+  // the game till OK
+  if (!spec.modal) {
+    this->dialog.held = false;
+    this->dialog.closeAt = SDL_GetTicks() + Original::uiNoticeTimeoutMs;
+  }
 }
 
 int UiGameScreen::listSelection(int id) {

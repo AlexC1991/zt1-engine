@@ -242,6 +242,9 @@ public:
   int typeIndex(const std::string &key) const;
   const Piece *at(const Edge &e) const;
   const std::map<Edge, Piece> &pieces() const { return this->edges; }
+  // The pieces standing behind another on the same edge (wallBehind): the
+  // original keeps both as entities, so both count where it counts fences
+  const std::map<Edge, Piece> &piecesBehind() const { return this->wallBehind; }
 
   // Where fence can go: inside the main zoo wall (the original: "Zoo
   // objects can only be placed inside the main zoo wall"), not on water.

@@ -229,6 +229,7 @@ public:
   struct ScenarioPopup {
     int layout = 45200;
     std::string background, icon, image1, image2, text;
+    bool modal = true; // (pause=1 or modal=1: the game held till it's read)
   };
   void popup(const ScenarioPopup &spec);
   // A list's picked row as the tutorials' rule 11 reads it (zoo.exe 0x61bb06:

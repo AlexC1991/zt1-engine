@@ -514,6 +514,17 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         if (const MapTile *t = map.getTile(tx, ty))
           SDL_Log("[LiveScene]   tile %d,%d height %d corners %d/%d/%d/%d path %d", tx, ty, t->height, t->cornerHeight[0],
                   t->cornerHeight[1], t->cornerHeight[2], t->cornerHeight[3], static_cast<int>(map.isPath(tx, ty)));
+    } else if (cmd == "guesthappy") {
+      // (guesthappy <v>: every guest in the zoo at that happiness - a test
+      // save with the guests' goal met)
+      float v = 0;
+      words >> v;
+      std::vector<int> ids;
+      for (const Guests::Guest &g : guests.guests())
+        ids.push_back(g.id);
+      for (int id : ids)
+        if (Guests::Guest *g = guests.guest(id))
+          g->happiness = v;
     } else if (cmd == "happy") {
       // (happy: the guests' and animals' average happiness, the guests at
       // -100, afraid and fleeing - the original's memAvg of +0x2a8)

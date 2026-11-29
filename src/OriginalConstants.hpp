@@ -73,6 +73,10 @@ inline constexpr size_t graphMonths = 12;
 // A Restroom's type (its cNameID): rubbled, it leaves bathrubl (ZTBuilding::
 // toRubble 0x611bd6: cmp 0x1f48)
 inline constexpr int restroomNameId = 8008;
+// A scenery or building type with no cHabitat (sceneryTypeLoad 0x4ba5b0:
+// +0x10c set to 0x24c2 before the key is read at 0x4ba706) - Non-habitat,
+// which an animal's cSuitableObjects rates like any other key
+inline constexpr int sceneryDefaultHabitat = 9410;
 // Rubble's sell value (ZTRubble's class slot 0x120, 0x615a89): the type it
 // was made from (its cNameID, +0x15c) - that type's cost (type slot 0xa4)
 // times 0.5 (0x635420); 0 that way gives 0.1 (0x63553c); no such type 1

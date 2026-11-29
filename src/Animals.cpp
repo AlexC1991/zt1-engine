@@ -4197,7 +4197,11 @@ const Animals::ObjectInfo &Animals::infoOf(const std::string &file) const {
       const std::string ints = "characteristics/integers";
       o.nameId = ai->getInt(ints, "cnameid", 0);
       o.rubbleable = ai->getInt(ints, "crubbleable", 1) != 0;
-      o.habitat = ai->getInt(ints, "chabitat", 0);
+      // (none given: Non-habitat, as the original's loader leaves it -
+      // measured 11-29, the Lab's Play original, Shark World: a lion yard
+      // with only lionrck3 (+25, no cHabitat; the lion's Non-habitat -15)
+      // rated objects 4.96, its 20 slot visits at 10 points; ours 12.48)
+      o.habitat = ai->getInt(ints, "chabitat", Original::sceneryDefaultHabitat);
       o.fx = std::max(1, ai->getInt(ints, "cfootprintx", 1));
       o.fy = std::max(1, ai->getInt(ints, "cfootprinty", 1));
       o.foliage = ai->getInt(ints, "cfoliage", 0) != 0;
@@ -5199,6 +5203,16 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     m.pending = 0;
     ZT_STEP("0x4378df", "Happiness takes what the last checks found", {"happiness", was, m.happiness},
             {"pending", add, 0});
+  }
+  // In its crate (+0x394): animalUpdate 0x437620 goes no further than its
+  // crate check (0x4377fc, Animals::update's boxed branch) and egg tick -
+  // at 0x43766e it returns, before every check below: no hunger, health,
+  // company, exhibit or captivity. Measured 11-29, the Lab's Play original,
+  // Shark World: donated hammerheads and lions crated by the gate kept
+  // happy 75 and 90, hunger 0, for two months; ours' got hungry and angry
+  if (m.boxed) {
+    ZT_STEP("0x43766e", "In its crate: no checks");
+    return;
   }
   if (--m.habitatCheck < 0) {
     m.habitatCheck = kHabitatCheck - 1;
