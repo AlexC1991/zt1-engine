@@ -443,9 +443,11 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         if (g.x > -999)
           gSum += g.happiness, gN++;
       for (const Animals::Member &m : animals.members()) {
-        SDL_Log("[LiveScene] animal %d %s at %.2f,%.2f anim %s happy %d hunger %d health %d exhibit %d%s", m.id,
+        SDL_Log("[LiveScene] animal %d %s at %.2f,%.2f anim %s happy %d hunger %d health %d exhibit %d%s speed %.3f "
+                "move %s set %s", m.id,
                 m.name.c_str(), m.x, m.y, m.anim.c_str(), static_cast<int>(std::lround(m.happiness)),
-                static_cast<int>(m.hunger), static_cast<int>(m.health), m.exhibit, m.escaped ? " escaped" : "");
+                static_cast<int>(m.hunger), static_cast<int>(m.health), m.exhibit, m.escaped ? " escaped" : "",
+                m.speed, m.moveAnim.c_str(), m.stack.empty() ? "-" : m.stack.back().first.c_str());
         aSum += m.happiness;
       }
       for (const Fences::Exhibit &e : fences.exhibits())
