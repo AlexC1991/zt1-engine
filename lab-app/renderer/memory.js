@@ -436,7 +436,9 @@ Object.assign(ACTIONS, {
     // confirmm.lyt OK at 836,448), and the zoo counted only once its clock
     // runs, so a refused save still fails)
     for (let k = 0; k < 16 && open && open.error && /no zoo runs/.test(open.error); k++) {
-      await ACTIONS.playSteps('click 836 448; wait 1500');
+      // (confirm.lyt's OK at 528,352, confirmm's at 836,448 - the birth
+      // donations come on confirm, the freeform donations on confirmm)
+      await ACTIONS.playSteps(k % 2 ? 'click 528 352; wait 1500' : 'click 836 448; wait 1500');
       const a = await liveRead();
       await sleep(1500);
       const b = await liveRead();

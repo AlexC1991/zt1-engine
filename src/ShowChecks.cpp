@@ -910,10 +910,13 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
   world.setObjectTool("scenery/foliage/britstar.ai",125,0);
   int px,py;world.pointToWindow(20.5f,20.5f,0,px,py);
   const size_t before=objects.objects().size();world.mouseMove(px,py);world.mouseDown(px,py);
-  check("marine foliage cannot be bought on dry land",objects.objects().size()==before);
+  // (britstar has cDeadOnLand: it goes down on dry land and shows dead there,
+  // as kelp does - World::objectFit, measured 11-25 in the Lab's Play
+  // original, Marine Mania tutorial)
+  check("marine foliage with cDeadOnLand can be bought on dry land",objects.objects().size()==before+1);
   world.pointToWindow(32.5f,28.5f,f.exhibit(home)->floorHeight,px,py);
   world.mouseMove(px,py);world.mouseDown(px,py);
-  check("marine foliage can be bought on a filled tank floor",objects.objects().size()==before+1);
+  check("marine foliage can be bought on a filled tank floor",objects.objects().size()==before+2);
   world.setObjectTool("",0,0);
   const int star=objects.last()->id;
   bool pickedAll=true,removedOnlyObject=true;
