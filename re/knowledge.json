@@ -49571,6 +49571,16 @@
    "by": "Claude",
    "on": "2026-11-30",
    "what": "Note at 0x435e57: Correction 2026-11-30: runner +0x34 (and the command name at +0x0c) is the NEXT line, already read, not the one playing. In crowd.zoo's zebras, bIdle1's 24 s fPlayTime(lie_idle,24) showed in 0.7% of samples and the line after it, fPlayReverse(lie_down), in 9.9%; bHappy3's fPlayTime(eat,10) the same against its next line fPlayReverse(head_ground) at 25%. The line playing is the one before +0x34 in the set (the last line when the set is about to end)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "what": "Note at 0x440b92: fPlay: a fresh line (+0xf9) queues its animations (0x42296d, the queue at +0x8c..+0xa8) and sets +0xf8; later updates count the line done when the queue is empty (+0x9c == +0x8c) or nothing is current (0x411fed) - so a line is done when its animation STARTS. The first fPlay of a set is done the next update; the set ends as its last animation starts. Measured 11-30 (Lab Play, mix.zoo, unit +0x48 = the line played): bEat's first fPlay(stand) 0.17 s, the rest ~4.4 s each (#394)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "what": "Field ZTUnit+0x48 = the behaviour line being played (text; its command name at +0x20)"
   }
  ],
  "notes": {
@@ -52323,6 +52333,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x440b92": {
+   "by": "Claude",
+   "on": "2026-11-30",
+   "text": "fPlay: a fresh line (+0xf9) queues its animations (0x42296d, the queue at +0x8c..+0xa8) and sets +0xf8; later updates count the line done when the queue is empty (+0x9c == +0x8c) or nothing is current (0x411fed) - so a line is done when its animation STARTS. The first fPlay of a set is done the next update; the set ends as its last animation starts. Measured 11-30 (Lab Play, mix.zoo, unit +0x48 = the line played): bEat's first fPlay(stand) 0.17 s, the rest ~4.4 s each (#394)"
   },
   "0x440c3c": {
    "by": "Claude",
@@ -182754,6 +182769,13 @@
   },
   "ZTUnit": {
    "fields": {
+    "0x048": {
+     "by": "Claude",
+     "confidence": "likely",
+     "name": "the behaviour line being played (text; its command name at +0x20)",
+     "summary": "",
+     "type": "int"
+    },
     "0x13f": {
      "by": "Claude",
      "confidence": "likely",
