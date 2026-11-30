@@ -6095,7 +6095,11 @@ void Animals::leaveShelter(Member &m) {
         const ObjectInfo &info = infoOf(PlacedObjects::fileOf(o));
         m.pending += m.baby ? info.childChange : info.adultChange;
         m.hunger = std::clamp(m.hunger + info.hungerChange, 0.0f, 100.0f);
-        m.energy = std::max(0.0f, m.energy + info.energyChange);
+        // (energy kept within the type's limits as 0x4378df adds it: over
+        // +0x248 (cMaxEnergy) cut to it, 0x440b87. measured 11-30, the Lab's
+        // Play original, mix.zoo: its elephants never over 100; ours, out of
+        // the elephant house (cEnergyChange 25), at 120)
+        m.energy = std::clamp(m.energy + info.energyChange, 0.0f, static_cast<float>(this->typeList[m.type].maxEnergy));
       }
   m.building = -1;
   m.restSlot = -1;
