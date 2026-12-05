@@ -49581,6 +49581,11 @@
    "by": "Claude",
    "on": "2026-11-30",
    "what": "Field ZTUnit+0x48 = the behaviour line being played (text; its command name at +0x20)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-05",
+   "what": "Note at 0x59e2bd: A show's readiness: its key looked up in the show manager's map at 0x639008+0x34 (VC6 tree: key +0x10, value +0x14, children +8/+0xc); ready when the value's list +0x10 is non-empty - the show's tricks (class table 0x6322b0, name at +0x10, e.g. TrickFinswim). Read live 12-05, show2.zoo (#392)"
   }
  ],
  "notes": {
@@ -56258,6 +56263,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x59e2bd": {
+   "by": "Claude",
+   "on": "2026-12-05",
+   "text": "A show's readiness: its key looked up in the show manager's map at 0x639008+0x34 (VC6 tree: key +0x10, value +0x14, children +8/+0xc); ready when the value's list +0x10 is non-empty - the show's tricks (class table 0x6322b0, name at +0x10, e.g. TrickFinswim). Read live 12-05, show2.zoo (#392)"
   },
   "0x59e9a3": {
    "by": "Claude",
