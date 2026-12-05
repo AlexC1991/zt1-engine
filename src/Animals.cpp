@@ -4836,7 +4836,7 @@ const Animals::Rating *Animals::rating(const Member &m, const WorldMap &map, con
 // edge crossed - ours: the one edge's piece, Fences::breakPiece) and
 // animalSetFlag3a3 0x4409f8 (+0x3a3 and the list at 0x638fb0, read in outline)
 // habitatPickFreeTile 0x4e73e8 (animalCheckReproduction puts a newborn on a random
-// free tile of its exhibit, up to 10 tries - ours: beside the mother, issue 328);
+// free tile of its exhibit, up to 10 tries - Animals::lifeEvents' births);
 // animalWillPerformTrick 0x5a70c1 / animalSkipTrickHappiness 0x5a7096 /
 // animalSkipTrickChance 0x5a70f4 (the skipped trick roll, ours in Shows.cpp);
 // animalKeepsMoving 0x437426, unitWalkAboutSlot 0x602a77, animalAddedToWorld
@@ -5887,6 +5887,43 @@ void Animals::lifeEvents(const WorldMap &map, const Fences &fences) {
     // of what she was doing - asleep, in a shelter, hunting - comes with it)
     float bx = mum->x + 0.3f, by = mum->y;
     const bool egg = t.laysEggs && eggSpot(*mum, bx, by);
+    // A live young one on a random free tile of its exhibit (zoo.exe
+    // animalCheckReproduction 0x43103b -> 0x47f18c: habitatPickFreeTile
+    // 0x4e73e8 up to 10 times, the young put at the tile's middle,
+    // tileToPoint + 0x20/0x20; habitatFreeTiles 0x4e74dc: no scenery in
+    // its quarter slots, no unit on it, ground it can stand on (slot
+    // 0x164) and a way there, 0x4e7dde). None: no young one - the 10th
+    // miss deletes it (0x47f436). Ours: one of them at random, the ones
+    // with no route passed over, as the list leaves them out)
+    if (!t.laysEggs) {
+      const Fences::Exhibit *home = fences.exhibit(mum->exhibit);
+      std::vector<std::pair<int, int>> free;
+      if (home)
+        for (auto [x, y] : home->tiles) {
+          if (!standable(x, y, t, mum->exhibit, map, fences))
+            continue;
+          bool taken = false;
+          for (const Member &o : this->list)
+            taken = taken || (static_cast<int>(std::floor(o.x)) == x && static_cast<int>(std::floor(o.y)) == y);
+          if (!taken)
+            free.push_back({x, y});
+        }
+      std::shuffle(free.begin(), free.end(), this->rng);
+      bool placed = false;
+      std::vector<std::pair<int, int>> route;
+      for (auto [x, y] : free)
+        if (testRoute(mumId, x, y, map, fences, route)) {
+          bx = x + 0.5f, by = y + 0.5f;
+          placed = true;
+          break;
+        }
+      if (!placed) {
+        ZT_STEP("0x47f436", "No free tile for the young one: none born", {"free tiles", static_cast<double>(free.size())});
+        continue;
+      }
+      ZT_STEP("0x4e73e8", "The young one on a random free tile", {"x", bx}, {"y", by},
+              {"free tiles", static_cast<double>(free.size())});
+    }
     const bool female = std::uniform_int_distribution<int>(0, 1)(this->rng) == 1;
     const int id = this->adopt(kind, female, bx, by, map, fences, true);
     Member *b = this->member(id);

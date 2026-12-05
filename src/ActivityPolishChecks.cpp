@@ -1857,6 +1857,30 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         zt.drinkWaterChance=keepDrink;tile->terrainType=was;
       } else check("water tile for the drinking fixture",false);
       a.clear();
+      // A young one's spot (zoo.exe 0x47f18c: habitatPickFreeTile 0x4e73e8,
+      // a random free tile of the exhibit, the young at its middle): five
+      // births to the same mother - each in her exhibit at a tile's middle,
+      // none on a tile an animal stands on, not all on one tile
+      {
+        const int mum=a.adopt(zebra,true,30.5f,32.5f,map,f,true);
+        const int home=a.member(mum)?a.member(mum)->exhibit:-1;
+        bool inHome=home>=0,middles=true,apart=true;std::set<std::pair<int,int>> spots;
+        for(int k=0;k<5;++k){
+          std::set<std::pair<int,int>> standing;
+          for(const auto &o:a.members())standing.insert({int(std::floor(o.x)),int(std::floor(o.y))});
+          const size_t was=a.members().size();
+          a.births.push_back({mum,-1,zebra});a.lifeEvents(map,f);
+          if(a.members().size()!=was+1){inHome=false;break;}
+          const Animals::Member &b=a.members().back();
+          inHome=inHome&&b.exhibit==home&&b.baby;
+          middles=middles&&std::fabs(b.x-std::floor(b.x)-0.5f)<0.01f&&std::fabs(b.y-std::floor(b.y)-0.5f)<0.01f;
+          apart=apart&&!standing.count({int(std::floor(b.x)),int(std::floor(b.y))});
+          spots.insert({int(std::floor(b.x)),int(std::floor(b.y))});
+        }
+        check("a young zebra is born on a random free tile of its mother's exhibit, at its middle (0x4e73e8): "+
+              std::to_string(spots.size())+" spots for 5",inHome&&middles&&apart&&spots.size()>1);
+        a.clear();
+      }
     }
   }
   {
