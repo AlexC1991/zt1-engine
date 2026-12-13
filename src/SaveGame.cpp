@@ -2397,19 +2397,25 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
     i.get(br.currentCategory);
     i.get(br.currentProgram);
     uint32_t nc = i.raw<uint32_t>();
+    // (ours: a zoo saved before a scenario had its own research tree kept
+    // the whole game's - its categories don't line up with the tree now, so
+    // its research is read past and starts afresh)
+    const bool sameTree = nc == br.categories.size();
     for (uint32_t c = 0; c < nc && !i.bad; c++) {
       const bool enabled = version >= 12 ? i.raw<bool>() : true;
-      if (c < br.enabled.size()) br.enabled[c] = enabled;
+      if (sameTree && c < br.enabled.size()) br.enabled[c] = enabled;
       uint32_t np = i.raw<uint32_t>();
       for (uint32_t p = 0; p < np && !i.bad; p++) {
         float progress = version >= 3 ? i.raw<float>() : static_cast<float>(i.raw<int>());
         bool done = i.raw<bool>();
-        if (c < br.categories.size() && p < br.categories[c].programs.size()) {
+        if (sameTree && c < br.categories.size() && p < br.categories[c].programs.size()) {
           br.categories[c].programs[p].progress = progress;
           br.categories[c].programs[p].done = done;
         }
       }
     }
+    if (!sameTree && k < branches.size())
+      Research::get().pick(br);
   }
   if (!getWorld(&i, world, version))
     return false;

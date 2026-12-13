@@ -15,7 +15,10 @@ class ResourceManager;
 // research/brancon.cfg). A freeform zoo also has the expansions' (Dinosaur
 // Digs researd.cfg, Marine Mania researe.cfg): their branches' categories
 // follow the base game's in the branch of the same name (measured: 13
-// research and 9 conservation categories). A branch file's [branch] has
+// research and 9 conservation categories). A game's tree is the one its
+// script's [start] research= names (loadTree): a few scenarios have their
+// own (Save the Marine Animals resscn32.cfg, Breeding the T. rex
+// restrex.cfg...). A branch file's [branch] has
 // its name, its categories (category=research/catexN.cfg, in order), its
 // funding levels (funding=none/min/normal/max, each a section: name =
 // the "%s normal" string, cost = dollars, work = progress a day). A category file's
@@ -91,6 +94,12 @@ public:
 
   // Reads research.cfg and its files once (later calls do nothing)
   void load(ResourceManager *resource_manager, bool force = false);
+  // The tree a game's script names in its [start] research= entries (zoo.exe
+  // applyStartSettings 0x58ed1f), read again only when they differ from the
+  // tree held; its programs are then picked afresh (restart() to clear them)
+  void loadTree(ResourceManager *resource_manager, const std::vector<std::string> &entries);
+  // The entries the tree held was read from
+  std::vector<std::string> tree;
 
   std::vector<ResearchBranch> &branches() { return this->list; }
   ResearchBranch *branch(int index) {
@@ -152,6 +161,7 @@ public:
 private:
   std::vector<ResearchBranch> list;
   bool loaded = false;
+  void build(ResourceManager *resource_manager, const std::vector<std::string> &entries);
   bool canResearch(const ResearchProgram &program) const;
 };
 

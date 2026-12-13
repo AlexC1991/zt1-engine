@@ -22,13 +22,39 @@ static std::mt19937 &rng() {
   return generator;
 }
 
-void Research::load(ResourceManager *rm, bool force) {
+static std::mutex &loadingLock() {
   static std::mutex loading; // see ItemCatalog::load
-  std::lock_guard<std::mutex> lock(loading);
+  return loading;
+}
+
+void Research::load(ResourceManager *rm, bool force) {
+  std::lock_guard<std::mutex> lock(loadingLock());
   if (force) { this->list.clear(); this->loaded = false; }
   if (this->loaded)
     return;
   this->loaded = true;
+  this->build(rm, {"research.cfg"});
+}
+
+void Research::loadTree(ResourceManager *rm, const std::vector<std::string> &entries) {
+  this->load(rm); // (the menu's preload finished first)
+  std::lock_guard<std::mutex> lock(loadingLock());
+  if (entries == this->tree)
+    return;
+  this->list.clear();
+  this->build(rm, entries);
+}
+
+// The tree from [start] research= entries (zoo.exe applyStartSettings
+// 0x58ed1f): the tree emptied (0x5b0cb4), then each entry split at its last
+// '.' and every resource starting with up to the first 6 letters before it
+// and ending with the part after (min(dot, 6) at 0x58ef3e; 0x4b41f2 walks
+// the matches in order) read for its [branches] branch= files (0x59064e) -
+// so research.cfg brings researd.cfg and researe.cfg, respanda.cfg
+// respandd.cfg, and resnoa.cfg resnoa2.cfg; a branch named as one already
+// read adds its categories to it
+void Research::build(ResourceManager *rm, const std::vector<std::string> &entries) {
+  this->tree = entries;
   ItemCatalog::get().load(rm);
 
   auto text = [rm](IniReader *ini, const std::string &section,
@@ -37,18 +63,26 @@ void Research::load(ResourceManager *rm, bool force) {
     return id ? rm->getString(id) : std::string();
   };
 
-  // Each branch file, and which pack's research config listed it
-  std::vector<std::pair<std::string, int>> branchFiles;
-  const char *configs[] = {"research.cfg", "researd.cfg", "researe.cfg"};
-  for (int pack = 0; pack < 3; pack++) {
-    IniReader *root = rm->getIniReader(configs[pack]);
-    if (!root)
+  std::vector<std::string> branchFiles;
+  for (std::string entry : entries) {
+    std::transform(entry.begin(), entry.end(), entry.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    entry.erase(0, entry.find_first_not_of(" \t"));
+    entry.erase(entry.find_last_not_of(" \t") + 1);
+    const size_t dot = entry.rfind('.');
+    if (dot == std::string::npos || dot + 1 >= entry.size())
       continue;
-    for (const std::string &f : root->getList("branches", "branch"))
-      branchFiles.push_back({f, pack});
-    delete root;
+    std::vector<std::string> roots = rm->listResources(entry.substr(0, std::min<size_t>(dot, 6)), entry.substr(dot));
+    std::sort(roots.begin(), roots.end());
+    for (const std::string &file : roots) {
+      IniReader *root = rm->getIniReader(file);
+      if (!root)
+        continue;
+      for (const std::string &f : root->getList("branches", "branch"))
+        branchFiles.push_back(f);
+      delete root;
+    }
   }
-  for (const auto &[branchFile, pack] : branchFiles) {
+  for (const std::string &branchFile : branchFiles) {
     IniReader *b = rm->getIniReader(branchFile);
     if (!b)
       continue;
@@ -71,7 +105,8 @@ void Research::load(ResourceManager *rm, bool force) {
         continue;
       ResearchCategory category;
       category.file = categoryFile;
-      category.expansion = pack;
+      // (its expansion= key: the category loader 0x590b76 reads it at 0x590c84)
+      category.expansion = c->getInt("category", "expansion", 0);
       category.name = text(c, "category", "name");
       category.nameId = c->getInt("category", "name", 0);
       category.helpId = c->getInt("category", "helpid", 0);
@@ -99,10 +134,13 @@ void Research::load(ResourceManager *rm, bool force) {
       delete c;
     }
     delete b;
-    // An expansion's branch adds its categories to the base game's
+    // An expansion's branch adds its categories to the base game's: the one
+    // of the same name ID (0x59064e: [branch] name against each held
+    // branch's +0xc - Breeding the T. rex's 23053 and 23052, neither with a
+    // text, stay two)
     ResearchBranch *same = nullptr;
     for (ResearchBranch &existing : this->list)
-      if (existing.name == branch.name)
+      if (existing.nameId == branch.nameId)
         same = &existing;
     if (same)
       same->categories.insert(same->categories.end(), branch.categories.begin(),

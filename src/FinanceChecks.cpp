@@ -17,6 +17,7 @@
 #include "ZooReader.hpp"
 #include "MemoryManager.hpp"
 #include "Research.hpp"
+#include "IniReader.hpp"
 #include "ItemCatalog.hpp"
 #include "ResourceManager.hpp"
 #include "ZooSim.hpp"
@@ -196,6 +197,44 @@ int runFinanceChecks(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
             Original::clampAdmission(22.0f) == 0.0f);
     }
     Original::loadEconomy(rm);
+  }
+
+  // A scenario's own research tree (applyStartSettings 0x58ed1f): its
+  // branches' name IDs and category counts, as the original's research
+  // manager [0x639010]+0xc held them with each scenario's save loaded
+  // (measured 12-13, the Lab's Play original)
+  {
+    Research &rs = Research::get();
+    const auto savedTree = rs.tree;
+    const auto savedBranches = rs.branches();
+    struct Want { const char *script; std::vector<std::pair<int, size_t>> branches; };
+    const Want wants[] = {
+        {"freeform/unlock02.scn", {}},
+        {"scenario/scn32/scn32.scn", {{23054, 7}, {23051, 4}}},
+        {"scenario/scn26/scn26.scn", {{23053, 7}, {23052, 6}}},
+        {"scenario/scn09/scn09.scn", {{23050, 8}, {23051, 6}}},
+        {"scenario/scn40/scn40.scn", {{23050, 7}, {23051, 4}}},
+    };
+    for (const Want &w : wants) {
+      std::vector<std::string> entries = {"research.cfg"};
+      if (IniReader *ini = rm->getIniReader(w.script)) {
+        if (std::vector<std::string> named = ini->getList("start", "research"); !named.empty())
+          entries = named;
+        delete ini;
+      }
+      rs.loadTree(rm, entries);
+      std::vector<std::pair<int, size_t>> got;
+      std::string text;
+      for (const ResearchBranch &b : rs.branches()) {
+        got.push_back({b.nameId, b.categories.size()});
+        text += " " + std::to_string(b.nameId) + ":" + std::to_string(b.categories.size());
+      }
+      // (a script with no tree of its own: the game's, 13 and 9)
+      const auto want = w.branches.empty() ? std::vector<std::pair<int, size_t>>{{23050, 13}, {23051, 9}} : w.branches;
+      check(std::string("research tree of ") + w.script + ":" + text, got == want);
+    }
+    rs.loadTree(rm, savedTree);
+    rs.branches() = savedBranches;
   }
 
   // Research: the research branch at its most

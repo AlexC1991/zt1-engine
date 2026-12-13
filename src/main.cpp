@@ -4396,10 +4396,29 @@ static void setRenameHooks(ResourceManager *rm) {
       RenameCheats::usedNames().insert(name);
 }
 
+// A game's research tree: the files its script's [start] research= entries
+// name (zoo.exe applyStartSettings 0x58ed1f, on a new scenario, a new
+// freeform zoo and a loaded one). ours: a script naming none (a mod's) keeps
+// the game's own, research.cfg
+static void loadStartResearch(ResourceManager *rm, const std::string &script) {
+  std::vector<std::string> entries;
+  if (script.size() >= 4 && SDL_strcasecmp(script.c_str() + script.size() - 4, ".scn") == 0)
+    if (IniReader *ini = rm->getIniReader(script)) {
+      entries = ini->getList("start", "research");
+      delete ini;
+    }
+  if (entries.empty())
+    entries = {"research.cfg"};
+  Research::get().loadTree(rm, entries);
+}
+
 // A map's goals, started as it is
 static void startGoals(ResourceManager *rm, const std::string &mapPath, bool resume = false) {
   SaveGame::goals = &g_goals;
   setupGoals(rm);
+  // (a loaded zoo's tree was read before its research was)
+  if (!resume)
+    loadStartResearch(rm, mapPath);
   Research::get().restart();
   resetResearchEffects();
   g_rateNow = true; // (zoo.exe worldAfterLoad 0x4534e6: rated at once)
@@ -4585,7 +4604,6 @@ static bool gameLoad(ResourceManager *rm, const std::string &given = "") {
   loadedStage("interface ready");
   ZooSim savedBooks; savedBooks.start(g_currentStartingCash, 37);
   Goals savedGoals;
-  if (started) Research::get().restart();
   // The goals' script: the map's own; for a map that is an original saved
   // zoo, the script its scenario block names (gameMgrLoad 0x5948c6)
   std::string goalsPath = scenario ? mapPath.substr(9) : mapPath;
@@ -4595,6 +4613,12 @@ static bool gameLoad(ResourceManager *rm, const std::string &given = "") {
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     if (ext != ".scn" && !scenarioScript.empty() && rm->hasResource(scenarioScript))
       goalsPath = scenarioScript;
+  }
+  // (its research tree, the one its script names, before its research is read)
+  const auto treeBefore = Research::get().tree;
+  if (started) {
+    loadStartResearch(rm, goalsPath);
+    Research::get().restart();
   }
   savedGoals.load(rm, goalsPath);
   SaveGame::goals = &savedGoals;
@@ -4609,6 +4633,7 @@ static bool gameLoad(ResourceManager *rm, const std::string &given = "") {
   }
   if (!ok) {
     Research::get().branches() = researchBefore;
+    Research::get().tree = treeBefore;
     Research::get().tickClock = tickBefore;
     g_ZoomLevel = zoomBefore;
     std::string message = !started || SaveGame::lastError().empty()
