@@ -19457,12 +19457,26 @@
    "provisional": true,
    "summary": "An animal house's programs, cheapest first"
   },
+  "0x59064e": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "researchRootLoad",
+   "provisional": false,
+   "summary": "One research root file: each [branches] branch= file, merged into the held branch of the same [branch] name ID (branch +0xc) or added new (0x54 bytes)"
+  },
   "0x590832": {
    "by": "Claude",
    "confidence": "sure",
    "name": "researchBranchLoad",
    "provisional": false,
    "summary": "Reads a research branch file: [branch] name, desc, icon, noprogicon, its categories, then each funding= level's name (int), cost and work (floats) into 12-byte levels at +0x48..+0x4c, as written - no scaling"
+  },
+  "0x590b76": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "researchCategoryLoad",
+   "provisional": false,
+   "summary": "A research category file: its name, help id, expansion= (read at 0x590c84) and programs"
   },
   "0x590e00": {
    "by": "Lab loader mapper",
@@ -23349,10 +23363,10 @@
    "summary": "ZTShowMgr, the show settings: showsLoad/the show section of worldSave (0x479fa4), the show score thresholds +0x14/+0x18/+0x1c"
   },
   "0x639010": {
-   "by": "batty251",
+   "by": "Claude",
    "kind": "other",
    "name": "researchMgr",
-   "summary": "ZTResearchMgr (made by 0x51e103 with that name): worldLoad's research section (its slot 0xc), worldSave's (slot 8)"
+   "summary": "The research manager: branches vector +0xc..+0x10; a branch's categories vector at +0x38"
   },
   "0x639020": {
    "by": "Claude",
@@ -49586,6 +49600,46 @@
    "by": "Claude",
    "on": "2026-12-05",
    "what": "Note at 0x59e2bd: A show's readiness: its key looked up in the show manager's map at 0x639008+0x34 (VC6 tree: key +0x10, value +0x14, children +8/+0xc); ready when the value's list +0x10 is non-empty - the show's tricks (class table 0x6322b0, name at +0x10, e.g. TrickFinswim). Read live 12-05, show2.zoo (#392)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Note at 0x58ed1f: [start] research= entries: split at the last '.', the prefix cut to min(dot, 6) letters (cmp edi,6 at 0x58ef3e), every resource starting with it and ending with the suffix loaded as a research root (0x59064e) - research.cfg brings researd/researe, respanda respandd, resnoa resnoa2. The tree is emptied first (0x5b0cb4 on the manager [0x639010]: branches +0xc..+0x10). Ported in Research::loadTree."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Named 0x59064e researchRootLoad"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Named 0x590b76 researchCategoryLoad"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Global 0x639010 = researchMgr"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Field ZTGameMgr+0x06c = animalHappiness"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Field ZTGameMgr+0x070 = guestHappiness"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Note at 0x41d766: Goal rule 1 (a chunk of goalRuleMeasure 0x41d665): 0 if months played (gm +0x15c + 12 x +0x160) is under arga; then by ruleb (table 0x41d7e0): 0 animals' happiness gm+0x6c, 1 guests' gm+0x70, each (x + 100) x 100 / 200; 2 the zoo rating. Measured 12-13 (Breeding the T. rex, a December save): a donation's crates arriving at the check don't count until the terms next run"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "what": "Note at 0x41d766: Goal rule 1, the rest of the table 0x41d7e0 (ecx = game manager +0x10): 3 guests gm+0x54 (0x41dccf), 4 animals gm+0x30 (0x41dcda), 5 sick gm+0x34 (0x40756e), 6 kinds in exhibits gm+0x38 (0x41dcc9) - all the rating pass's cached counts, not counted afresh; 7 cash, the float at gm+0xc chopped (0x41d835); 8 the length of the list at 0x638fb0 (0x41d7a8); 9 the admission price (0x41d7c4); 10 0x412c63 (0x41d7d1); 11 the awards (0x6390f8 - 0x6390f4) / 4 (0x41ddc3). Read 12-13."
   }
  ],
  "notes": {
@@ -51183,6 +51237,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "Goal rule 15 (case 0xf, 0x59ef30): shows' books summed over the show map at +0x28 of 0x639008: ruleb 0 +0x98, 1 +0x9c, 2 +0x98 - +0x8c, 3 +0x9c - +0x90, 4 +0x84 (visitors); arga >= 1 reads the show's species record (0x59edf5) instead. Rules 2/3/6 by subtype table 0x639280: m, f, p, y"
+  },
+  "0x41d766": {
+   "by": "Claude",
+   "on": "2026-12-13",
+   "text": "Goal rule 1, the rest of the table 0x41d7e0 (ecx = game manager +0x10): 3 guests gm+0x54 (0x41dccf), 4 animals gm+0x30 (0x41dcda), 5 sick gm+0x34 (0x40756e), 6 kinds in exhibits gm+0x38 (0x41dcc9) - all the rating pass's cached counts, not counted afresh; 7 cash, the float at gm+0xc chopped (0x41d835); 8 the length of the list at 0x638fb0 (0x41d7a8); 9 the admission price (0x41d7c4); 10 0x412c63 (0x41d7d1); 11 the awards (0x6390f8 - 0x6390f4) / 4 (0x41ddc3). Read 12-13."
   },
   "0x41da81": {
    "by": "Claude",
@@ -56011,8 +56070,8 @@
   },
   "0x58ed1f": {
    "by": "Claude",
-   "on": "2026-11-11",
-   "text": "Base economy.cfg is loaded, then the .scn's [start] economy= file over it (only the keys it has); loadConfig ends with setAdmissionPrice, so scn34's cMin/cMaxAdultAdmissionPrice 0 make admission free. Ported: main.cpp applyScenarioEconomy."
+   "on": "2026-12-13",
+   "text": "[start] research= entries: split at the last '.', the prefix cut to min(dot, 6) letters (cmp edi,6 at 0x58ef3e), every resource starting with it and ending with the suffix loaded as a research root (0x59064e) - research.cfg brings researd/researe, respanda respandd, resnoa resnoa2. The tree is emptied first (0x5b0cb4 on the manager [0x639010]: branches +0xc..+0x10). Ported in Research::loadTree."
   },
   "0x58f8fe": {
    "by": "Claude",
@@ -180769,17 +180828,17 @@
      "type": "bool"
     },
     "0x06c": {
-     "by": "batty251 (read ZTGameMgr::update)",
-     "confidence": "likely",
-     "name": "guestHappiness",
-     "summary": "The guests' average happiness, -100..100 (the main bar's meter)",
+     "by": "Claude",
+     "confidence": "sure",
+     "name": "animalHappiness",
+     "summary": "The animals' average happiness, -100..100, as zooRatingTerms 0x41fcc1 last worked it out; goal rule 1/0 (0x41dca4) reads it, not a fresh count",
      "type": "int"
     },
     "0x070": {
-     "by": "batty251 (read ZTGameMgr::update)",
-     "confidence": "likely",
-     "name": "animalHappiness",
-     "summary": "The animals' average happiness, -100..100 (the main bar's meter)",
+     "by": "Claude",
+     "confidence": "sure",
+     "name": "guestHappiness",
+     "summary": "The guests' average happiness, -100..100, as zooRatingTerms 0x41fcc1 last worked it out; goal rule 1/1 (0x41d810) reads it",
      "type": "int"
     },
     "0x074": {
