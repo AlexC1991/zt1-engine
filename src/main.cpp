@@ -7151,8 +7151,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         std::string met;
         for (const Goals::Goal &g : g_goals.all())
           met += g.name + "=" + std::to_string(g.state) + " ";
-        SDL_Log("[LiveScene] goals %s| dialog %d '%s'", met.c_str(), g_hud ? (int)g_hud->dialogOpen() : 0,
-                g_hud ? g_hud->dialogMessage().substr(0, 60).c_str() : "");
+        SDL_Log("[LiveScene] goals %s| time limit %d months (state %d, played %d) outcome %d | dialog %d '%s'",
+                met.c_str(), g_goals.durationMonths, g_goals.durationState, monthsPlayed(), g_goals.outcome,
+                g_hud ? (int)g_hud->dialogOpen() : 0, g_hud ? g_hud->dialogMessage().substr(0, 60).c_str() : "");
         return true;
       }
       // (ours: "dialogok" - the dialogs up answered OK / Yes, a new

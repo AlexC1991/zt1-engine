@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+#include "Research.hpp"
 #include "Animals.hpp"
 #include "Fences.hpp"
 #include "Guests.hpp"
@@ -322,8 +323,74 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         fences.drainExhibit(id);
       else if (ok)
         ok = fences.fillExhibit(id, how != "fresh");
+      for (const std::string &why : fences.takeFillRefusals())
+        SDL_Log("[LiveScene] tank %d not filled: %s", id, why.c_str());
       if (const Fences::Exhibit *e = ok ? fences.exhibit(id) : nullptr)
-        SDL_Log("[LiveScene] tank %d %s: salt %d", id, how.c_str(), static_cast<int>(e->salt));
+        SDL_Log("[LiveScene] tank %d %s: salt %d wallSub %d level %d", id, how.c_str(), static_cast<int>(e->salt),
+                e->wallSub, fences.waterLevel(*e));
+    } else if (cmd == "clear") {
+      // (ours: "clear x0 y0 x1 y1" - every object but fences whose middle
+      // is in the box taken away, as the bulldozer does)
+      int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      words >> x0 >> y0 >> x1 >> y1;
+      PlacedObjects &objs = world.objectsMutable();
+      int n = 0;
+      for (int i = static_cast<int>(objs.objects().size()) - 1; i >= 0; i--) {
+        const PlacedObjects::Object &o = objs.objects()[i];
+        if (!o.fence && o.x >= x0 && o.x < x1 + 1 && o.y >= y0 && o.y < y1 + 1) {
+          objs.remove(i);
+          n++;
+        }
+      }
+      world.reindex();
+      SDL_Log("[LiveScene] cleared %d objects", n);
+    } else if (cmd == "tiles") {
+      // (ours: "tiles x0 y0 x1 y1" - a text map of the box: ' ' outside the
+      // zoo, P a path, E an exhibit's, o an object's middle, else the
+      // tile's height (last digit; / when its corners differ))
+      int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      words >> x0 >> y0 >> x1 >> y1;
+      std::set<std::pair<int, int>> held;
+      for (const PlacedObjects::Object &o : world.getObjects().objects())
+        if (!o.fence)
+          held.insert({static_cast<int>(std::floor(o.x)), static_cast<int>(std::floor(o.y))});
+      for (int y = y0; y <= y1; y++) {
+        std::string row;
+        for (int x = x0; x <= x1; x++) {
+          const MapTile *t = map.getTile(x, y);
+          char c = '?';
+          if (!t)
+            c = '#';
+          else if (!fences.insideZoo(x, y))
+            c = ' ';
+          else if (map.isPath(x, y))
+            c = 'P';
+          else if (fences.exhibitAt(x, y) >= 0)
+            c = 'E';
+          else if (held.count({x, y}))
+            c = 'o';
+          else if (t->cornerHeight[0] != t->cornerHeight[1] || t->cornerHeight[0] != t->cornerHeight[2] ||
+                   t->cornerHeight[0] != t->cornerHeight[3])
+            c = '/';
+          else
+            c = static_cast<char>('0' + ((t->height % 10) + 10) % 10);
+          row += c;
+        }
+        SDL_Log("[LiveScene] tiles %3d %s", y, row.c_str());
+      }
+    } else if (cmd == "wall") {
+      // (ours: "wall x y units" - the tank at x, y's walls raised (or
+      // lowered) that many steps, as its wall arrows do)
+      int x = 0, y = 0, units = 0;
+      words >> x >> y >> units;
+      const int id = fences.exhibitAt(x, y);
+      ok = id >= 0;
+      if (ok)
+        fences.adjustWall(id, units);
+      for (int i = 0; ok && i < 40; i++)
+        fences.update(1.0f);
+      if (const Fences::Exhibit *e = ok ? fences.exhibit(id) : nullptr)
+        SDL_Log("[LiveScene] tank %d walls: wallSub %d", id, e->wallSub);
     } else if (cmd == "filter") {
       // (filter <file> x y: a tank filter, its top-left tile there)
       std::string file;
@@ -553,6 +620,30 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       for (int id : ids)
         if (Guests::Guest *g = guests.guest(id))
           g->happiness = v;
+    } else if (cmd == "researchdone") {
+      // (researchdone <name id>: that research program finished - ours, a
+      // test's shortcut past the months of funding it takes)
+      int nameId = 0;
+      words >> nameId;
+      ok = false;
+      for (ResearchBranch &b : Research::get().branches())
+        for (ResearchCategory &c : b.categories)
+          for (ResearchProgram &p : c.programs)
+            if (p.nameId == nameId) {
+              p.progress = p.cost;
+              p.done = ok = true;
+            }
+    } else if (cmd == "animalhappy") {
+      // (animalhappy <v>: every animal at that happiness - the original's
+      // memPoke of each animal's +0x2a8, to hold a happiness goal met)
+      float v = 0;
+      words >> v;
+      std::vector<int> ids;
+      for (const Animals::Member &m : animals.members())
+        ids.push_back(m.id);
+      for (int id : ids)
+        if (Animals::Member *m = animals.member(id))
+          m->happiness = v;
     } else if (cmd == "happy") {
       // (happy: the guests' and animals' average happiness, the guests at
       // -100, afraid and fleeing - the original's memAvg of +0x2a8)
