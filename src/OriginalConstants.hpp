@@ -23,6 +23,14 @@ inline constexpr float sellFactor = 0.8f;
 // tile and no more than this many pixels from the press (zoo.exe
 // bulldozeMouse 0x509071, at 0x4ec0cb: cmp 0x10, jg)
 inline constexpr int bulldozeClickPixels = 16;
+// Construction's terraform Modification Cost is coloured by the cost it's
+// given (zoo.exe 0x4d9cae, colour set on 3305 at 0x4d9ce5): over 0 (one the
+// zoo can pay) green, 0 gold, under 0 (more than the zoo has) red - the
+// colours its static initialisers set (0x557ccf 0x63ba04, 0x557cf7
+// 0x63baf8, 0x557d23 0x643604)
+inline constexpr uint8_t terraformCostGreen[3] = {0x53, 0xdb, 0x53};
+inline constexpr uint8_t terraformCostGold[3] = {0xff, 0xd4, 0x3c};
+inline constexpr uint8_t terraformCostRed[3] = {0xba, 0x45, 0x21};
 // Zoo Status, while open, is redone every 10000 ms (zoo.exe 0x401644:
 // 0x643670 = the time + 10000)
 inline constexpr uint64_t zooStatusRefreshMs = 10000;

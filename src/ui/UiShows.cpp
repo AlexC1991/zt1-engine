@@ -104,7 +104,7 @@ void UiGameScreen::showShow(int id, bool beside) {
     // (only a show with no species yet: one whose species is gone from its
     // home tanks keeps it and its script - not measured)
     if(!choices.empty() && s->species.empty())
-      shows->selectSpecies(id,choices.front());
+      shows->selectSpecies(id,choices.front(),true);
   }
   refreshShow();
 }
@@ -120,7 +120,7 @@ bool UiGameScreen::showSelection(UiAction a) {
   if(!shows || !showPanelLayout)return true;
   bool species=static_cast<int>(a)==71001;
   if(auto *l=dynamic_cast<UiListBox*>(showPanelLayout->getElementById(species?11196:11191))) {
-    if(species)shows->selectSpecies(shownShow,l->getSelectedData());
+    if(species)shows->selectSpecies(shownShow,l->getSelectedData(),true);
     else shows->setFrequency(shownShow,showFrequencyOf(l->getSelectedIndex()));
   }
   if(auto *e=showPanelLayout->getElementById(species?45:44))e->setHidden(true);

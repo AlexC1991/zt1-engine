@@ -24,6 +24,7 @@ inline bool mapTooltips = true;   // tool hints over the map (off: buttons only)
 inline bool hdrOutput = false;
 inline bool elevatedPaths = true; // ZT2-style walkways and stairs (off: none, as ZT1)
 inline bool pathModes = true;     // path drags bend once, Tab cycles (off: follows the mouse)
+inline bool wheelZoom = true;     // the mouse wheel zooms the map, never past a zoom button a scenario has greyed (off: it doesn't zoom, as the original - zoo.exe 0x4b072d is set only by the zoom buttons)
 inline bool hotkeys = true;       // Esc puts the bulldozer away, Ctrl+Z undoes (off: the button only; a right click puts it away either way, as the original)
 inline bool mods = true;          // mods switched on in the mods folder are loaded (off: the original's files only)
 inline bool modMenu = true;       // the main menu's Get New Zoo Tycoon Items opens the Mod Menu (off: as the original)
@@ -80,6 +81,7 @@ inline std::vector<Switch> &all() {
       {"elevatedpaths", "raised walkways and stairs, the wheel sets the height (off: none, as ZT1)", &elevatedPaths},
       {"pathmodes", "path and walkway drags bend once, Tab to cycle (off: the path follows the mouse)", &pathModes},
       {"hotkeys", "Esc puts the bulldozer away, Ctrl+Z undoes, Q / E turn an object being placed, Alt+Enter or F11 switches full screen (off: their buttons only)", &hotkeys},
+      {"wheelzoom", "the mouse wheel zooms the map in and out, as far as the zoom buttons allow - not past one a scenario has greyed (off: the wheel doesn't zoom, as the original; the zoom buttons only)", &wheelZoom},
       {"mods", "mods switched on in the mods folder are loaded over the game's files (off: the original's files only)", &mods},
       {"modmenu", "the Mod Menu - your mods on or off, their folder - from Game Options' Mods (with the original options panel: the main menu's Get New Zoo Tycoon Items) (off: none, as the original, whose download service is gone)", &modMenu},
       {"updatechecks", "an installed official build checks for updates when it starts, and asks before downloading (off: Check now still works in Game Options > Updates)", &updateChecks},

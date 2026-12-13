@@ -197,7 +197,7 @@ void UiListBox::wrapItems(SDL_Renderer* renderer) {
     int room = dx - minicon_width;
     auto width = [&](const std::string& s) {
         SDL_Texture* t = resource_manager->getStringTexture(
-            renderer, font_id, s, forecolor, font_size_id);
+            renderer, font_id, s, forecolor, font_size_id, shadowText());
         int w = 0, h = 0;
         if (t) resource_manager->getTextSize(t, &w, &h);
         return w;
@@ -390,7 +390,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             int ty = wrapped && !hasIcon ? item_y : item_y + (h - (int)item.lines.size() * line_height) / 2;
             for (const std::string& line : item.lines) {
                 SDL_Texture* t = resource_manager->getStringTexture(
-                    renderer, font_id, line, item.hasColor ? item.color : forecolor, font_size_id);
+                    renderer, font_id, line, item.hasColor ? item.color : forecolor, font_size_id, shadowText());
                 if (t && RenderSettings::drawsUiText()) {
                     int tw = 0, th = 0;
                     resource_manager->getTextSize(t, &tw, &th);
@@ -488,7 +488,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 const SDL_Color* c = fg;
                 if (item_index != selected_index && k < item.cellColors.size() && item.cellColors[k].a)
                     c = &item.cellColors[k];
-                SDL_Texture* t = resource_manager->getStringTexture(renderer, font_id, item.cells[k], *c, font_size_id);
+                SDL_Texture* t = resource_manager->getStringTexture(renderer, font_id, item.cells[k], *c, font_size_id, shadowText());
                 if (!t || !RenderSettings::drawsUiText())
                     continue;
                 int tw = 0, th = 0;
@@ -503,12 +503,12 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             SDL_Color color = item.hasColor && item_index != selected_index ? item.color : *fg;
             if (item.disabled)
                 color = SDL_Color{128, 128, 128, 255};
-            SDL_Texture* text_texture = resource_manager->getStringTexture(renderer,font_id,label,color,font_size_id,!item.disabled);
+            SDL_Texture* text_texture = resource_manager->getStringTexture(renderer,font_id,label,color,font_size_id,shadowText() && !item.disabled);
 
             // (ours: the right-edge text first, whole; the rest is left for the row's text)
             int right_w = 0;
             if (!item.right.empty()) {
-                SDL_Texture* rt = resource_manager->getStringTexture(renderer, font_id, item.right, color, font_size_id);
+                SDL_Texture* rt = resource_manager->getStringTexture(renderer, font_id, item.right, color, font_size_id, shadowText());
                 if (rt) {
                     int rh = 0;
                     resource_manager->getTextSize(rt, &right_w, &rh);
@@ -532,8 +532,8 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                     int fw = 0, fh = 0, sw = 0, sh = 0;
                     for (size_t cut = label.rfind(' '); cut != std::string::npos && cut > 0;
                          cut = label.rfind(' ', cut - 1)) {
-                        first = resource_manager->getStringTexture(renderer, font_id, label.substr(0, cut), color, font_size_id);
-                        second = resource_manager->getStringTexture(renderer, font_id, label.substr(cut + 1), color, font_size_id);
+                        first = resource_manager->getStringTexture(renderer, font_id, label.substr(0, cut), color, font_size_id, shadowText());
+                        second = resource_manager->getStringTexture(renderer, font_id, label.substr(cut + 1), color, font_size_id, shadowText());
                         if (!first || !second)
                             break;
                         resource_manager->getTextSize(first, &fw, &fh);
@@ -562,7 +562,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                         size_t end=label.size()-1;
                         while(end>0 && (static_cast<unsigned char>(label[end])&0xc0)==0x80)--end;
                         label.resize(end);
-                        text_texture=resource_manager->getStringTexture(renderer,font_id,label+"...",color,font_size_id,!item.disabled);
+                        text_texture=resource_manager->getStringTexture(renderer,font_id,label+"...",color,font_size_id,shadowText() && !item.disabled);
                         if(text_texture)resource_manager->getTextSize(text_texture,&tex_w,&tex_h);
                     } while(text_texture && tex_w>available);
                 }

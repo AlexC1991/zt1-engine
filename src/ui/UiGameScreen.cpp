@@ -63,7 +63,7 @@ static std::string extrasLabel(const std::string &name) {
       {"allunlocked", "All unlocked"},   {"fencemodes", "Fence modes"},
       {"staffpaths", "Staff on paths"},  {"smoothroutes", "Smooth walking"},
       {"maptooltips", "Map hints"},      {"elevatedpaths", "Raised paths"},
-      {"pathmodes", "Path modes"},       {"hotkeys", "Extra hotkeys"},
+      {"pathmodes", "Path modes"},       {"hotkeys", "Extra hotkeys"},   {"wheelzoom", "Wheel zoom"},
       {"mods", "Load mods"},             {"modmenu", "Mod menu"},
       {"updatechecks", "Update checks"}, {"misnamedart", "Misnamed art"},
       {"optionswindow", "New Options"},   {"smartstack", "Windows aside"},
@@ -347,6 +347,7 @@ UiGameScreen::UiGameScreen(ResourceManager *resource_manager,
     int x = 0, y = 0;
     if (Features::dragWindows && std::sscanf(at.c_str(), "%d,%d", &x, &y) == 2) {
       e.moved = true;
+      e.movedSaved = true;
       e.moveX = x;
       e.moveY = y;
     }
@@ -1450,8 +1451,14 @@ void UiGameScreen::setTerraformCost(float cost) {
   TerraformPage &t = this->terraform;
   if (!t.panel)
     return;
-  if (UiText *e = dynamic_cast<UiText *>(t.panel->getElementById(3305)))
+  if (UiText *e = dynamic_cast<UiText *>(t.panel->getElementById(3305))) {
     e->setText("$" + std::to_string(static_cast<int>(std::fabs(cost))));
+    // (green, gold at nothing, red beyond the zoo's cash: zoo.exe 0x4d9cae)
+    const uint8_t *c = cost > 0 ? Original::terraformCostGreen
+                       : cost == 0 ? Original::terraformCostGold
+                                   : Original::terraformCostRed;
+    e->setTextColor(SDL_Color{c[0], c[1], c[2], 255});
+  }
   if (UiElement *e = t.panel->getElementById(3302))
     e->setDisabled(cost <= 0);
   if (UiElement *e = t.panel->getElementById(3303))
@@ -2792,6 +2799,13 @@ void UiGameScreen::placePanels(SDL_Renderer *renderer, SDL_Rect *screen) {
       // (its title kept on the screen)
       r.x = std::clamp(e->moveX, screen->x - r.w + 60, screen->x + screen->w - 60);
       r.y = std::clamp(e->moveY, screen->y, screen->y + screen->h - 24);
+      // (one put back from zoo.ini, all of it where it fits: a place left in
+      // a bigger window kept only its title in view - #383, the Scientist
+      // Recommendations mostly off the right edge in a smaller window)
+      if (e->movedSaved && r.w <= screen->w && r.h <= screen->h) {
+        r.x = std::clamp(e->moveX, screen->x, screen->x + screen->w - r.w);
+        r.y = std::clamp(e->moveY, screen->y, screen->y + screen->h - r.h);
+      }
     } else if (Features::smartStack && !partOf(e->id) && r.w > 0 && r.h > 0) {
       const int kind = kindOf(e);
       auto clear = [&](const SDL_Rect &c, bool ofBars) {
@@ -3711,6 +3725,7 @@ UiAction UiGameScreen::handleInputs(std::vector<Input> &inputs) {
         for (Entry &e : this->entries)
           if (e.panel && e.id == this->dragId) {
             e.moved = true;
+            e.movedSaved = false;
             e.moveX = x - this->dragGrabX;
             e.moveY = y - this->dragGrabY;
           }
@@ -4031,6 +4046,9 @@ void UiGameScreen::askName(const std::string &prompt, const std::string &initial
     t->setText(initial);
     t->onCommit = [this](const std::string &typed) { this->dialog.typed = typed; };
     t->beginEdit();
+    // (its name all selected: typing replaces it - measured 12-13, the
+    // Lab's Play original, a new exhibit's "Exhibit 1")
+    t->selectAll();
   }
 }
 
@@ -4347,10 +4365,12 @@ void UiGameScreen::handleDialog(std::vector<Input> &inputs) {
     return;
   if (this->dialog.textId)
     if (UiText *t = dynamic_cast<UiText *>(this->dialog.layout->getElementById(this->dialog.textId))) {
+      // (onCommit takes the text; an edit the box already ended - Enter,
+      // or the click on OK outside it - handed it over then, and put the
+      // box's own text back as it was, so that isn't read: it lost every
+      // name typed into this box)
       if (t->isBeingEdited())
-        t->endEdit(true); // (onCommit takes the text)
-      else
-        this->dialog.typed = t->getText();
+        t->endEdit(true);
     }
   auto done = this->dialog.done;
   auto yes = this->dialog.yes;

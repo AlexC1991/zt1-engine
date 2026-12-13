@@ -46,6 +46,7 @@ void UiText::beginEdit() {
   if (s_editing)
     s_editing->endEdit(true);
   s_editing = this;
+  this->all_selected = false;
   this->before_edit = this->text_string;
   // (keys already held when it opened - dragging a fence, the camera - aren't
   // typed in: typing counts once they're let go, or after a moment)
@@ -66,11 +67,17 @@ void UiText::endEdit(bool keep) {
   if (s_editing != this)
     return;
   s_editing = nullptr;
+  this->all_selected = false;
   SDL_StopTextInput(SDL_GetKeyboardFocus());
   std::string typed = this->text_string;
   this->setText(this->before_edit);
   if (keep && this->onCommit)
     this->onCommit(typed);
+}
+
+void UiText::selectAll() {
+  if (s_editing == this && !this->text_string.empty())
+    this->all_selected = true;
 }
 
 UiText::~UiText() {
@@ -155,11 +162,17 @@ UiAction UiText::handleInputs(std::vector<Input> &inputs) {
         for (const char *c = input.text; *c; c++)
           if (!this->numeric || (*c >= '0' && *c <= '9') || *c == '.')
             add += *c;
-        std::string next = this->text_string + add;
+        // (all selected: what's typed replaces it)
+        std::string next = (this->all_selected && !add.empty() ? std::string() : this->text_string) + add;
+        if (!add.empty())
+          this->all_selected = false;
         if (this->char_limit <= 0 || (int)next.size() <= this->char_limit)
           this->setText(next);
       } else if (input.event == InputEvent::KEY_DOWN) {
-        if (input.key == SDLK_BACKSPACE && !this->text_string.empty()) {
+        if (input.key == SDLK_BACKSPACE && this->all_selected) {
+          this->all_selected = false;
+          this->setText("");
+        } else if (input.key == SDLK_BACKSPACE && !this->text_string.empty()) {
           std::string s = this->text_string;
           s.pop_back();
           while (!s.empty() && (s.back() & 0xC0) == 0x80) // whole UTF-8 chars
@@ -220,6 +233,20 @@ UiAction UiText::handleInputs(std::vector<Input> &inputs) {
 
 void UiText::draw(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
   // Being edited: the text with a blinking caret after it
+  if (s_editing == this && this->all_selected) {
+    // (selected: no caret; the letters in the box's fill on the text
+    // colour, drawLines)
+    const bool had = this->has_color_override;
+    const SDL_Color keep = this->color_override;
+    this->color_override = SDL_Color{30, 30, 18, 255};
+    this->has_color_override = true;
+    this->drawing_selected = true;
+    this->drawLines(renderer, layout_rect);
+    this->drawing_selected = false;
+    this->has_color_override = had;
+    this->color_override = keep;
+    return;
+  }
   if (s_editing == this) {
     std::vector<std::string> saved = this->cached_lines;
     this->cached_lines = {this->text_string +
@@ -266,6 +293,8 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
     SDL_Rect box = {dest_rect.x - 3, dest_rect.y - 2, dest_rect.w + 6, std::max(dest_rect.h, lineH) + 4};
     SDL_SetRenderDrawColor(renderer, 30, 30, 18, 255);
     ZT_RenderFillRect(renderer, &box);
+    this->sel_top = box.y + 1;
+    this->sel_h = box.h - 2;
     // (sunken: dark top and left, light bottom and right, a gold edge)
     SDL_SetRenderDrawColor(renderer, 12, 12, 6, 255);
     SDL_RenderLine(renderer, box.x, box.y, box.x + box.w - 1, box.y);
@@ -455,6 +484,14 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
           
           SDL_Rect dst = {draw_x, y_pos, w, h};
           this->addInk(dst);
+          if (this->drawing_selected) {
+              // (the selection: the text's width, the box's inside, in the
+              // layout's text colour)
+              const SDL_Color c = this->layoutColor();
+              SDL_Rect sel = this->input_box ? SDL_Rect{draw_x, this->sel_top, w, this->sel_h} : dst;
+              SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, 255);
+              ZT_RenderFillRect(renderer, &sel);
+          }
           if (RenderSettings::drawsUiText())
               ZT_RenderCopy(renderer, t, NULL, &dst);
       }

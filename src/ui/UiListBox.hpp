@@ -44,6 +44,12 @@ public:
     UiAction handleInputs(std::vector<Input>& inputs) override;
     void draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) override;
 
+    // Its text's shadow: off unless the layout asks (zoo.exe UIListBox's
+    // reset 0x4d38fa leaves +0x344 at the base reset's 0; loadConfig
+    // 0x4d32c9 reads shadowtext). measured 12-14, the Lab's Play original:
+    // the content filter list 22900 +0x344 0; the scenario list flat too
+    bool shadowText() const { return this->ini_reader && this->ini_reader->getInt(this->name, "shadowtext", 0) != 0; }
+
     void addItem(const std::string& text, const std::string& data = "", const std::string& icon = "");
     void addItem(uint32_t textId, const std::string& data = "", const std::string& icon = "");
     void clear();

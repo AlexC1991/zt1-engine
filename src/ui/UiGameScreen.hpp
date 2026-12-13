@@ -484,6 +484,9 @@ private:
     int handle = 0;
     // Dragged somewhere: drawn there (its top-left) until moved again
     bool moved = false;
+    // (ours: the place came from zoo.ini, left in another size of window -
+    // put wholly on the screen while it fits, until the player moves it)
+    bool movedSaved = false;
     int moveX = 0, moveY = 0;
     // Its close button (the gold X: ui/sharedui/close), and - ours - the
     // lock beside it: locked, it can't be dragged (zoo.ini [Windows] l<id>)

@@ -714,9 +714,21 @@ bool SaveGame::loadOriginalWorld(World &world) {
   // Listed in the order the original lists them once loaded: each habitat
   // goes onto the end of its list as the fence record shutting it off is
   // laid, in the file's order (fencePieceLaidSplit 0x44ce67, habitatListAdd
-  // 0x44c7b2) - by the last-laid piece round it (Piece::order, the file's)
+  // 0x44c7b2) - by the last-laid piece round it (Piece::order, the file's).
+  // An edge with two pieces (a rope over a tank wall: the piece behind,
+  // piecesBehind) is shut by the first of them laid; the second shuts
+  // nothing more (0x44d598: its sides no longer meet).
+  // Two exhibits shut by one piece - the wall between them: the side across
+  // from the piece's own tile first. measured 12-13: the Lab's Play
+  // original, Marine Mania Tutorial 3 - its habitat list (+0x1c) holds
+  // Polar World before Polar World Tank and Sea Lion Tank before Sea Lion
+  // Show Tank, each pair shut by one piece owned by the second's tile; ours
+  // had the polar pair swapped. Not traced: why, in 0x44ce67's split
+  // (0x44dc0d for land, habitatMakeTank 0x4877bf / 0x6044a5 for tanks, which
+  // read as building the new habitat from the neighbour's side)
   {
     std::map<int, long> closedAt;
+    std::map<int, Fences::Edge> closer;
     for (const Fences::Exhibit &ex : f.exhibitList) {
       long last = -1;
       for (auto [x, y] : ex.tiles) {
@@ -726,16 +738,36 @@ bool SaveGame::loadOriginalWorld(World &world) {
           if (ex.tiles.count({nx, ny}))
             continue;
           const Fences::Edge e = nx != x ? Fences::Edge{false, std::max(x, nx), y} : Fences::Edge{true, x, std::max(y, ny)};
+          long shut = -1;
           if (const Fences::Piece *p = f.at(e))
-            last = std::max(last, p->order);
+            shut = p->order;
+          if (auto b = f.piecesBehind().find(e); b != f.piecesBehind().end())
+            shut = shut < 0 ? b->second.order : std::min(shut, b->second.order);
+          if (shut > last) {
+            last = shut;
+            closer[ex.id] = e;
+          }
         }
       }
       closedAt[ex.id] = last;
     }
+    // (on a tie, whether an exhibit holds the shutting piece's own tile)
+    auto owns = [&](const Fences::Exhibit &ex) {
+      auto c = closer.find(ex.id);
+      if (c == closer.end())
+        return false;
+      const Fences::Piece *p = f.at(c->second);
+      if (auto b = f.piecesBehind().find(c->second); b != f.piecesBehind().end())
+        if (!p || b->second.order < p->order)
+          p = &b->second;
+      return p && ex.tiles.count({p->ownerX, p->ownerY}) != 0;
+    };
     std::stable_sort(f.exhibitList.begin(), f.exhibitList.end(), [&](const Fences::Exhibit &a, const Fences::Exhibit &b) {
       if (a.pocket != b.pocket)
         return !a.pocket;
-      return closedAt[a.id] < closedAt[b.id];
+      if (closedAt[a.id] != closedAt[b.id])
+        return closedAt[a.id] < closedAt[b.id];
+      return !owns(a) && owns(b);
     });
   }
   const int filterMisses = restoreOriginalFilters(z, f, map);

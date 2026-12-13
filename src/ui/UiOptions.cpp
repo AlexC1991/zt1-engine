@@ -293,7 +293,7 @@ int extraPage(const std::string &name) {
   // (the day/night cycle is a way to play, with Game speed: Gameplay)
   if (name == "optionswindow")
     return -1;
-  if (name == "hotkeys" || name == "smartstack" || name == "dragwindows")
+  if (name == "hotkeys" || name == "smartstack" || name == "dragwindows" || name == "wheelzoom")
     return kControls;
   if (name == "updatechecks")
     return kUpdates;
@@ -308,7 +308,7 @@ std::string extraName(const std::string &name) {
       {"allunlocked", "All items unlocked"}, {"fencemodes", "Fence drag modes"},
       {"staffpaths", "Staff keep to paths"}, {"smoothroutes", "Smooth walking"},
       {"maptooltips", "Map hints"},          {"elevatedpaths", "Raised walkways"},
-      {"pathmodes", "Path drag modes"},      {"hotkeys", "Extra hotkeys"},
+      {"pathmodes", "Path drag modes"},      {"hotkeys", "Extra hotkeys"},  {"wheelzoom", "Mouse wheel zoom"},
       {"mods", "Load mods"},                 {"modmenu", "Mod Menu button"},
       {"updatechecks", "Check for updates at startup"}, {"misnamedart", "Misnamed art"},
       {"optionswindow", "This Options window"}, {"smartstack", "Windows move aside"},

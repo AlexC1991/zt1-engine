@@ -81,7 +81,9 @@ public:
   const std::vector<Trick> &tricks(const std::string &species);
   std::vector<std::string> species(int tank) const;
   std::string unavailable(int tank, const std::string &species, const Trick &trick) const;
-  bool selectSpecies(int tank, const std::string &file);
+  // startScript: a species new to the show starts with its default script
+  // (zoo.exe 0x46eeed) - the Show Script panel's pick; off, an empty one
+  bool selectSpecies(int tank, const std::string &file, bool startScript = false);
   bool add(int tank, const std::string &key);
   bool remove(int tank, int index);
   bool move(int tank, int index, int by);

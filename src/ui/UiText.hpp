@@ -58,6 +58,11 @@ public:
   bool isBeingEdited() const; // (the game leaves its text alone meanwhile)
   void beginEdit();
   void endEdit(bool keep);
+  // The text being edited all selected: the next letter typed (or Backspace)
+  // replaces it, drawn on the text colour in the box's own (the new-name
+  // dialog's - measured 12-13, the Lab's Play original, Marine Mania
+  // Tutorial 3: "Exhibit 1" shown highlighted, one key typed left just it)
+  void selectAll();
   
 private:
   std::string text_string = "";
@@ -102,6 +107,9 @@ private:
   bool numeric = false;
   int char_limit = 0;
   std::string before_edit;
+  bool all_selected = false;
+  bool drawing_selected = false; // (drawLines: this frame drawn selected)
+  int sel_top = 0, sel_h = 0;     // (the input box's inside, for the selection)
 };
 
 #endif // UI_TEXT_HPP

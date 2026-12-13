@@ -168,6 +168,16 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
   int two=a.adopt(a.typeOfFile("animals/orca.ai"),false,36.5f,31.5f,map,f);
   check("orca pair adopted",one>=0 && two>=0);run(1);
   check("linked species listed",shows.selectSpecies(tank,"animals/orca.ai"));
+  // (the Show Script panel's pick: the orca's default script, its usable
+  // tricks in order - zoo.exe 0x46eeed; measured 11-22, a new orca show
+  // opened on Wave to Crowd and Spray Water. Begun again empty for the
+  // checks below)
+  if(auto *sh=shows.show(tank))sh->species.clear();
+  check("a new orca show's script starts with Wave to Crowd and Spray Water (zoo.exe 0x46eeed)",
+        shows.selectSpecies(tank,"animals/orca.ai",true) && shows.show(tank) &&
+        shows.show(tank)->script==std::vector<std::string>{"finswim","spit"});
+  if(auto *sh=shows.show(tank))sh->species.clear();
+  shows.selectSpecies(tank,"animals/orca.ai");
   std::string why;
   check("empty script refused",!shows.start(tank,why) && why.find("script")!=std::string::npos);
   check("wave trick available",shows.add(tank,"finswim"));

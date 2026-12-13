@@ -211,6 +211,8 @@ public:
     int getStaffTool() const { return staffTool; }
     // (an animal where a unit would be put down: zoo.exe 0x427360)
     bool animalInTheWay(float x, float y) const;
+    // (a DRT base over another object or a fence: zoo.exe 0x4f189a, the objects' fit)
+    bool baseInTheWay(int type, float wx, float wy, int facing);
     Staff &getStaff() { return staff; }
     // The object being placed fits but costs more than the cash: shown red
     // (zoo.exe 0x5ce19f; the checks)

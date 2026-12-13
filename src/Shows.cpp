@@ -276,11 +276,29 @@ std::string Shows::unavailable(int tank,const std::string &file,const Trick &t) 
   (void)file;return {};
 }
 
-bool Shows::selectSpecies(int tank,const std::string &file) {
+// A species new to the show, with startScript, starts with the original's
+// default script (zoo.exe 0x46eeed, made when the script panel finds the
+// species' script empty and new, 0x4751dc): every trick that's usable now -
+// available and visible, deep enough, its show object in the tank (0x46e5bc,
+// ours: unavailable()) - in the species' own order. 0x46eeed also puts the
+// food reward (11299, 0x2c23) in each time the tricks' complexity reaches
+// returnToKeeperThreshold; ours adds it the same way as the show plays
+// (resolved()), so it isn't stored. measured 11-22: the Lab's Play original,
+// Marine Mania Tutorial 2, a new orca show opened on Wave to Crowd and Spray
+// Water. (The original keeps a script for each species, 0x5a997f; ours one,
+// begun again when the species changes.)
+bool Shows::selectSpecies(int tank,const std::string &file,bool startScript) {
   refresh();auto *s=show(tank);if(!s || s->phase!=Phase::Waiting)return false;
   auto choices=species(tank);
   if(std::find(choices.begin(),choices.end(),file)==choices.end())return false;
-  if(s->species!=file){s->species=file;s->script.clear();}return true;
+  if(s->species!=file) {
+    s->species=file;s->script.clear();
+    if(startScript)
+      for(const auto &t:tricks(file))
+        if(t.visible && static_cast<int>(s->script.size())<settings.maxLength && unavailable(tank,file,t).empty())
+          s->script.push_back(t.key);
+  }
+  return true;
 }
 bool Shows::add(int tank,const std::string &key) {
   auto *s=show(tank);if(!s || s->phase!=Phase::Waiting || static_cast<int>(s->script.size())>=settings.maxLength)return false;

@@ -49640,6 +49640,11 @@
    "by": "Claude",
    "on": "2026-12-13",
    "what": "Note at 0x41d766: Goal rule 1, the rest of the table 0x41d7e0 (ecx = game manager +0x10): 3 guests gm+0x54 (0x41dccf), 4 animals gm+0x30 (0x41dcda), 5 sick gm+0x34 (0x40756e), 6 kinds in exhibits gm+0x38 (0x41dcc9) - all the rating pass's cached counts, not counted afresh; 7 cash, the float at gm+0xc chopped (0x41d835); 8 the length of the list at 0x638fb0 (0x41d7a8); 9 the admission price (0x41d7c4); 10 0x412c63 (0x41d7d1); 11 the awards (0x6390f8 - 0x6390f4) / 4 (0x41ddc3). Read 12-13."
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-14",
+   "what": "Note at 0x4d3444: UIControl reset: shadowtext flag +0x344 = 0 by default; shadowtext= in a layout sets it (loadConfig 0x4d32c9 line 244). The button reset 0x4d3635 (vtable 0x631a20, reads graycolor/selectcolor) sets it to 1 unless [0x638f09] is set and [0x63858a] isn't; another class, vtable 0x631b04 (0x510a60 via 0x4d367a), also defaults to 1. List box text and entries are drawn by 0x419c3d with the list's own +0x344 (0x41a58d, 0x419a9a, 0x4f12ea). Open (N25): which default UIListBox has - the content filter list (xpac.lyt 22900) is flat in the original, the scenario list shadowed, neither sets shadowtext=."
   }
  ],
  "notes": {
@@ -54597,6 +54602,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x4d3444": {
+   "by": "batty251",
+   "on": "2026-12-14",
+   "text": "UIControl reset: shadowtext flag +0x344 = 0 by default; shadowtext= in a layout sets it (loadConfig 0x4d32c9 line 244). The button reset 0x4d3635 (vtable 0x631a20, reads graycolor/selectcolor) sets it to 1 unless [0x638f09] is set and [0x63858a] isn't; another class, vtable 0x631b04 (0x510a60 via 0x4d367a), also defaults to 1. List box text and entries are drawn by 0x419c3d with the list's own +0x344 (0x41a58d, 0x419a9a, 0x4f12ea). Open (N25): which default UIListBox has - the content filter list (xpac.lyt 22900) is flat in the original, the scenario list shadowed, neither sets shadowtext=."
   },
   "0x4d6f98": {
    "by": "Claude",

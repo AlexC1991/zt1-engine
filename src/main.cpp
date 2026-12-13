@@ -3118,7 +3118,15 @@ static UiAction hudInputs(SDL_Renderer *renderer, std::vector<Input> inputs) {
       g_world->adjustBuildHeight(in.event == InputEvent::SCROLL_UP ? 1 : -1);
       continue;
     }
-    g_ZoomLevel += in.event == InputEvent::SCROLL_UP ? 0.1f : -0.1f;
+    // (addition, wheelzoom: the original's wheel doesn't zoom - only its
+    // zoom buttons set the zoom, zoo.exe 0x4b081b / 0x4b0779 -> 0x4b072d -
+    // so never past a button a scenario has greyed: Zoom In 1007, Zoom Out 1023)
+    if (!Features::wheelZoom)
+      continue;
+    const bool in_ = in.event == InputEvent::SCROLL_UP;
+    if (g_hud->scenarioDisabled(in_ ? 1007 : 1023))
+      continue;
+    g_ZoomLevel += in_ ? 0.1f : -0.1f;
     g_ZoomLevel = std::clamp(g_ZoomLevel, 0.1f, 3.0f);
   }
   return action;
@@ -8306,6 +8314,39 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     updateZoomButtons(world);
     const bool half = cam.zoom == 0.5f && !in->isDisabled() && out->isDisabled();
     check("zoom buttons: normal, double (Zoom In greys), half (Zoom Out greys)", normal && twice && half);
+    // The wheel over the map (addition, wheelzoom): it zooms, but not past
+    // a zoom button the scenario has greyed, and not at all with the switch
+    // off - the original's wheel never zooms (only its buttons call 0x4b072d)
+    {
+      int ow = 0, oh = 0;
+      SDL_GetCurrentRenderOutputSize(renderer, &ow, &oh);
+      Input wheel{};
+      wheel.type = InputType::POSITIONED;
+      wheel.event = InputEvent::SCROLL_UP;
+      const bool was = Features::wheelZoom;
+      Features::wheelZoom = true;
+      // (a point over the map: the first the wheel zooms at - panels open
+      // in the walk cover others)
+      bool zooms = false;
+      for (int k = 0; k < 9 && !zooms; k++) {
+        wheel.x = wheel.position.x = ow * (2 + 3 * (k % 3)) / 10;
+        wheel.y = wheel.position.y = oh * (2 + 3 * (k / 3)) / 10;
+        g_ZoomLevel = 1.0f;
+        hudInputs(renderer, {wheel});
+        zooms = g_ZoomLevel > 1.0f;
+      }
+      g_ZoomLevel = 1.0f;
+      g_hud->setScenarioDisabled(1007, true);
+      hudInputs(renderer, {wheel});
+      const bool locked = g_ZoomLevel == 1.0f;
+      g_hud->setScenarioDisabled(1007, false);
+      Features::wheelZoom = false;
+      hudInputs(renderer, {wheel});
+      const bool off = g_ZoomLevel == 1.0f;
+      Features::wheelZoom = was;
+      check("the wheel zooms the map, not past a zoom button the scenario greys, not at all with wheelzoom off",
+            zooms && locked && off);
+    }
     cam.zoom = saved;
     g_ZoomLevel = saved;
     updateZoomButtons(world);
@@ -8511,6 +8552,37 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
   g_hud->setZooInfo(g_hud->zooInfo());
   check("typed admission $130 kept to $100.00 / $50.00",
         textOf(4193) == "$100.00" && textOf(4194) == "$50.00");
+  // The new-name box: its name all selected, the first letter typed
+  // replaces it (measured 12-13, the Lab's Play original: "Exhibit 1"
+  // highlighted, one key left just that key)
+  {
+    std::string named = "(none)";
+    g_hud->askName("New Exhibit Name:", "Exhibit 1", [&named](const std::string &n) { named = n; });
+    capture("newname_selected");
+    key(InputEvent::TEXT_INPUT, 0, "Z");
+    key(InputEvent::KEY_DOWN, SDLK_RETURN, "");
+    check(("new-name box: \"Exhibit 1\" all selected, a letter typed replaces it (got \"" + named + "\")").c_str(),
+          named == "Z");
+    // (and kept by the OK button: its click ends the edit too)
+    named = "(none)";
+    g_hud->askName("New Exhibit Name:", "Exhibit 2", [&named](const std::string &n) { named = n; });
+    capture("newname_ok");
+    key(InputEvent::TEXT_INPUT, 0, "Polar");
+    if (UiElement *ok = g_hud->dialogElement(45312)) {
+      SDL_Rect r = ok->getLastRect();
+      Input in{};
+      in.type = InputType::POSITIONED;
+      in.event = InputEvent::LEFT_CLICK;
+      in.position = {r.x + r.w / 2, r.y + r.h / 2};
+      in.x = in.position.x;
+      in.y = in.position.y;
+      std::vector<Input> inputs = {in};
+      g_hud->handleInputs(inputs);
+      std::vector<Input> none;
+      g_hud->handleInputs(none);
+    }
+    check(("new-name box: a name typed is kept by OK (got \"" + named + "\")").c_str(), named == "Polar");
+  }
 
   // Game Options, Extras (an addition): a switch for each extra; clicked,
   // it flips and is kept in zoo.ini's [Extras] - clicked again, as it was
@@ -10246,6 +10318,14 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           UiText *t = dynamic_cast<UiText *>(g_hud->getElementById(id));
           return t ? t->getText() : std::string("?");
         };
+        // (the DRT base's Staff Duties: its cDutiesTextID 3678, "Tranquilizes
+        // escaped dinosaurs" in the original's Hire Staff - measured 11-24)
+        {
+          const CatalogItem *drt = ItemCatalog::get().find("staff/helicopt.ai");
+          const std::string duties = drt && drt->dutiesTextId ? rm->getString(drt->dutiesTextId) : "";
+          check(("Hire Staff: the DRT base's duties read \"" + duties + "\" (cDutiesTextID 3678)").c_str(),
+                drt && drt->dutiesTextId == 3678 && !duties.empty());
+        }
         g_hud->showPanel(10, "");
         g_hud->handleInputs(none);
         capture("hire_staff");
@@ -10972,6 +11052,31 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             capture("staff_drt_fresh");
             st.fire(fresh);
             world->reindex();
+            // Another object in its footprint is in the way: the base is a
+            // building, put down with the objects' fit (zoo.exe 0x4f189a;
+            // the Dinosaur Digs tutorial's statue on the raised plaza)
+            float fx = -1.0f, fy = -1.0f;
+            for (int r = 2; r < 40 && fx < 0; r++)
+              for (int dy = -r; dy <= r && fx < 0; dy++)
+                for (int dx = -r; dx <= r && fx < 0; dx++) {
+                  const float x = 22.0f + dx, y = 32.0f + dy;
+                  if (st.canPlaceType(drt, x, y, map, fn, world0) == Fences::Fit::Ok &&
+                      !world->baseInTheWay(drt, x, y, world0)) {
+                    const auto p = st.placementPoint(drt, x, y, world0);
+                    fx = p.first;
+                    fy = p.second;
+                  }
+                }
+            const bool clear = fx >= 0;
+            auto &objs = world->objectsMutable();
+            const bool added = objs.add("scenery/building/compost.ai", fx + 1.0f, fy, 0);
+            const bool blocked = added && world->baseInTheWay(drt, fx, fy, world0);
+            if (added)
+              objs.remove(static_cast<int>(objs.all().size()) - 1);
+            check(("Hire Staff: an object in the DRT base's footprint is in the way (" + std::to_string(clear) +
+                   std::to_string(added) + std::to_string(blocked) + ")")
+                      .c_str(),
+                  clear && added && blocked);
           }
         }
       }
@@ -11847,6 +11952,28 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       capture("animal_ghost_red");
       check("off the exhibit: red, $0",
             an.previewFit != Fences::Fit::Ok && world->hoverCost() == 0);
+      {
+        // Held over a building, the building is lit red (zoo.exe 0x4dfc95);
+        // off it, nothing lit. (No building here yet: a compost building put
+        // on the tile off the exhibit, held over, then taken away)
+        const bool clearOff = world->getObjects().highlights.empty();
+        auto &objs = world->objectsMutable();
+        const bool added = objs.add("scenery/building/compost.ai", out.first + 0.5f, out.second + 0.5f, 0);
+        const int building = added ? static_cast<int>(objs.all().size()) - 1 : -1;
+        bool lit = false;
+        if (added) {
+          world->mouseMove(px, py);
+          capture("animal_over_building");
+          const auto &h = world->getObjects().highlights;
+          lit = std::find(h.begin(), h.end(), building) != h.end();
+          objs.remove(building);
+          world->mouseMove(px, py);
+        }
+        check(("an animal held over a building lights it red, off it nothing (" + std::to_string(clearOff) +
+               std::to_string(added) + std::to_string(lit) + std::to_string(world->getObjects().highlights.empty()) + ")")
+                  .c_str(),
+              clearOff && added && lit && world->getObjects().highlights.empty());
+      }
       World::ToolResult miss = world->mouseDown(px, py);
       check("off the exhibit: the original's message", miss.messageId == 10108 && miss.animalCost == 0);
       tileWindow(inside[0].first, inside[0].second, px, py);

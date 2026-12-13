@@ -3697,6 +3697,9 @@ void World::updateDeadLooks() {
 }
 
 void World::setAnimalTool(int type, bool female, int facing) {
+  // (the building it was over no longer lit)
+  if (type != this->animalTool)
+    this->placedObjects.highlights.clear();
   // (Adopt's rotation handed to the zoo view, zoo.exe 0x4df56d: +0x370)
   this->animalFacing = facing;
   if (type == this->animalTool && female == this->animalFemale)
@@ -3791,6 +3794,40 @@ bool World::animalInTheWay(float x, float y) const {
   for (const Animals::Member &m : this->animals.members())
     if (!m.hidden && std::fabs(m.x - x) < 0.5f && std::fabs(m.y - y) < 0.5f)
       return true;
+  return false;
+}
+
+// The DRT base is a building (scenery/building/helibase.ai), put down by
+// Hire Staff as an object (zoo.exe 0x4e58f9 -> setPlaceItem 0x4f189a with
+// the helibase's objects type): the objects' fit, so another object standing
+// in its footprint, or a fence through it, is in the way - as objectFit
+// asks. measured 11-23, the Lab's Play original, Dinosaur Digs tutorial: the
+// base red over the raised plaza with the T. rex statue on it; ours green
+bool World::baseInTheWay(int type, float wx, float wy, int facing) {
+  if (type < 0 || type >= static_cast<int>(this->staff.types().size()) ||
+      this->staff.types()[type].kind != Staff::Kind::Helicopter)
+    return false;
+  const auto [px, py] = this->staff.placementPoint(type, wx, wy, facing);
+  const auto [fw, fh] = this->staff.baseFoot(type, facing);
+  for (const PlacedObjects::Object &o : this->placedObjects.objects()) {
+    if (o.fence)
+      continue;
+    auto [ox, oy] = this->footprintOf(PlacedObjects::fileOf(o));
+    ox = std::max(1, ox);
+    oy = std::max(1, oy);
+    if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+      std::swap(ox, oy);
+    if (std::fabs(o.x - px) < fw * 0.5f + ox / 4.0f - 0.01f && std::fabs(o.y - py) < fh * 0.5f + oy / 4.0f - 0.01f)
+      return true;
+  }
+  const int x0 = static_cast<int>(std::floor(px - fw * 0.5f)), y0 = static_cast<int>(std::floor(py - fh * 0.5f));
+  for (int ty = y0; ty < y0 + fh; ty++)
+    for (int tx = x0; tx < x0 + fw; tx++) {
+      if (tx < x0 + fw - 1 && this->fences.at(Fences::Edge{false, tx + 1, ty}))
+        return true;
+      if (ty < y0 + fh - 1 && this->fences.at(Fences::Edge{true, tx, ty + 1}))
+        return true;
+    }
   return false;
 }
 
@@ -4348,6 +4385,7 @@ void World::mouseMove(int x, int y) {
     if (!picked) {
       this->animals.previewType = -1;
       this->hoverPrice = -1;
+      this->placedObjects.highlights.clear();
       return;
     }
     this->animals.previewType = this->animalTool;
@@ -4382,6 +4420,26 @@ void World::mouseMove(int x, int y) {
     this->animals.previewFit = this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences,
                                                       this->animals.previewFacing,
                                                       this->animals.adoptsAsEgg(this->animalTool));
+    // The building under it lit red (zoo.exe zooViewMouse 0x4ded90 -> 0x4dfc95:
+    // what's in the way in the held unit's tiles, the object in its quarter
+    // that its class slot 0xb8 doesn't let the unit stand over, gathered and
+    // drawn red). measured 12-14, the Lab's Play original: an allosaurus egg
+    // and a plains zebra held over a Kids Arcade lit it red, moved off it not;
+    // ours: a building whose footprint holds the point (other objects not
+    // measured)
+    this->placedObjects.highlights.clear();
+    for (size_t i = 0; i < this->placedObjects.all().size(); i++) {
+      const PlacedObjects::Object &o = this->placedObjects.all()[i];
+      if (o.fence || o.subClass != "building")
+        continue;
+      auto [ox, oy] = this->footprintOf(PlacedObjects::fileOf(o));
+      ox = std::max(1, ox);
+      oy = std::max(1, oy);
+      if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+        std::swap(ox, oy);
+      if (std::fabs(o.x - wx) < ox / 4.0f && std::fabs(o.y - wy) < oy / 4.0f)
+        this->placedObjects.highlights.push_back(static_cast<int>(i));
+    }
     // (zoo.exe 0x5ce19f: more than the cash, red - #71)
     this->animals.previewPoor =
         this->animals.previewFit == Fences::Fit::Ok && !this->canAfford(this->animals.types()[this->animalTool].cost);
@@ -4406,7 +4464,8 @@ void World::mouseMove(int x, int y) {
     this->staff.previewX = point.first;
     this->staff.previewY = point.second;
     this->staff.previewFit = this->staff.canPlaceType(this->staffTool, wx, wy, this->worldMap, this->fences, facing);
-    if (this->staff.previewFit == Fences::Fit::Ok && this->animalInTheWay(point.first, point.second))
+    if (this->staff.previewFit == Fences::Fit::Ok && (this->animalInTheWay(point.first, point.second) ||
+                                                     this->baseInTheWay(this->staffTool, wx, wy, facing)))
       this->staff.previewFit = Fences::Fit::InTheWay;
     // (zoo.exe 0x5ce19f: more than the cash, red - #71)
     this->staff.previewPoor =
@@ -5151,7 +5210,7 @@ World::ToolResult World::mouseDown(int x, int y) {
     {
       const int facing = this->worldFacing(this->staffFacing);
       const auto point = this->staff.placementPoint(this->staffTool, wx, wy, facing);
-      if (this->animalInTheWay(point.first, point.second) ||
+      if (this->animalInTheWay(point.first, point.second) || this->baseInTheWay(this->staffTool, wx, wy, facing) ||
           this->staff.canPlaceType(this->staffTool, wx, wy, this->worldMap, this->fences, facing) ==
               Fences::Fit::InTheWay) {
         Sound::get().play("sounds/noplace");
