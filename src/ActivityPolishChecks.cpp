@@ -2676,6 +2676,37 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     }
   }
 
+  // Keeper food found partway through a set (#394): animalCheckHunger
+  // 0x438a79 sets +0x39f, chooseTask 0x436f5c (each frame) takes Task 0x72
+  // and the set it's in stops at its next line - it doesn't play the rest of
+  // its mood set first. measured 2026-12-12 in Play original (mix.zoo)
+  {
+    const int zebra=a.typeOfFile("animals/zebra.ai");
+    if(zebra>=0) {
+      auto &items=world.getItems();
+      const int eater=a.adopt(zebra,false,30.5f,32.5f,map,f,true);
+      const int pile=items.addFood(land,33.5f,32.5f,1,"herbchow");
+      if(Animals::Member *z=a.member(eater)) {
+        z->stack.clear();z->stepping=false;z->sleeping=false;z->eating=false;z->nextSet.clear();
+        a.pushSet(*z,"bidle3");
+        z->hunger=float(a.typeList[zebra].hungerThreshold);z->hungerCheck=0;
+        a.tick(*z,map,f);
+        const bool found=z->foodFound;
+        size_t furthest=0;
+        bool toFood=false;
+        for(int k=0;k<600 && (z=a.member(eater)) && !toFood;++k) {
+          if(!z->stack.empty()&&z->stack.front().first=="bidle3")furthest=std::max(furthest,z->stack.front().second);
+          toFood=std::any_of(z->stack.begin(),z->stack.end(),[](const auto &s){return s.first=="bfindkeeperfood";});
+          a.update(0.05f,a.now+0.05,map,f);
+        }
+        out<<"FOOD MIDSET found "<<found<<" to food "<<toFood<<" furthest bIdle3 line "<<furthest<<"\n";
+        check("keeper food found partway through a set: the set stops at its next line and it goes to eat (0x436f5c)",
+              found&&toFood&&furthest<=2);
+      }
+      items.remove(pile);a.clear();
+    }
+  }
+
   // cKeepMoving (#214; type +0x44c - the sharks and big fish): animalEatFood
   // 0x4fd951 eats one mouthful as it gets to the food and sets neither its
   // eating (+0x3a9) nor bEat again, so neither animalUpdate 0x437620 nor

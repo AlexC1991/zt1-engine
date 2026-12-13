@@ -370,6 +370,10 @@ public:
     // food, cleared by animalStopEating 0x4fd86e). Not saved: a loaded
     // animal at its food starts again with its next mouthful
     bool eating = false;
+    // Keeper food found by its hunger check (zoo.exe ZTAnimal +0x39f, set by
+    // animalCheckHunger 0x438a79, which chooseTask 0x436f5c turns into
+    // Task 0x72). Not saved: a loaded animal finds it at its next check
+    bool foodFound = false;
     int foodItem = -1; // the food it's gone to eat
     float awarenessWait = 0, awarenessCheck = 0; // transient local steering timers
     // Happiness, -100 to 100 (the panel shows it as 0-100); changes wait

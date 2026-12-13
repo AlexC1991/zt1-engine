@@ -2264,6 +2264,22 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
     }
     m.playQueue.clear();
   }
+  // Keeper food found (+0x39f): chooseTask 0x436f5c's Task 0x72 - not while
+  // in a building (Tasks 0x68-0x6a; ours: any building it's going to or in,
+  // m.building) - stops the set it's in at this line; its chooser below
+  // takes it to the food (hunger and the food rechecked there)
+  if (m.foodFound) {
+    m.foodFound = false;
+    if (!m.stack.empty() && m.building < 0 && m.showTank < 0 && !m.eating &&
+        std::none_of(m.stack.begin(), m.stack.end(),
+                     [](const auto &f) { return f.first == "bfindkeeperfood" || f.first == "beat"; })) {
+      ZT_STEP("0x436f5c", "Keeper food found: its set stops for Task 0x72", {"behaviour", m.stack.front().first});
+      m.stack.clear();
+      m.path.clear();
+      m.pathAt = 0;
+      m.stepping = false;
+    }
+  }
   if (m.stack.empty()) {
     m.drinkX = m.drinkY = -1;
     // Its set over: the one asked for next first, else it chooses (zoo.exe
@@ -5475,7 +5491,28 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     float was = m.hunger;
     m.hunger = std::min(100.0f, m.hunger + t.hungerIncrement);
     ZT_STEP("0x438a79", "Hungrier", {"hunger", was, m.hunger}, {"cHungerIncrement", t.hungerIncrement});
+    // Hungry, awake (+0x3a8) and not eating (+0x3a9), not already after
+    // food (+0x39f, Tasks 0x72/0x73) and keeper food down
+    // (habitatKeeperFoodCheck 0x4a8624): "Found keeper food" - +0x39f set,
+    // unless busy in a show (0x4a8e04: slot 0x22c, Tasks 0x85/0x86, +0x24f,
+    // +0x250). chooseTask 0x436f5c, run each frame after the behaviour
+    // (ZTUnit update 0x4349f4: slots 0x34 then 0x38), then sets Task 0x72
+    // (setTask 0x43e8d3 -> taskStateSet 0x41322b stops the running set,
+    // runner +0x10): the set ends at its next line - nextStep. measured
+    // 2026-12-12 in Play original (Lab, mix.zoo, unit +0x170/+0x54/+0x48): an
+    // elephant in bAngry (Task 1) went to Task 0x72 bFindKeeperFood partway
+    // through the set; another left bUneasy1 as its fPlay(stand) ended,
+    // never playing the lines after it
+    const bool afterFood = std::any_of(m.stack.begin(), m.stack.end(), [](const auto &f) {
+      return f.first == "bfindkeeperfood" || f.first == "beat";
+    });
+    if (m.hunger >= t.hungerThreshold && !m.escaped && !m.sleeping && !m.eating && !m.foodFound && !afterFood &&
+        m.showTank < 0 && nearestFood(m) >= 0) {
+      m.foodFound = true;
+      ZT_STEP("0x4a8e26", "Found keeper food", {"hunger", m.hunger}, {"cHungerThreshold", t.hungerThreshold});
+    }
     if (m.hunger >= t.hungerThreshold && !m.escaped && nearestFood(m) < 0) {
+      m.foodFound = false; // (0x49c0c1: +0x39f cleared)
       if (!m.noFoodSeen) {
         m.noFoodSeen = true;
         ZT_STEP("0x438a79", "Hungry, no food: first time, nothing happens", {"cHungerThreshold", t.hungerThreshold});
