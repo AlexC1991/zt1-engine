@@ -117,6 +117,14 @@ enum class LayoutState {
 };
 LayoutState g_currentState = LayoutState::MAIN_MENU;
 static int g_esthetic = 0; // the zoo rating's esthetics term (0-10)
+// The animals' and guests' average happiness (-100..100) as the rating terms
+// last worked them out: the game manager's +0x6c and +0x70, which goal rule 1
+// reads (zoo.exe zooRatingTerms 0x41fcc1 sets them)
+static int g_animalHappinessAvg = 0, g_guestHappinessAvg = 0;
+// The counts the same pass made: the animals (+0x30), the sick ones (+0x34),
+// the kinds in exhibits (+0x38) and the guests in the zoo (+0x54), which goal
+// rule 1 reads too (zoo.exe 0x41dcda, 0x40756e, 0x41dcc9, 0x41dccf)
+static int g_ratedAnimals = 0, g_ratedSick = 0, g_ratedKinds = 0, g_ratedGuests = 0;
 // A scenario's ending (zoo.exe scenarioComplete 0x48a408): its outcome as the
 // goals report it, and what its dialog chose - done between frames
 static int g_scenarioOutcome = 0;
@@ -1537,9 +1545,13 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
       if (n > 0)
         r += 15 * (n - sick) / n;
       int s = static_cast<int>(kinds.size());
+      g_ratedAnimals = n;
+      g_ratedSick = sick;
+      g_ratedKinds = s;
       if (const int avail = Original::economy().speciesAvailable; s > 0 && avail > 0)
         r += 10 * std::min(s, avail) / avail;
       int avgA = n ? static_cast<int>(sumH / n) : 0;
+      g_animalHappinessAvg = avgA;
       r += (avgA + 100) * 25 / 200;
       const Guests &gs = g_world->getGuests();
       int avgG = 0;
@@ -1552,6 +1564,8 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
             k++;
           }
         avgG = k ? static_cast<int>(sum / k) : 0;
+        g_guestHappinessAvg = avgG;
+        g_ratedGuests = k;
         // (the same count is this month's books row 25, the guests in the
         // zoo: cleared, then 1 a guest, 0x41f8ad / 0x41f669)
         g_sim.countGuests(k);
@@ -3753,48 +3767,21 @@ static void setupGoals(ResourceManager *rm) {
       if (months < g.arga)
         return 0;
       switch (g.ruleb) {
-      case 0: { // animals' average happiness, 0-100 (none: 50)
-        double sum = 0;
-        int n = 0;
-        for (const Animals::Member &m : an.members()) {
-          sum += m.happiness;
-          n++;
-        }
-        int raw = n ? static_cast<int>(sum / n) : 0;
-        return (raw + 100) * 100 / 200;
-      }
-      case 1: { // guests' average happiness, 0-100
-        double sum = 0;
-        int n = 0;
-        for (const Guests::Guest &gu : g_world->getGuests().guests())
-          if (gu.x > -999) {
-            sum += gu.happiness;
-            n++;
-          }
-        int raw = n ? static_cast<int>(sum / n) : 0;
-        return (raw + 100) * 100 / 200;
-      }
+      // The animals' (0) and guests' (1) average happiness, 0-100 (none:
+      // 50): not counted afresh but the average the rating terms last made,
+      // the game manager's +0x6c and +0x70 (zoo.exe 0x41dca4 and 0x41d810) -
+      // an animal that has just come, a donation's crate, isn't in it until
+      // they next run
+      case 0: return (g_animalHappinessAvg + 100) * 100 / 200;
+      case 1: return (g_guestHappinessAvg + 100) * 100 / 200;
       case 2: return static_cast<int>(g_sim.rating());
-      case 3: { // guests in the zoo now
-        int n = 0;
-        for (const Guests::Guest &gu : g_world->getGuests().guests())
-          n += gu.x > -999 ? 1 : 0;
-        return n;
-      }
-      case 4: return static_cast<int>(an.members().size());
-      case 5: {
-        int n = 0;
-        for (const Animals::Member &m : an.members())
-          n += m.sick ? 1 : 0;
-        return n;
-      }
-      case 6: { // species in exhibits
-        std::set<int> kinds;
-        for (const Animals::Member &m : an.members())
-          if (m.exhibit >= 0)
-            kinds.insert(m.type);
-        return static_cast<int>(kinds.size());
-      }
+      // The guests in the zoo (3), the animals (4), the sick ones (5) and
+      // the kinds in exhibits (6): the counts the rating terms last made
+      // too (game manager +0x54, +0x30, +0x34, +0x38), not counted afresh
+      case 3: return g_ratedGuests;
+      case 4: return g_ratedAnimals;
+      case 5: return g_ratedSick;
+      case 6: return g_ratedKinds;
       case 7: return static_cast<int>(g_sim.cash());
       case 11: return static_cast<int>(g_goals.awards.size());
       default: return 0;
@@ -13441,6 +13428,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             was.push_back(m.happiness);
             an.member(m.id)->happiness = -100;
           }
+          // (the goals read the happiness meter, which the rating's next
+          // round sets: zoo.exe 0x41dca4)
+          std::vector<Input> idle;
+          g_rateNow = true;
+          worldInputs(renderer, rm, idle);
           g_goals.evaluateAll();
           UiElement *tab = g_hud->getElementById(2075);
           bool locked = tab && tab->isDisabled();
@@ -13451,6 +13443,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           size_t i = 0;
           for (const Animals::Member &m : an.members())
             an.member(m.id)->happiness = 100;
+          g_rateNow = true;
+          worldInputs(renderer, rm, idle);
           g_goals.evaluateAll();
           bool unlocked = tab && !tab->isDisabled();
           i = 0;
