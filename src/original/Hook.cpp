@@ -297,6 +297,17 @@ LRESULT CALLBACK gameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // one, and every button-down was eaten)
     if (msg == WM_MOUSEACTIVATE && g_child)
       return MA_ACTIVATE;
+    // (its pointer: the game sets it as its window class's, zoo.exe 0x418e81,
+    // which Windows puts up while the pointer's over it - but a child is asked
+    // its parent's first, and the Lab's window answered with its arrow, so
+    // the bulldozer and the other tools' pointers never showed. ours: over
+    // its own pixels, the class's pointer, as for a window of its own)
+    if (msg == WM_SETCURSOR && g_child && reinterpret_cast<HWND>(wp) == hwnd && LOWORD(lp) == HTCLIENT) {
+      if (HCURSOR c = reinterpret_cast<HCURSOR>(GetClassLongPtrA(hwnd, GCLP_HCURSOR))) {
+        SetCursor(c);
+        return TRUE;
+      }
+    }
     if (msg == kFocus || ((msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) && g_child && GetFocus() != hwnd)) {
       // (the keyboard to it: asked, or clicked - a child isn't activated
       // by a click, as a window of its own was)
