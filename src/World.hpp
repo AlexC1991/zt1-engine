@@ -169,6 +169,9 @@ public:
     bool objectGhostShown() const { return objectGhost; }
     int ghostFacingOf() const { return ghostFacing; }
     bool ghostCentreIs(float x, float y) const { return std::fabs(ghostX - x) <= 1.01f && std::fabs(ghostY - y) <= 1.01f; }
+    float ghostXOf() const { return ghostX; }
+    float ghostYOf() const { return ghostY; }
+    bool ghostFits() const { return ghostFit == Fences::Fit::Ok && !ghostPoor; }
     ToolResult mouseDown(int x, int y);
     ToolResult mouseUp(int x, int y);
     // A right click: a drag taken back (true), or else what's assigned
@@ -532,6 +535,11 @@ private:
       bool show = false; // cShow (entity type +0x6f, loadConfig 0x4b4903): a show tank's
       // cSwims, cOnlySwims (scenery type +0x12f, +0x133, == 1: 0x4ba5b0)
       bool swims = false, onlySwims = false;
+      bool cube = false; // cUsesPlacementCube (entity type +0x6e, loadConfig 0x4b4903 at 0x4b4bda)
+      bool land = true;  // cLand == 1 (scenery type +0x12e, sceneryTypeLoad 0x4ba5b0 at 0x4bac33; 1 unless given)
+      // cPlacementFootprintX/Y (scenery type +0xc0, sceneryTypeLoad 0x4ba5b0 at
+      // 0x4baa02; the cFootprint's, +0xb4, unless given): 0 here when not given
+      int placeX = 0, placeY = 0;
     };
     std::map<std::string, TankFlags> tankFlags;
     const TankFlags &tankFlagsOf(const std::string &file);

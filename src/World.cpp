@@ -1342,6 +1342,17 @@ void World::draw(SDL_Renderer *renderer) {
   animals.collect(worldRenderer, worldMap, fenceArt);
   guests.collect(worldRenderer, worldMap, fenceArt);
 
+  // The held object's placement cube (drawn over the world at the end)
+  struct {
+    bool on = false;
+    SDL_FPoint top[4], bottom[4];
+    float depth[4];
+    SDL_Color line;
+    Animation *art = nullptr;
+    float sx = 0, sy = 0;
+    CompassDirection side = CompassDirection::N;
+    SDL_Color tint;
+  } cube;
   if (this->objectGhost && !this->objectTool.empty() &&
       (this->placedObjects.tankAt(this->ghostX,this->ghostY)<0 || this->objectPreview.onWater || this->objectPreview.underIdle))
     if (Animation *a = this->objectPreview.art) {
@@ -1365,6 +1376,42 @@ void World::draw(SDL_Renderer *renderer) {
       float angle = ghostFacing * 3.14159265f / 4.0f;
       SDL_Color tint = ghostFit == Fences::Fit::Ok && !ghostPoor ? SDL_Color{0, 255, 0, 255} : SDL_Color{255, 60, 60, 255};
       fenceArt.push_back({depth, sx, sy, a, worldRenderer.screenSide(std::sin(angle), -std::cos(angle)), tint, true});
+      // zoo.exe 0x4df7e8: a held thing whose type is cUsesPlacementCube gets a
+      // wire box (0x609ae0 / 0x60a2e2 its back, 0x609ee1 / 0x60a5da its front;
+      // the objects/3dgrid bottom and mid art, loaded by uiSettingsLoad
+      // 0x51f80c): its placement footprint (slot 0x98: cPlacementFootprintX/Y,
+      // the orca ball's 1 x 4 tiles - measured 2026-12-20), from cHeight (slot 0xe4) above
+      // it down to cDepth (type +0x68) below it, 16 px a unit
+      const TankFlags &tf = this->tankFlagsOf(this->objectTool);
+      if (tf.cube) {
+        auto [fx, fy] = this->footprintOf(this->objectTool);
+        if (tf.placeX > 0)
+          fx = tf.placeX;
+        if (tf.placeY > 0)
+          fy = tf.placeY;
+        if ((ghostFacing & 6) == 2 || (ghostFacing & 6) == 6)
+          std::swap(fx, fy);
+        const float hx = fx / 4.0f, hy = fy / 4.0f;
+        const float px[4] = {ghostX - hx, ghostX + hx, ghostX + hx, ghostX - hx};
+        const float py[4] = {ghostY - hy, ghostY - hy, ghostY + hy, ghostY + hy};
+        for (int k = 0; k < 4; k++) {
+          float d;
+          worldRenderer.worldToScreenF(px[k], py[k], h + tf.height, cube.top[k].x, cube.top[k].y, cube.depth[k]);
+          worldRenderer.worldToScreenF(px[k], py[k], h - tf.depth, cube.bottom[k].x, cube.bottom[k].y, d);
+        }
+        // measured 2026-12-20 (an orca ball held in the original): its lines
+        // (127,239,127) where it can go and (239,127,127) where it can't (the
+        // view's +0x500 green 0,200,0 and +0x504 red 225,0,0 - 0x4d402c -
+        // blended over the art's white)
+        cube.line = ghostFit == Fences::Fit::Ok && !ghostPoor ? SDL_Color{127, 239, 127, 255}
+                                                              : SDL_Color{239, 127, 127, 255};
+        cube.art = a;
+        cube.sx = sx;
+        cube.sy = sy;
+        cube.side = worldRenderer.screenSide(std::sin(angle), -std::cos(angle));
+        cube.tint = tint;
+        cube.on = true;
+      }
     }
   // (big animals' strips on the right side of the fences in their columns)
   {FrameProfile::Scope profile("fence ordering");Fences::sideOfFences(fenceArt);}
@@ -1426,6 +1473,41 @@ void World::draw(SDL_Renderer *renderer) {
   entityManager.draw(renderer, cam.x, cam.y,
                      static_cast<int>(cam.screenCenterX / zoom),
                      static_cast<int>(cam.screenCenterY / zoom));
+
+  // zoo.exe 0x4df7e8: the held things drawn after the world, each with a
+  // placement cube as: the cube's back, the thing, the cube's front - over
+  // everything (the tank's walls too)
+  if (cube.on) {
+    int back = 0, front = 0;
+    for (int k = 1; k < 4; k++) {
+      if (cube.depth[k] < cube.depth[back])
+        back = k;
+      if (cube.depth[k] > cube.depth[front])
+        front = k;
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer, cube.line.r, cube.line.g, cube.line.b, 255);
+    // (2 px lines, as the art's: bottom's edges 4 px a row, mid's posts 2 px wide)
+    auto edges = [&](int k) { // the top and bottom edges at corner k
+      for (const SDL_FPoint *f : {cube.top, cube.bottom})
+        for (int n : {(k + 1) % 4, (k + 3) % 4})
+          for (float dy : {0.0f, 1.0f})
+            SDL_RenderLine(renderer, std::round(f[k].x), std::round(f[k].y) + dy, std::round(f[n].x),
+                           std::round(f[n].y) + dy);
+    };
+    auto post = [&](int k) {
+      for (float dx : {0.0f, 1.0f})
+        SDL_RenderLine(renderer, std::round(cube.top[k].x) + dx, std::round(cube.top[k].y),
+                       std::round(cube.bottom[k].x) + dx, std::round(cube.bottom[k].y));
+    };
+    edges(back);
+    for (int k = 0; k < 4; k++)
+      if (k != front)
+        post(k);
+    cube.art->drawAnchored(renderer, cube.sx, cube.sy, cube.side, &cube.tint, -1);
+    edges(front);
+    post(front);
+  }
 
   if (gpuFsr)
     GpuFsr::endLayer(renderer, GpuFsr::Layer::World, view.w / zoom,
@@ -3530,6 +3612,10 @@ const World::TankFlags &World::tankFlagsOf(const std::string &file) {
     f.show = ai->getInt(ints, "cshow", 0) == 1; // (0x4b4c13: sete, == 1)
     f.swims = ai->getInt(ints, "cswims", 0) == 1;
     f.onlySwims = ai->getInt(ints, "conlyswims", 0) == 1;
+    f.cube = ai->getInt(ints, "cusesplacementcube", 0) != 0;
+    f.land = ai->getInt(ints, "cland", 1) == 1;
+    f.placeX = ai->getInt(ints, "cplacementfootprintx", 0);
+    f.placeY = ai->getInt(ints, "cplacementfootprinty", 0);
     delete ai;
   }
   return this->tankFlags[file] = f;
@@ -3574,6 +3660,20 @@ Fences::Fit World::objectFit(const std::string &file, float x, float y, int faci
       if (flags.onlySwims && !lake) {
         this->fitMessage = 10564;
         return Fences::Fit::Outside;
+      }
+      // Not cLand (scenery type +0x12e clear; not a fence): every tile water
+      // terrain (+0x83 & 3) or a tank's (+0x85 & 0x20), else the same "This
+      // object must be placed on water terrain." (zoo.exe 0x4df3e8, from
+      // zooViewMouse at 0x4e016d -> 10564 at 0x4e630c). The show objects, ice
+      // floes and Atlantean ruins: measured 2026-12-20, the Lab's Play
+      // original - an orca ball held over grass shows red
+      if (!flags.land && !lake) {
+        const int on = this->fences.exhibitAt(tx, ty);
+        const Fences::Exhibit *e = on >= 0 ? this->fences.exhibit(on) : nullptr;
+        if (!e || !e->tank) {
+          this->fitMessage = 10564;
+          return Fences::Fit::Outside;
+        }
       }
       // In a tank (zoo.exe 0x4df688): only what goes under the water or on
       // its surface ("This object can not be placed in a tank."); a surface
@@ -4365,8 +4465,9 @@ void World::mouseMove(int x, int y) {
     float wx, wy;
     const auto *animal=this->animals.member(this->animals.carried);
     const bool marine=animal && this->animals.types()[animal->type].underwater;
-    const bool picked=marine?this->pickTankPlacement(x,y,[this,animal](const Fences::Exhibit &tank) {
-      return tank.floorHeight+this->animals.placementDepth(animal->type,tank.id);
+    // (the water's surface under the pointer, as adopting's below)
+    const bool picked=marine?this->pickTankPlacement(x,y,[this](const Fences::Exhibit &tank) {
+      return tank.level > -1e8f ? tank.level : tank.floorHeight+this->fences.waterLevel(tank);
     },wx,wy):this->pick(x,y,wx,wy);
     if (picked) {
       this->animals.moveTo(this->animals.carried, wx, wy);
@@ -4379,8 +4480,15 @@ void World::mouseMove(int x, int y) {
   if (this->animalTool >= 0) {
     float wx, wy;
     const bool marine=this->animals.types()[this->animalTool].underwater;
+    // A marine animal held over a tank: the point under the pointer at the
+    // water's surface, as a show object's (measured 2026-12-20, the Lab's
+    // Play original: a Hammerhead Shark held over a full tank 3 deep, 366
+    // pointer pixels - its place, unit +0x114 of the zoo view's held list
+    // +0x36c, matched the pick at the surface and the grass's view offsets,
+    // none at the floor or the floor plus its depth, which ours took: the
+    // tutorial's orca showed red at the click the original took)
     const bool picked=marine?this->pickTankPlacement(x,y,[this](const Fences::Exhibit &tank) {
-      return tank.floorHeight+this->animals.placementDepth(this->animalTool,tank.id);
+      return tank.level > -1e8f ? tank.level : tank.floorHeight+this->fences.waterLevel(tank);
     },wx,wy):this->pick(x,y,wx,wy);
     if (!picked) {
       this->animals.previewType = -1;

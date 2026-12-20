@@ -928,6 +928,24 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
   world.mouseMove(px,py);world.mouseDown(px,py);
   check("marine foliage can be bought on a filled tank floor",objects.objects().size()==before+2);
   world.setObjectTool("",0,0);
+  // (a show object is not cLand: red on dry land, zoo.exe 0x4df3e8)
+  world.setObjectTool("scenery/toys/orcaball.ai",525,0);
+  world.pointToWindow(20.5f,20.5f,0,px,py);world.mouseMove(px,py);
+  check("a show object shows red on dry land: \"This object must be placed on water terrain.\"",
+        world.objectGhostShown() && !world.ghostFits() && world.fitMessage==10564);
+  world.setObjectTool("",0,0);
+  // (a marine animal held over a tank: the point under the pointer at the
+  // water's surface, measured in the original 2026-12-20)
+  {
+    const Fences::Exhibit *h=f.exhibit(home);
+    const float surface=h->level>-1e8f?h->level:h->floorHeight+f.waterLevel(*h);
+    world.setAnimalTool(a.typeOfFile("animals/dolphin.ai"),false);
+    world.pointToWindow(32.5f,28.5f,surface,px,py);world.mouseMove(px,py);
+    check("a marine animal held over a tank is picked at the water's surface under the pointer",
+          a.previewType>=0 && std::fabs(a.previewX-32.5f)<=0.6f && std::fabs(a.previewY-28.5f)<=0.6f);
+    world.setAnimalTool(-1,false);
+    world.hoverOff();
+  }
   const int star=objects.last()->id;
   bool pickedAll=true,removedOnlyObject=true;
   for(int rotation=0;rotation<4;++rotation) {
