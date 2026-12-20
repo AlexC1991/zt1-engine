@@ -59,6 +59,9 @@ long long downloadedBytes();
 long long downloadTotal();
 // The version of a part already in the mods folder ("" if it isn't)
 std::string installedVersion(const Mod &mod, const Part &part);
+// ours: the mod's picture from the catalogue kept in its folder
+// (<mod>/.modrepo/picture.png), for Your mods - done after each download
+void keepPicture(const Mod &m);
 
 } // namespace ModRepo
 

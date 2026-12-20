@@ -143,6 +143,24 @@ std::vector<Mod> parse(const std::string &text) {
 }
 } // namespace
 
+// ours: a downloaded mod's picture (the catalogue's, checked by picturePng)
+// written beside it, in its .modrepo folder, unless it's there already - so
+// Your mods shows the picture the repository showed
+void keepPicture(const Mod &m) {
+  if (m.picture.empty())
+    return;
+  std::error_code ec;
+  const fs::path dir = fs::path(Mods::folder()) / m.folder;
+  if (!fs::is_directory(dir, ec))
+    return;
+  const fs::path file = dir / ".modrepo" / "picture.png";
+  if (fs::exists(file, ec) && static_cast<size_t>(fs::file_size(file, ec)) == m.picture.size())
+    return;
+  fs::create_directories(file.parent_path(), ec);
+  std::ofstream out(file, std::ios::binary);
+  out.write(m.picture.data(), static_cast<std::streamsize>(m.picture.size()));
+}
+
 bool available() { return client().ok; }
 
 State state() {
@@ -226,6 +244,11 @@ void install(const std::string &mod, const std::string &part) {
     };
     int r = client().install(mod.c_str(), part.c_str(), folder.c_str(), onProgress, nullptr);
     std::lock_guard<std::mutex> g(g_lock);
+    // (its picture, from the catalogue, kept with it: Your mods shows it too)
+    if (r == 0)
+      for (const Mod &m : g_mods)
+        if (m.id == mod)
+          keepPicture(m);
     g_state = r == 0 ? State::Ready : State::Failed;
     g_status = r == 0 ? "Downloaded: it's in your mods, switched off. Switch it on in Your mods." : lastError();
     g_progress = r == 0 ? 1.0 : 0.0;

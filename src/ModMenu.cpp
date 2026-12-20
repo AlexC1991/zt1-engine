@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include <SDL3/SDL.h>
+
 #include "Embed.hpp"
 #include "IniReader.hpp"
 #include "ModImport.hpp"
@@ -784,6 +786,16 @@ void selectionChanged(UiLayout *layout, ResourceManager *rm) {
     } else if (!m.preview.empty() && !m.palette.empty() && rm->hasResource(m.preview)) {
       art->setZt1Image(m.preview, g_loaded.count(m.folder) ? m.palette : m.originalPalette);
       art->setHidden(false);
+    } else {
+      // (one downloaded before its picture was kept with it: the
+      // repository's, while its list is here - and kept from now on)
+      for (const ModRepo::Mod &r : ModRepo::mods())
+        if (!r.picture.empty() && r.id == m.id && r.folder == m.folder) {
+          art->setPngImage(r.picture);
+          art->setHidden(false);
+          ModRepo::keepPicture(r);
+          break;
+        }
     }
   }
 }
@@ -926,7 +938,43 @@ void repository(UiLayout *layout, ResourceManager *rm) {
   refresh(layout, rm);
 }
 
+// ours: what's in the mods folder - each mod's folder and when its mod.json
+// last changed - so a mod deleted, added or changed while the menu is open
+// is seen within a second, in Your mods and the repository's list alike
+std::string folderStamp() {
+  std::string stamp;
+  std::error_code ec;
+  for (const fs::directory_entry &d : fs::directory_iterator(fs::path(Mods::folder()), ec)) {
+    if (!d.is_directory(ec))
+      continue;
+    stamp += d.path().filename().string();
+    stamp += ':' + std::to_string(fs::last_write_time(d.path() / "mod.json", ec).time_since_epoch().count());
+    ec.clear();
+    // (a part downloaded or deleted: its marker)
+    stamp += ':' + std::to_string(fs::last_write_time(d.path() / ".modrepo", ec).time_since_epoch().count()) + '\n';
+    ec.clear();
+  }
+  return stamp;
+}
+
 void tick(UiLayout *layout, ResourceManager *rm) {
+  static Uint64 lastLook = 0;
+  static std::string lastStamp;
+  static bool looked = false;
+  const Uint64 now = SDL_GetTicks();
+  if (now - lastLook >= 1000 && !g_moving) {
+    lastLook = now;
+    const std::string stamp = folderStamp();
+    const bool firstLook = !looked;
+    looked = true;
+    if (stamp != lastStamp) {
+      lastStamp = stamp;
+      if (!firstLook) {
+        refresh(layout, rm);
+        return;
+      }
+    }
+  }
   bool sizes;
   {
     std::lock_guard<std::mutex> g(g_sizeLock);

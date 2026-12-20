@@ -256,6 +256,10 @@ std::vector<Mod> list() {
         m.replaces.push_back(j["replaces"][i].str());
       m.settings = settingsOf(m.folder, j["settings"]);
     }
+    // (ours: one downloaded from the mod repository, with no picture of its
+    // own, has the repository's, kept beside it when it came - ModRepo)
+    if (m.picture.empty() && fs::is_regular_file(d.path() / ".modrepo" / "picture.png", ec))
+      m.picture = (d.path() / ".modrepo" / "picture.png").string();
     m.enabled = c.loadMods && c.enabled.count(m.folder) > 0;
     // (an HD art mod switched on: its graphics card setting - kHdCompression)
     std::error_code hdEc;
