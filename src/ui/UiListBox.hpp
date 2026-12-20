@@ -78,6 +78,8 @@ public:
     std::string getSelectedData() const;
     std::string getSelectedText() const;
     size_t getItemCount() const { return items.size(); }
+    // A wrapped row's lines, as they're drawn (the scenario page's goals)
+    size_t getItemLines(size_t i) { wrapItems(nullptr); return i < items.size() ? items[i].lines.size() : 0; }
     void setItemDisabled(size_t i, bool off) { if (i < items.size()) items[i].disabled = off; }
     // A row's height, as the layout counts it
     int getRowHeight() const { return item_height; }
@@ -151,6 +153,18 @@ private:
     int line_height = 16;
     int itemHeight(const ListBoxItem& item) const;
     int fittingFrom(int first) const; // items that fit from first on
+    // (measured 12-19, the Lab's Play original, the scenario screen's two
+    // lists: the original puts a row's icon at the list's left edge, its
+    // frame centred down the row and then moved by the frame's own anchor -
+    // Animation::anchorOffset, as the HUD's buttons. Bullet, tick and clock
+    // all land on the original's pixels. Only the 32 px icon columns are
+    // measured: the scenario lists and the zoo's Scenario Information)
+    bool anchorsIcons() const { return minicon_width == 32 && minicon_height == 32; }
+    // (measured the same day there: a row's lines step the font's height and
+    // one - GDI's spacing, as item_height - 16 px for 15 px Arial, and one
+    // line sits as if it were that tall; elsewhere unmeasured, as it was)
+    int linePitch() const { return anchorsIcons() ? line_height + 1 : line_height; }
+    SDL_Rect anchoredIcon(Animation* icon, int rowY, int rowH, int iw, int ih) const;
     void wrapItems(SDL_Renderer* renderer);
 
     UiAction selection_action = UiAction::NONE;

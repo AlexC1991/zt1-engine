@@ -126,7 +126,7 @@ void UiListBox::clear() {
 // 30 px for two lines of Arial Bold 9, 16 for one)
 int UiListBox::itemHeight(const ListBoxItem& item) const {
     int lines = std::max<int>(1, (int)item.lines.size());
-    int h = lines * line_height + (wrapped ? spacing : 2);
+    int h = lines * linePitch() + (wrapped ? spacing : 2);
     // ours: a wrapped row with an icon (the scenario page's goals) is as
     // tall as the icon column, measured 32 px against the original's
     if (wrapped && !toggle_select && !item.iconPath.empty())
@@ -195,12 +195,13 @@ std::string UiListBox::getSelectedText() const {
 
 void UiListBox::wrapItems(SDL_Renderer* renderer) {
     int room = dx - minicon_width;
+    // (measured: the original breaks a row's words on the font's own widths,
+    // as its DrawText does - FontManager::getWrapWidth - not on the drawn
+    // line's picture, which is wider by its outline: "Select the Zoom Out
+    // button, then the Zoom In button." fits one goal line in the original)
+    (void)renderer;
     auto width = [&](const std::string& s) {
-        SDL_Texture* t = resource_manager->getStringTexture(
-            renderer, font_id, s, forecolor, font_size_id, shadowText());
-        int w = 0, h = 0;
-        if (t) resource_manager->getTextSize(t, &w, &h);
-        return w;
+        return resource_manager->getWrapWidth(font_id, font_size_id, s);
     };
     for (ListBoxItem& item : items) {
         if (!item.lines.empty()) continue;
@@ -378,6 +379,8 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 const int column = minicon_width > 0 ? minicon_width : 24;
                 if (iw > 0 && ih > 0 && art) {
                     SDL_Rect iconRect = {cached_rect.x + 1 + std::max(0, (column - iw) / 2), item_y + (h - ih) / 2, iw, ih};
+                    if (item.iconArt && anchorsIcons())
+                        iconRect = anchoredIcon(item.iconArt, item_y, h, iw, ih);
                     if (item.iconArt) {
                         item.iconArt->draw(renderer, &iconRect, CompassDirection::N);
                     } else {
@@ -387,7 +390,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                     }
                 }
             }
-            int ty = wrapped && !hasIcon ? item_y : item_y + (h - (int)item.lines.size() * line_height) / 2;
+            int ty = wrapped && !hasIcon ? item_y : item_y + (h - (int)item.lines.size() * linePitch()) / 2;
             for (const std::string& line : item.lines) {
                 SDL_Texture* t = resource_manager->getStringTexture(
                     renderer, font_id, line, item.hasColor ? item.color : forecolor, font_size_id, shadowText());
@@ -397,7 +400,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                     SDL_Rect dst = {cached_rect.x + minicon_width, ty, tw, th};
                     ZT_RenderCopy(renderer, t, nullptr, &dst);
                 }
-                ty += line_height;
+                ty += linePitch();
             }
             item_y += h;
         }
@@ -457,10 +460,15 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             int iw = 0, ih = 0;
             item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
             int column = minicon_width > 0 ? minicon_width : 24;
+            SDL_Rect iconRect;
+            if (anchorsIcons()) {
+                iconRect = anchoredIcon(item.iconArt, item_rect.y, item_height, iw, ih);
+            } else {
             float fit = std::min(1.0f,std::min((column-6.0f)/std::max(1,iw),(item_height-4.0f)/std::max(1,ih)));
             iw = std::max(1,static_cast<int>(iw*fit));ih = std::max(1,static_cast<int>(ih*fit));
-            SDL_Rect iconRect = {item_rect.x + 3 + std::max(0, (column - 6 - iw) / 2),
-                                 item_rect.y + (item_height - ih) / 2, iw, ih};
+            iconRect = {item_rect.x + 3 + std::max(0, (column - 6 - iw) / 2),
+                        item_rect.y + (item_height - ih) / 2, iw, ih};
+            }
             if (minicon_width <= 0) text_x_offset = 24;
             if (art)
                 item.iconArt->draw(renderer, &iconRect, CompassDirection::N);
@@ -543,9 +551,13 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                         first = second = nullptr;
                     }
                     if (first && second && fh + sh <= item_height + 4) {
-                        const int top = item_rect.y + (item_height - fh - sh) / 2;
+                        int top = item_rect.y + (item_height - fh - sh) / 2, second_y = top + fh;
+                        if (anchorsIcons()) {
+                            top = item_rect.y + (item_height - 2 * linePitch()) / 2;
+                            second_y = top + linePitch();
+                        }
                         SDL_Rect r1 = {item_rect.x + text_x_offset, top, fw, fh};
-                        SDL_Rect r2 = {item_rect.x + text_x_offset, top + fh, sw, sh};
+                        SDL_Rect r2 = {item_rect.x + text_x_offset, second_y, sw, sh};
                         if (RenderSettings::drawsUiText()) {
                             ZT_RenderCopy(renderer, first, nullptr, &r1);
                             ZT_RenderCopy(renderer, second, nullptr, &r2);
@@ -569,7 +581,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 SDL_Rect text_rect = {
                     centered ? item_rect.x + (item_rect.w - tex_w) / 2
                              : item_rect.x + text_x_offset,
-                    item_rect.y + (item_height - tex_h) / 2,
+                    item_rect.y + (item_height - (anchorsIcons() ? linePitch() : tex_h)) / 2,
                     tex_w, tex_h
                 };
                 if (text_texture && tex_w <= available && RenderSettings::drawsUiText())
@@ -581,4 +593,9 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
 
     // The scrollbar is its own element (UiScrollBar), linked by the layout
     drawChildren(renderer, &cached_rect);
+}
+SDL_Rect UiListBox::anchoredIcon(Animation* icon, int rowY, int rowH, int iw, int ih) const {
+    int ax = 0, ay = 0;
+    icon->anchorOffset(CompassDirection::N, &ax, &ay);
+    return SDL_Rect{cached_rect.x + ax, rowY + rowH / 2 - ih / 2 + ay, iw, ih};
 }
