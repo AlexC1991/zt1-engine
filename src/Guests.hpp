@@ -45,6 +45,11 @@ class Guests {
   friend int runShowChecks(class World &, class UiGameScreen &, class ZooSim &, const std::string &,
                            const std::string &, const std::function<void(const char *)> &);
 public:
+  // A guest's donation, done watching an exhibit, before its doubling and
+  // $10 cap (guestDoneViewingExhibit 0x42ea14): cDonationFactor x the time
+  // watched (100 ns units; watched is seconds of play, a 12 s game day) x
+  // (its area's suitability + tour guide bonus) x 0.01
+  static double donationFor(double watched, int suitAndGuide);
   enum class Kind { Man, Woman, Boy, Girl };
   struct Type {
     Kind kind = Kind::Man;

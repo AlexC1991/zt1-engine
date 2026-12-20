@@ -3535,10 +3535,20 @@ void Guests::viewNext(Guest &g) {
   playGawk(g);
 }
 
+// A done-watching donation before the Microsoft doubling and the $10 cap
+// (guestDoneViewingExhibit 0x42ea14, below): the game time watched in 100
+// ns units - a 12 s game day is 864e9 - x cDonationFactor x suitability
+// and guide bonus x 0.01
+double Guests::donationFor(double watched, int suitAndGuide) {
+  return Original::economy().donationFactor * (watched * (864e9 / 12.0)) * suitAndGuide * 0.01;
+}
+
 // Done watching (Task70's atTarget 0x42e9f9 -> guestDoneViewingExhibit
 // 0x42ea14): the game time since it began (+0x298) onto the exhibit's
 // viewing time (+0x128), then a donation: its viewing area sees an animal,
-// none of them sick, not crowded (0x425f6a under 50): cAdmissionMultiple x
+// none of them sick, not crowded (0x425f6a under 50): cDonationFactor
+// ([0x638048]+0x1170, the economy's +0x1160 - 4.1108e-13 read live in
+// Tutorial 3, 2026-12-20) x
 // the time (100 ns units) x (its area's habitat's +0xe8, its animals'
 // average happiness, + its area's
 // tour guide bonus, +0x58: 0x426236) x 0.01, $10 at most; its area let go
@@ -3570,9 +3580,7 @@ void Guests::viewDone(Guest &g) {
   }
   const int crowd = areaCrowd(g);
   if (n > 0 && !sick && crowd < Original::donationCrowdLimit) {
-    // (game time in 100 ns units: a 12 s game day is 864e9)
-    double ticks = watched * (864e9 / 12.0);
-    double d = Original::economy().admissionMultiple * ticks * (suit + guide) * 0.01;
+    double d = donationFor(watched, suit + guide);
     // (an exhibit named "Microsoft": doubled before the $10 cap, 0x42eb0e -
     // flag 0x63c54e)
     if (RenameCheats::flags().microsoft)

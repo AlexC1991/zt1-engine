@@ -13,6 +13,7 @@
 //   With the money, the same click buys it.
 // <out>/finance-checks.txt is the report.
 #include "World.hpp"
+#include "Guests.hpp"
 #include "SaveGame.hpp"
 #include "ZooReader.hpp"
 #include "MemoryManager.hpp"
@@ -153,6 +154,22 @@ int runFinanceChecks(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
           Original::guestArrivalChance[0][0] == 0 && Original::guestArrivalChance[0][2] == 3 &&
               Original::guestArrivalChance[0][4] == 4 && Original::guestArrivalChance[1][0] < 0 &&
               Original::guestArrivalChance[2][0] < 0 && Original::guestArrivalChance[3][2] == 0);
+  }
+
+  // A guest's exhibit donation (guestDoneViewingExhibit 0x42ea14):
+  // cDonationFactor ([0x638048]+0x1170, 4.1108e-13 read live), not
+  // cAdmissionMultiple (+0x1180, 3.5) - measured 2026-12-20, Tutorial 3
+  // left to run in the original: about $17 of donations in January (books
+  // row 8), where the wrong factor gave ours $90
+  {
+    Original::loadEconomy(rm);
+    const double hour = Guests::donationFor(12.0 / 24.0, 100), day = Guests::donationFor(12.0, 80);
+    char said[160];
+    std::snprintf(said, sizeof said, "a guest's donation: cDonationFactor %g x the time watched x suitability - $%.4f for a game hour at 100",
+                  Original::economy().donationFactor, hour);
+    check(said,
+          std::fabs(Original::economy().donationFactor - 4.1108e-13) < 1e-16 && std::fabs(hour - 0.0148) < 0.0001 &&
+              std::fabs(day - 0.2842) < 0.0001);
   }
 
   // A private foundation (zoo.exe 0x4351a9, 0x613e4a): only Tutorial 2's
