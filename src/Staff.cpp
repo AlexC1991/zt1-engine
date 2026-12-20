@@ -857,7 +857,12 @@ bool Staff::walkable(int x, int y, const WorldMap &map, const Fences &fences, in
   return true;
 }
 
-// From a tile to its neighbour: no fence on the edge between, no cliff
+// From a tile to its neighbour: no fence on the edge between. Any height step
+// is crossed (zoo.exe: the staff classes' edge test, class slot 0x15c, is
+// 0x41215f, which returns 1 - ZTKeeper, ZTMaintenanceWorker, ZTTourGuide,
+// ZTHelicopter, ZTStaff - where guests' 0x414728 reads the tile's cliff bits.
+// measured 2026-12-20 in the Lab's Play original, Dinosaur Digs tutorial: a
+// scientist on the plaza's one-step raised square walked down it to the gate)
 bool Staff::canStep(int x, int y, int nx, int ny, const WorldMap &map, const Fences &fences,
                     int access) const {
   Fences::Edge e = nx != x ? Fences::Edge{false, std::max(x, nx), y}
@@ -871,32 +876,7 @@ bool Staff::canStep(int x, int y, int nx, int ny, const WorldMap &map, const Fen
   if (const Fences::Piece *p = fences.at(e))
     if (!(p->gate && access >= 0 && fences.exhibitOf(e) == access) && (p->tank >= 0 || this->viewing.habitatFence(fences, p->type)))
       return false;
-  return cornersMeet(x, y, nx, ny, map);
-}
-
-// ours: two neighbouring tiles' shared corners meet (no cliff between)
-bool Staff::cornersMeet(int x, int y, int nx, int ny, const WorldMap &map) {
-  const MapTile *a = map.getTile(x, y), *b = map.getTile(nx, ny);
-  if (!a || !b)
-    return false;
-  // The corners they share must meet
-  int a0, a1, b0, b1;
-  if (nx > x) {
-    a0 = a->cornerHeight[CORNER_X1Y0]; a1 = a->cornerHeight[CORNER_X1Y1];
-    b0 = b->cornerHeight[CORNER_X0Y0]; b1 = b->cornerHeight[CORNER_X0Y1];
-  } else if (nx < x) {
-    a0 = a->cornerHeight[CORNER_X0Y0]; a1 = a->cornerHeight[CORNER_X0Y1];
-    b0 = b->cornerHeight[CORNER_X1Y0]; b1 = b->cornerHeight[CORNER_X1Y1];
-  } else if (ny > y) {
-    a0 = a->cornerHeight[CORNER_X0Y1]; a1 = a->cornerHeight[CORNER_X1Y1];
-    b0 = b->cornerHeight[CORNER_X0Y0]; b1 = b->cornerHeight[CORNER_X1Y0];
-  } else {
-    a0 = a->cornerHeight[CORNER_X0Y0]; a1 = a->cornerHeight[CORNER_X1Y0];
-    b0 = b->cornerHeight[CORNER_X0Y1]; b1 = b->cornerHeight[CORNER_X1Y1];
-  }
-  // Where the shared corners disagree at all the map has a cliff there
-  // (the renderer draws a wall): nobody walks up or down it
-  return a0 == b0 && a1 == b1;
+  return map.getTile(x, y) && map.getTile(nx, ny);
 }
 
 Fences::Fit Staff::canPlace(float x, float y, const WorldMap &map, const Fences &fences) const {
@@ -2319,8 +2299,8 @@ int Staff::exhibitAccess(int exhibit, const WorldMap &map, const Fences &fences)
 // with the fence lifted (staffStepCost 0x41456c both ways, the larger) at
 // impassableStepCost - 1 or more, 4; either tile holding something (its +0x10
 // cell; a tank's inside tile, any of its cells), 3; else crossable, 0.
-// ours: the step impassable where our staff can't step (canStep's corners,
-// water for a land exhibit, off the map), something on a tile is the world
+// ours: the step impassable where our staff can't step (water for a land
+// exhibit, off the map; any height step is crossed, as canStep), something on a tile is the world
 // index's blocked tiles, tank filters and DRT bases; each crossable step
 // costs the same (the original's per-terrain costs not read), so the first
 // crossable pair is the fallback
@@ -2340,9 +2320,6 @@ int Staff::gateCross(int exhibit, int ix, int iy, int ox, int oy, const WorldMap
     return 4;
   auto water = [](const MapTile *t) { return t->terrainType == 9 || t->terrainType == 10; };
   if (water(b) || (!tank && water(a)))
-    return 4;
-  // (the corners the two tiles share must meet: our staff's step)
-  if (!tank && !cornersMeet(ix, iy, ox, oy, map))
     return 4;
   cost = 1;
   auto occupied = [&](int x, int y) {
@@ -3420,6 +3397,55 @@ int Staff::hire(int type, float x, float y, const WorldMap &map, const Fences &f
 // its lists of tiles with no way; a keeper's 0x4e76bb, with the habitat it stands in an exhibit - +0x2c clear -
 // and no keeper at its duties there (+0x132) or fewer than two (+0xf0), takes Task6e_DutiesInHabitat at
 // priority 0: the keeper begins its duties there). ours: the visit begun just inside the exhibit, by its gate
+// A keeper saved on its way to a habitat walks on to it (zoo.exe UnitBase
+// load 0x4547cc, its task state 0x454aaf: task 0x65, a keeper going to a
+// habitat, and the tile it is walking to, by the habitat's gate). measured:
+// 2026-12-20, the Lab's Play original, Tutorial 3 - Zookeeper 1, saved in
+// Exhibit 1 on task 0x65 to 43,38, walked to Exhibit 3 and Zookeeper 2 (to
+// 26,39) to Exhibit 2, keeping their task 0x65 all the way; ours, picking
+// afresh, sent the second to Exhibit 1 and bought the first food days late
+bool Staff::resumeVisit(Member &m, int tx, int ty, const WorldMap &map, Fences &fences) {
+  if (m.type < 0 || m.type >= static_cast<int>(this->typeList.size()))
+    return false;
+  const Kind kind = this->typeList[m.type].kind;
+  if (kind != Kind::Keeper && kind != Kind::Scientist && kind != Kind::Trainer)
+    return false;
+  for (const auto &kv : fences.pieces()) {
+    if (!kv.second.gate)
+      continue;
+    const int ex = fences.exhibitOf(kv.first);
+    const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr;
+    if (!e)
+      continue;
+    const Fences::Edge &g = kv.first;
+    const int ax = g.alongX ? g.x : g.x - 1, ay = g.alongX ? g.y - 1 : g.y;
+    const bool aIn = fences.exhibitAt(ax, ay) == ex;
+    const int ox = aIn ? g.x : ax, oy = aIn ? g.y : ay, ix = aIn ? ax : g.x, iy = aIn ? ay : g.y;
+    if (!((tx == ox && ty == oy) || (tx == ix && ty == iy)))
+      continue;
+    m.outX = ox + 0.5f;
+    m.outY = oy + 0.5f;
+    m.inX = ix + 0.5f;
+    m.inY = iy + 0.5f;
+    m.access = -1;
+    m.dutyId = kGoingTo;
+    m.dutyArg = e->name;
+    if (!findPath(m, ox, oy, map, fences, m.outX, m.outY)) {
+      m.dutyId = kMonitoring;
+      m.dutyArg.clear();
+      return false;
+    }
+    m.job = Job::Visit;
+    m.visit = ex;
+    m.phase = 0;
+    m.invalid.clear();
+    m.unreachable.clear();
+    ZT_STEP("0x454aaf", "Loaded on its way to an exhibit: it walks on there", {"exhibit", e->name});
+    return true;
+  }
+  return false;
+}
+
 void Staff::placed(int id, const WorldMap &map, Fences &fences) {
   Member *m = member(id);
   if (!m || m->type < 0 || m->type >= static_cast<int>(this->typeList.size()))

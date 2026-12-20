@@ -37,7 +37,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x5A543153; // "S1TZ"
 constexpr uint32_t kMapMagic = 0x504D3153; // "S1MP": a map design (saveMap)
-constexpr uint32_t kVersion = 30; // 30: animals' breath and its check's countdown. // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
+constexpr uint32_t kVersion = 31; // 31: the map's entrance tile (the zoo's inside is found from it). // 30: animals' breath and its check's countdown. // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
 
 // A little binary writer and reader: numbers as they are, strings with
 // their length, vectors with their count
@@ -931,6 +931,9 @@ bool SaveGame::loadOriginalWorld(World &world) {
             m->exhibits.push_back(ex);
         }
       }
+      // (a keeper on its way to a habitat walks on to it: Staff::resumeVisit)
+      if (o.task == 0x65 && o.taskTile[0] >= 0)
+        st.resumeVisit(*m, o.taskTile[0], o.taskTile[1], map, f);
     }
     staffCount++;
   }
@@ -1149,8 +1152,10 @@ std::string SaveGame::checkOriginalImport(World &world) {
   }
   for (const auto &o : z.getObjects()) if (o.hasStaff) {
     const auto *worker = world.staff.member(int(o.id));
+    // (a keeper saved going to a habitat walks on to it; the rest start afresh)
+    const bool visiting = worker && worker->job == Staff::Job::Visit && o.task == 0x65;
     check("original worker " + o.name + " identity and safe task restart", worker &&
-          worker->name == o.name && worker->job == Staff::Job::None &&
+          worker->name == o.name && (worker->job == Staff::Job::None || visiting) &&
           worker->showTank < 0 && !worker->climbing && worker->tank < 0);
   }
   // A saved damaged fence must not become new, and a saved pump must
@@ -1241,7 +1246,15 @@ std::string SaveGame::checkOriginalImport(World &world) {
   if (restored) {
     check("native snapshot keeps original dimensions", bootstrap.worldMap.width == world.worldMap.width && bootstrap.worldMap.height == world.worldMap.height);
     check("native snapshot keeps objects and boundary pieces", bootstrap.placedObjects.objects().size() == world.placedObjects.objects().size() && bootstrap.fences.pieces().size() == world.fences.pieces().size());
-    check("native snapshot keeps inside/outside zoo boundaries", bootstrap.fences.inside == world.fences.inside);
+    {
+      int differ = 0;
+      for (size_t k = 0; k < std::min(bootstrap.fences.inside.size(), world.fences.inside.size()); k++)
+        differ += bootstrap.fences.inside[k] != world.fences.inside[k];
+      check("native snapshot keeps inside/outside zoo boundaries (" + std::to_string(differ) + " tiles differ, entrance " +
+                std::to_string(world.fences.entranceX) + "," + std::to_string(world.fences.entranceY) + " -> " +
+                std::to_string(bootstrap.fences.entranceX) + "," + std::to_string(bootstrap.fences.entranceY) + ")",
+            bootstrap.fences.inside == world.fences.inside);
+    }
     bool levels=true;
     for(const auto &ex:world.fences.exhibitList) if(ex.tank) {
       const auto *copy=bootstrap.fences.exhibit(ex.id);
@@ -1254,15 +1267,19 @@ std::string SaveGame::checkOriginalImport(World &world) {
       const auto tiles=ex.tiles;const int ground=ex.groundHeight;
       check("original tank has no invented pre-excavation ground",ex.before.empty());
       Fences::Edge edge{};bool found=false;
-      for(const auto &[at,piece]:bootstrap.fences.edges)if(piece.tank==ex.id||piece.tank2==ex.id) {edge=at;found=true;break;}
+      // (a wall that is this tank's own: one shared with the tank next door
+      // may be that one's, whose removal takes it instead)
+      for(const auto &[at,piece]:bootstrap.fences.edges)if(piece.tank==ex.id) {edge=at;found=true;break;}
       if(found)bootstrap.fences.remove(edge,bootstrap.worldMap);
-      bool restoredGround=found;
+      bool restoredGround=found;std::string wrong;
       for(auto [x,y]:tiles) {
         const auto *tile=bootstrap.worldMap.getTile(x,y);
-        restoredGround=restoredGround&&tile&&tile->terrainType==0&&tile->height==ground;
-        if(tile)for(int height:tile->cornerHeight)restoredGround=restoredGround&&height==ground;
+        bool ok=tile&&tile->terrainType==0&&tile->height==ground;
+        if(tile)for(int height:tile->cornerHeight)ok=ok&&height==ground;
+        if(!ok&&wrong.empty()&&tile)wrong=" (tile "+std::to_string(x)+","+std::to_string(y)+": terrain "+std::to_string(tile->terrainType)+" height "+std::to_string(tile->height)+", ground "+std::to_string(ground)+")";
+        restoredGround=restoredGround&&ok;
       }
-      check("demolishing imported tank uses level surrounding-ground fallback",restoredGround);
+      check("demolishing imported tank uses level surrounding-ground fallback"+(found?wrong:std::string(" (no wall piece found)")),restoredGround);
       break; // remove invalidates exhibit references; reload the untouched snapshot below.
     }
     Features::tankGroundBack=restoreGround;
@@ -1813,6 +1830,10 @@ void SaveGame::putWorld(void *out, World &world) {
     o.str(k);
     o.raw(n);
   }
+  // (v31: the map's entrance tile, which the zoo's inside is found from -
+  // ours: a world loaded over another map keeps it)
+  o.raw(world.fences.entranceX);
+  o.raw(world.fences.entranceY);
 }
 
 bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
@@ -2035,6 +2056,10 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
   for (uint32_t n = i.count(); n > 0 && !i.bad; n--) {
     std::string k = i.str();
     po.counts[k] = i.raw<int>();
+  }
+  if (version >= 31) {
+    i.get(f.entranceX);
+    i.get(f.entranceY);
   }
   if (!i.bad) world.refindInside();
   return !i.bad;

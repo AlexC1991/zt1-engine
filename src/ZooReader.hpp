@@ -89,6 +89,10 @@ public:
     uint32_t strength = 0, life = 0; // (life under 1: broken)
     bool portal = false;             // a tank wall that's a show portal
     int movementMode = 0;            // units: 3 inside a tank
+    // A unit's task when saved (UnitBase::load 0x4547cc, its task state
+    // 0x454aaf: +0x14) and the two places that state keeps
+    int32_t task = 0;
+    std::array<int32_t, 3> taskTile{}, taskDest{};
     struct Animal {
       int32_t happiness = 0, hunger = 0, health = 0, energy = 0;
       bool female = false;

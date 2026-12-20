@@ -361,6 +361,9 @@ public:
   void moveTo(int id, float x, float y);
   // A staff member just put down (hired, or set down again): a keeper inside an exhibit begins its duties there
   void placed(int id, const WorldMap &map, Fences &fences);
+  // A keeper loaded from the original's save on its way to an exhibit
+  // (task 0x65 to the tile at tx, ty) walks on to it
+  bool resumeVisit(Member &m, int tx, int ty, const WorldMap &map, Fences &fences);
 
   void update(float seconds, const WorldMap &map, Fences &fences);
   // A walker's speed, tiles a second: fleeing, running or walking
@@ -599,7 +602,6 @@ private:
   bool walkable(int x, int y, const WorldMap &map, const Fences &fences, int access = -1) const;
   bool canStep(int x, int y, int nx, int ny, const WorldMap &map, const Fences &fences,
                int access = -1) const;
-  static bool cornersMeet(int x, int y, int nx, int ny, const WorldMap &map);
   bool keeperWork(Member &m, const WorldMap &map, Fences &fences, int finished = -1);
   void visitStep(Member &m, const WorldMap &map, Fences &fences);
   bool needsVisit(const Member &m, int exhibit, const Fences &fences) const;

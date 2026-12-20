@@ -224,8 +224,14 @@ int movement(Cursor &r) {
 void baseUnit(Cursor &r, ZooReader::ZooObject &o) {
   const uint32_t v = r.v;
   r.skip(2 + 10);
-  r.skip(16); // (the target block, 0x454aaf)
-  r.skip(v <= 85 ? 16 : 24);
+  // (the task state, zoo.exe 0x454aaf: +0x14 its task, +0x18 its target,
+  // +0x1c the target's id, +0x20; then two places, x and y - and from
+  // version 86 a third value each)
+  o.task = r.i32(); r.skip(12);
+  for (auto *at : {&o.taskTile, &o.taskDest}) {
+    (*at)[0] = r.i32(); (*at)[1] = r.i32();
+    if (v > 85) (*at)[2] = r.i32();
+  }
   r.skip(2);
   if (v >= 53)
     r.skip(8);

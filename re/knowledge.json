@@ -15495,6 +15495,13 @@
    "provisional": false,
    "summary": "The zoo view's mouse handling (4.5 KB): what's under the cursor, placing things - refused outside the zoo's wall with 10311 \"Zoo objects can only be placed inside the main zoo wall.\" - the hover price (0x443d97). Edge scrolling, the minimap and setPlaceItem call it"
   },
+  "0x4df3e8": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "objectNeedsWater",
+   "provisional": false,
+   "summary": "Whether a held object may stand where it is: false for a non-fence object without cLand (+0x12e) when any of its tiles is neither water terrain nor a tank's - 10564 This object must be placed on water terrain"
+  },
   "0x4df56d": {
    "by": "Claude",
    "confidence": "sure",
@@ -21635,6 +21642,20 @@
    "provisional": false,
    "summary": "A guest's donation: booksAddDonation 0x42ebbe, then the cash 0x40f018. Read"
   },
+  "0x609ae0": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "placementCubeBack",
+   "provisional": false,
+   "summary": "The placement cube's back edges for a held thing (objects/3dgrid bottom and mid art)"
+  },
+  "0x609ee1": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "placementCubeFront",
+   "provisional": false,
+   "summary": "The placement cube's front edges for a held thing (objects/3dgrid bottom and mid art)"
+  },
   "0x60b086": {
    "by": "Claude",
    "confidence": "sure",
@@ -23165,10 +23186,10 @@
    "summary": "The random seed: seed = seed*0x343fd + 0x269ec3, (seed>>16)&0x7fff - the C runtime's rand, inlined in 386 places"
   },
   "0x638068": {
-   "by": "batty251 (read its uses)",
+   "by": "Claude",
    "kind": "other",
    "name": "zooViewCached",
-   "summary": "zooView's cache: uiFind(7000)"
+   "summary": "zooView's cache: uiFind(7000). Its held list +0x36c (node next, prev, data; data+0x10 the unit, its place +0x114) - measured 2026-12-20: a held marine animal over a full tank sits at the pick at the water's surface"
   },
   "0x63806c": {
    "by": "batty251 (read initLocale)",
@@ -49645,6 +49666,66 @@
    "by": "batty251",
    "on": "2026-12-14",
    "what": "Note at 0x4d3444: UIControl reset: shadowtext flag +0x344 = 0 by default; shadowtext= in a layout sets it (loadConfig 0x4d32c9 line 244). The button reset 0x4d3635 (vtable 0x631a20, reads graycolor/selectcolor) sets it to 1 unless [0x638f09] is set and [0x63858a] isn't; another class, vtable 0x631b04 (0x510a60 via 0x4d367a), also defaults to 1. List box text and entries are drawn by 0x419c3d with the list's own +0x344 (0x41a58d, 0x419a9a, 0x4f12ea). Open (N25): which default UIListBox has - the content filter list (xpac.lyt 22900) is flat in the original, the scenario list shadowed, neither sets shadowtext=."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x41215f: Staff step over any height edge: measured 2026-12-20 in the DD tutorial (scn19), a scientist on the plaza's one-step raised square (34..38 x 42..46) walked down to its gate. Ported: Staff::canStep no longer refuses cliffs (ours had invented that)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x4df7e8: Held things drawn after the world (0x432bd7): for each in the zoo view's held list (+0x36c) whose type is cUsesPlacementCube (+0x6e): the cube's back (0x609ae0, 0x60a2e2), the thing (slot 0x58, tinted +0x500 fits / +0x504 not / +0x50c), the cube's front (0x609ee1, 0x60a5da). Art objects/3dgrid bottom (+0x51c) and mid (+0x584), 2 px lines. Box: slot 0x98 placement footprint, top at +cHeight (slot 0xe4), down by cHeight+cDepth (type +0x68), 16 px a unit. Measured 2026-12-20 (orca ball): 1x4 tiles, 128 px deep, lines (127,239,127) / (239,127,127). Ported: World::draw"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x4df3e8: zooViewMouse's water rule (from 0x4e016d): a non-fence object whose type has +0x12e clear (cLand != 1, sceneryTypeLoad 0x4ba5b0 at 0x4bac33, default 1) needs every tile water terrain (+0x83 & 3) or a tank's (+0x85 & 0x20), else message 10564 at 0x4e630c. The 16 cLand = 0 scenery: show toys, icefloe/icekeg/rockraft, atlruin1-3. Ported: World::objectFit"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Named 0x4df3e8 objectNeedsWater"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Named 0x609ae0 placementCubeBack"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Named 0x609ee1 placementCubeFront"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Global 0x638068 = zooViewCached"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x42ea14: Read 2026-12-20 (#385): the done-viewing donation multiplies [0x638048]+0x1170, cDonationFactor (4.1108e-13 read live in Tutorial 3), not +0x1180 cAdmissionMultiple (3.5): x the time watched (game FILETIME, 100 ns) x (suitability + guide bonus) x 0.01, $10 at most. Ours had used cAdmissionMultiple and gave about $90 in Tutorial 3's first January against the original's about $17 (books row 8)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x4dc202: Measured 2026-12-20 (#385): a goal popup that comes while the terrain tool's button is held ends the drag in the original too - Tutorial 3, a slow held rainforest drag: PLACE_RAINFOREST's popup came mid-drag and the painted count stayed at 77 for the rest of the held moves. Goals are checked every 1500 ms of world time (goalsCheckTick 0x435a48, +0x14), so how far a drag gets depends on the hand's speed, in both games."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x49d7c7: Measured 2026-12-20 (#385, Tutorial 3): both keepers unassigned (+0x260 empty, +0x2a0 0); Zookeeper 1 saved standing in Exhibit 1. Visits: Exhibit 2 stamped +0xec at tick 2114, its keeper heading for Exhibit 4 by 2115 (an empty visit lasts about a tick); Exhibit 3 at 2128, its keeper then heading for Exhibit 1; Exhibits 1 and 4 at ~2164. Food bought at Exhibit 3 (~day 4) and Exhibit 4 (~day 7.5); the starting piles (carnchow, habitat +0xa8 type 1 = 1000) are in Exhibits 1 and 2. Ours sends the outside keeper to Exhibit 1 at its first pick (Zookeeper 1, with nothing to do there, already walking out), so its first food is bought ~2-3 days later. Open: when the original's first pick runs relative to the inside keeper's resumed task, and whether +0x132 (cached, recounted only when +0x2d is set) counts it then."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x454aaf: Read 2026-12-20 (#385): the unit's task state as saved - +0x14 the task, +0x18 its target, +0x1c the target's id, +0x20, then two places (x, y; from version 86 a third value each). Tutorial 3's save holds both keepers on task 0x65 with the first place their habitat's gate tile (Zookeeper 1 43,38 = Exhibit 3, Zookeeper 2 26,39 = Exhibit 2); loaded, they walk on there keeping task 0x65 (+0x18 stays 0) and start duties 0x6e on arrival. Maintenance workers were saved on task 0x78. Ours: ZooReader baseUnit reads them (task, taskTile, taskDest); Staff::resumeVisit."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "what": "Note at 0x49d7c7: Update 2026-12-20 (#385): the Tutorial 3 difference was not this pick - the save itself holds both keepers already on their way (task 0x65 to Exhibit 3's and Exhibit 2's gates, see 0x454aaf); ours re-picked at load. Also seen: +0xf4 (headed) stays 0 for a keeper walking on from the save, and is set when a keeper hops from a finished habitat to the next."
   }
  ],
  "notes": {
@@ -50898,6 +50979,11 @@
    "on": "2026-11-19",
    "text": "plumbing: container, allocator or string template code - it calls only the allocator, the C runtime and other such code (found by call pattern, not read one by one)"
   },
+  "0x41215f": {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "text": "Staff step over any height edge: measured 2026-12-20 in the DD tutorial (scn19), a scientist on the plaza's one-step raised square (34..38 x 42..46) walked down to its gate. Ported: Staff::canStep no longer refuses cliffs (ours had invented that)"
+  },
   "0x41218b": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -51847,6 +51933,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x42ea14": {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "text": "Read 2026-12-20 (#385): the done-viewing donation multiplies [0x638048]+0x1170, cDonationFactor (4.1108e-13 read live in Tutorial 3), not +0x1180 cAdmissionMultiple (3.5): x the time watched (game FILETIME, 100 ns) x (suitability + guide bonus) x 0.01, $10 at most. Ours had used cAdmissionMultiple and gave about $90 in Tutorial 3's first January against the original's about $17 (books row 8)."
   },
   "0x42ee07": {
    "by": "Claude",
@@ -52840,8 +52931,8 @@
   },
   "0x454aaf": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "Round 13 (2026-11-18), measured in the Lab's Play original: an every-item units zoo saved with four keepers on task 0x65 (each with its destination, unit +0x238/+0x23c) and two on 0x6f (jobs 0xf, 0xd) and reloaded - the 0x65 keepers kept task and exact destinations, the 0x6f ones still chasing/boxing. A DRT helicopter saved in flight (task 0x6f job 0xd, +0x298 1) reloaded still on 0x6f job 0xd, flying. Ours v26 (SaveGame staff block): every staff member's work whole."
+   "on": "2026-12-20",
+   "text": "Read 2026-12-20 (#385): the unit's task state as saved - +0x14 the task, +0x18 its target, +0x1c the target's id, +0x20, then two places (x, y; from version 86 a third value each). Tutorial 3's save holds both keepers on task 0x65 with the first place their habitat's gate tile (Zookeeper 1 43,38 = Exhibit 3, Zookeeper 2 26,39 = Exhibit 2); loaded, they walk on there keeping task 0x65 (+0x18 stays 0) and start duties 0x6e on arrival. Maintenance workers were saved on task 0x78. Ours: ZooReader baseUnit reads them (task, taskTile, taskDest); Staff::resumeVisit."
   },
   "0x457a0c": {
    "by": "Claude",
@@ -53710,8 +53801,8 @@
   },
   "0x49d7c7": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Round 7: iVar4 = the habitat it stands in (slot 0x24c) is left out of both looks; +0xf4 counts a keeper still at its duties there (decremented only at its next pick), so the second look's +0xf0 + +0xf4 < 2 shuts out a habitat with one keeper at work, not one with a keeper only on its way. Ported (Staff::keeperWork, keepersAt)"
+   "on": "2026-12-20",
+   "text": "Update 2026-12-20 (#385): the Tutorial 3 difference was not this pick - the save itself holds both keepers already on their way (task 0x65 to Exhibit 3's and Exhibit 2's gates, see 0x454aaf); ours re-picked at load. Also seen: +0xf4 (headed) stays 0 for a keeper walking on from the save, and is set when a keeper hops from a finished habitat to the next."
   },
   "0x49d9c2": {
    "by": "Claude",
@@ -54688,6 +54779,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x4dc202": {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "text": "Measured 2026-12-20 (#385): a goal popup that comes while the terrain tool's button is held ends the drag in the original too - Tutorial 3, a slow held rainforest drag: PLACE_RAINFOREST's popup came mid-drag and the painted count stayed at 77 for the rest of the held moves. Goals are checked every 1500 ms of world time (goalsCheckTick 0x435a48, +0x14), so how far a drag gets depends on the hand's speed, in both games."
+  },
   "0x4dd33a": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -54708,10 +54804,20 @@
    "on": "2026-11-25",
    "text": "Measured 11-25 (MM tutorial 2): the snap at 0x4df6f9 (slot 0x94 footprint: 1 -> quarter middle, else tile middle/corner by half the footprint odd/even, then 0x40f26c) runs for every held unit, animals too - the orca (4x6) went down at 31.0, 34.5. Engine: World adopt preview"
   },
+  "0x4df3e8": {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "text": "zooViewMouse's water rule (from 0x4e016d): a non-fence object whose type has +0x12e clear (cLand != 1, sceneryTypeLoad 0x4ba5b0 at 0x4bac33, default 1) needs every tile water terrain (+0x83 & 3) or a tank's (+0x85 & 0x20), else message 10564 at 0x4e630c. The 16 cLand = 0 scenery: show toys, icefloe/icekeg/rockraft, atlruin1-3. Ported: World::objectFit"
+  },
   "0x4df425": {
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: UI - panel / list / button code of the animals screens (info panel refresh, buy list, recommendations text, main bar meter, Sell / Move Animal buttons); the rules behind them are in the named gameplay functions; read in outline (ui calls, strings) 2026-11-21"
+  },
+  "0x4df7e8": {
+   "by": "Claude",
+   "on": "2026-12-20",
+   "text": "Held things drawn after the world (0x432bd7): for each in the zoo view's held list (+0x36c) whose type is cUsesPlacementCube (+0x6e): the cube's back (0x609ae0, 0x60a2e2), the thing (slot 0x58, tinted +0x500 fits / +0x504 not / +0x50c), the cube's front (0x609ee1, 0x60a5da). Art objects/3dgrid bottom (+0x51c) and mid (+0x584), 2 px lines. Box: slot 0x98 placement footprint, top at +cHeight (slot 0xe4), down by cHeight+cDepth (type +0x68), 16 px a unit. Measured 2026-12-20 (orca ball): 1x4 tiles, 128 px deep, lines (127,239,127) / (239,127,127). Ported: World::draw"
   },
   "0x4e00d3": {
    "by": "Claude",

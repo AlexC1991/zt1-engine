@@ -1391,9 +1391,12 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
                         const std::vector<Input> &raw) {
   if (!g_hud || !g_world)
     return;
-  // Undo greyed out with nothing to undo
+  // Undo greyed out with nothing to undo, and while a scenario keeps it so
+  // (measured 2026-12-20, the Lab's Play original, the Dinosaur Digs
+  // tutorial, whose [2000] greys 1075 and never lights it again: a scientist
+  // hired - undoRecord 0x5b32de - and Undo stayed grey; ours lit it each frame)
   if (UiElement *undo = g_hud->getElementById(1075))
-    undo->setDisabled(!g_world->canUndo());
+    undo->setDisabled(!g_world->canUndo() || g_hud->scenarioDisabled(1075));
   // The view toggles: foliage, buildings, guests hidden
   {
     PlacedObjects &po = g_world->objectsMutable();
@@ -5248,6 +5251,24 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       const int keptBa = Settings::getInt("scenario", "ba", 3), keptAa = Settings::getInt("scenario", "aa", 3);
       const int keptCount = Settings::getInt("user", "unlockCount", 0);
       const ScenarioInfo *small = find("scenario/scn03/scn03.scn"), *tut1 = find("scenario/scn01a/scn01a.scn");
+      // Tutorial 3's keepers are saved walking to habitats (task 0x65 to a
+      // gate tile, zoo.exe 0x454aaf) and walk on there: Zookeeper 1 from
+      // Exhibit 1 to Exhibit 3, Zookeeper 2 to Exhibit 2 (measured 2026-12-20,
+      // the Lab's Play original - Staff::resumeVisit)
+      if (const ScenarioInfo *tut3 = find("scenario/scn02/scn02.scn")) {
+        startScenario(rm, *tut3);
+        auto goingTo = [&](const char *who) {
+          for (const Staff::Member &m : g_world->getStaff().members())
+            if (m.name == who && m.job == Staff::Job::Visit)
+              if (const Fences::Exhibit *e = g_world->getFences().exhibit(m.visit))
+                return e->name;
+          return std::string();
+        };
+        const std::string one = goingTo("Zookeeper 1"), two = goingTo("Zookeeper 2");
+        check("Tutorial 3: the saved keepers walk on to Exhibit 3 and Exhibit 2, as in the original (" + one + ", " +
+                  two + ")",
+              one == "Exhibit 3" && two == "Exhibit 2");
+      }
       // Forest Zoo's gate: its side piece fgate2 (a building from
       // scenery/other, 2 tiles at 15.0,41.5) holds both its tiles' quarters,
       // so a donated crate skips 14,41 as the original's search does (zoo.exe
@@ -5613,6 +5634,16 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           const bool lockedGrey = burk && choose(burk) && play && play->isDisabled();
           const bool openLit = choose(s3) && play && !play->isDisabled();
           check("the Play button: greyed for a locked scenario, lit for an open one", lockedGrey && openLit);
+          // Tutorial 1's goals each take one line: "Select the Zoom Out button,
+          // then the Zoom In button." fits, as in the original (measured 12-19,
+          // the Lab's Play original; ours broke it over two)
+          {
+            UiListBox *goals = dynamic_cast<UiListBox *>(menu->getElementById(50006));
+            bool oneLine = tut1 && choose(tut1) && goals && goals->getItemCount() == 6;
+            for (size_t i = 0; oneLine && i < goals->getItemCount(); i++)
+              oneLine = goals->getItemLines(i) == 1;
+            check("Tutorial 1's six goals each fit one line of the objectives list", oneLine);
+          }
           // A locked scenario tells its own story ([desc] lockedstory, the
           // lang0.dll TEXT of that name, zoo.exe 0x600085), not ours
           {
@@ -7455,6 +7486,52 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         shot("modmenu_picture");
         break;
       }
+    // A mod downloaded from the repository, its picture kept with it
+    // (.modrepo/picture.png): Your mods shows it. Then the folder deleted
+    // while the menu is open: its row goes within a second
+    if (list) {
+      namespace fs = std::filesystem;
+      std::error_code ec;
+      const fs::path dir = fs::path(Mods::folder()) / "ZZ Mod Menu Check";
+      fs::create_directories(dir / ".modrepo", ec);
+      { std::ofstream(dir / "mod.json") << "{\"id\":\"zz-mod-menu-check\",\"name\":\"ZZ Mod Menu Check\"}"; }
+      bool copied = false;
+      for (const auto &m : mods)
+        if (!m.picture.empty()) {
+          copied = fs::copy_file(m.picture, dir / ".modrepo" / "picture.png", fs::copy_options::overwrite_existing, ec);
+          break;
+        }
+      auto rowOf = [&]() {
+        for (int i = 0; i < static_cast<int>(list->getItemCount()); i++) {
+          list->setSelectedIndex(i);
+          if (list->getSelectedData() == "ZZ Mod Menu Check")
+            return i;
+        }
+        return -1;
+      };
+      for (int i = 0; i < 30; i++) {
+        ModMenu::tick(layout, rm);
+        SDL_Delay(50);
+      }
+      const int row = rowOf();
+      ModMenu::selectionChanged(layout, rm);
+      bool picture = false;
+      for (const auto &m : Mods::list())
+        if (m.folder == "ZZ Mod Menu Check")
+          picture = m.picture.find(".modrepo") != std::string::npos;
+      UiImage *art = dynamic_cast<UiImage *>(layout->getElementById(50001));
+      const bool shown = art && !art->isHidden();
+      shot("modmenu_repo_picture");
+      report << (copied && row > 0 && picture && shown ? "PASS" : "FAIL")
+             << " a downloaded mod's kept picture shows in Your mods (" << copied << (row > 0) << picture << shown << ")\n";
+      fs::remove_all(dir, ec);
+      for (int i = 0; i < 30; i++) {
+        ModMenu::tick(layout, rm);
+        SDL_Delay(50);
+      }
+      const int gone = rowOf();
+      report << (gone < 0 ? "PASS" : "FAIL") << " a mod deleted while the menu is open leaves the list\n";
+    }
     // The repository's view, where the installed game has its client: each
     // part, and whether it's counted as in your mods (downloaded, or the
     // same mod's files there already)
@@ -8346,6 +8423,19 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       Features::wheelZoom = was;
       check("the wheel zooms the map, not past a zoom button the scenario greys, not at all with wheelzoom off",
             zooms && locked && off);
+    }
+    // Undo grey while a scenario greys it, whatever there is to undo (measured
+    // 2026-12-20: the Dinosaur Digs tutorial, a scientist hired, Undo still grey)
+    if (UiElement *undo = g_hud->getElementById(1075)) {
+      const bool can = g_world && g_world->canUndo();
+      g_hud->setScenarioDisabled(1075, true);
+      worldInputs(renderer, rm, {});
+      const bool locked = undo->isDisabled();
+      g_hud->setScenarioDisabled(1075, false);
+      worldInputs(renderer, rm, {});
+      check(can ? "Undo stays grey while the scenario greys it, else lit with something to undo"
+                : "Undo stays grey while the scenario greys it, else grey with nothing to undo",
+            locked && undo->isDisabled() == !can);
     }
     cam.zoom = saved;
     g_ZoomLevel = saved;
@@ -15959,6 +16049,19 @@ int main(int argc, char *argv[]) {
         std::istringstream w(f);
         std::string name, value;
         w >> name >> value;
+        // ours: (feature books: the date, cash and each Income / Expenses
+        // line summed over the months kept, logged - set beside the
+        // original's lifetime books, gameMgr+0x10+0x10d4)
+        if (name == "books") {
+          std::array<double, ZooSim::LineCount> sum{};
+          for (const ZooSim::Month &m : g_sim.history())
+            for (int k = 0; k < ZooSim::LineCount; k++)
+              sum[k] += m.lines[k];
+          std::string row;
+          for (int k = 0; k < ZooSim::LineCount; k++)
+            row += " " + std::to_string(k) + ":" + std::to_string(sum[k]);
+          SDL_Log("[Books] day %.3f cash %.2f lines%s", g_sim.today(), g_sim.cash(), row.c_str());
+        }
         for (Features::Switch &s : Features::all())
           if (name == s.name) {
             *s.value = value == "on" || value == "1" || value == "true";

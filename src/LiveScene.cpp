@@ -21,6 +21,7 @@
 //   save <file.zoo>                 saved shared, for the original
 //   ui sell <x> <y>                 the bulldozer on that tile (cash after)
 //   tank <x> <y> salt|fresh|drain    that tank filled or drained
+#include <array>
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -281,8 +282,10 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       const int type = world.getStaff().typeOfFile(file);
       const int id = type >= 0 ? world.getStaff().hire(type, x, y, map, fences) : -1;
       ok = id >= 0;
-      if (ok) // (as a click puts one down: a keeper inside an exhibit starts there)
+      if (ok) { // (as a click puts one down: a keeper inside an exhibit starts there)
         world.getStaff().placed(id, map, fences);
+        SDL_Log("[LiveScene] staff id %d", id);
+      }
     } else if (cmd == "exhibit") {
       std::string key, name;
       int x = 0, y = 0, w = 0, h = 0;
@@ -344,6 +347,22 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       }
       world.reindex();
       SDL_Log("[LiveScene] cleared %d objects", n);
+    } else if (cmd == "corners") {
+      // (ours: "corners x0 y0 x1 y1" - each tile's four corner heights,
+      // x0y0 x1y0 x0y1 x1y1, and P on a path)
+      int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+      words >> x0 >> y0 >> x1 >> y1;
+      for (int y = y0; y <= y1; y++) {
+        std::string row;
+        for (int x = x0; x <= x1; x++)
+          if (const MapTile *t = map.getTile(x, y)) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, " %d%d%d%d%c", t->cornerHeight[CORNER_X0Y0], t->cornerHeight[CORNER_X1Y0],
+                          t->cornerHeight[CORNER_X0Y1], t->cornerHeight[CORNER_X1Y1], map.isPath(x, y) ? 'P' : ' ');
+            row += buf;
+          }
+        SDL_Log("[LiveScene] corners %3d%s", y, row.c_str());
+      }
     } else if (cmd == "tiles") {
       // (ours: "tiles x0 y0 x1 y1" - a text map of the box: ' ' outside the
       // zoo, P a path, E an exhibit's, o an object's middle, else the
@@ -488,6 +507,19 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       std::string rest;
       std::getline(words, rest);
       ok = g_liveSceneUi && g_liveSceneUi(rest);
+    } else if (cmd == "books") {
+      // ours: (books: the date, the cash and each Income / Expenses line
+      // summed over every month kept, to compare with the original's
+      // lifetime books, gameMgr+0x10+0x10d4)
+      std::array<double, ZooSim::LineCount> sum{};
+      for (const ZooSim::Month &m : sim.history())
+        for (int k = 0; k < ZooSim::LineCount; k++)
+          sum[k] += m.lines[k];
+      SDL_Log("[LiveScene] books day %.3f (%d/%d) cash %.2f admissions %.0f admission %.2f donations %.2f concessions "
+              "%.2f shows %.2f recycling %.2f construction %.2f animals %.2f upkeep %.2f wages %.2f research %.2f "
+              "marketing %.2f guests %zu members %d rating %.1f",
+              sim.today(), sim.month() + 1, sim.dayOfMonth(), sim.cash(), sum[0], sum[1], sum[2], sum[3], sum[4], sum[5],
+              sum[6], sum[7], sum[8], sum[9], sum[10], sum[11], guests.guests().size(), guests.members, sim.rating());
     } else if (cmd == "tally") {
       std::vector<std::pair<int, std::string>> rows;
       if (tally)
@@ -732,6 +764,35 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
           SDL_Log("[LiveScene] pick corner %d,%d at %d,%d%+d%+d -> %.4f,%.4f tile %d,%d", vx, vy, px, py, dx, dy, wx,
                   wy, static_cast<int>(std::floor(wx)), static_cast<int>(std::floor(wy)));
         }
+    } else if (cmd == "hold") {
+      // ours: (hold file x y [facing]: the object bought and held with the
+      // mouse over that map point - on a tank's water, its surface - its
+      // preview shown for a capture; hold off puts it down)
+      std::string file;
+      words >> file;
+      if (file == "off") {
+        world.setObjectTool("", 0, 0);
+        world.hoverOff();
+      } else {
+        float x = 0, y = 0;
+        int facing = 0;
+        words >> x >> y >> facing;
+        float h = 0;
+        if (const MapTile *t = map.getTile(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))))
+          h = t->cornerHeight[0];
+        const int on = fences.exhibitAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+        if (const Fences::Exhibit *e = on >= 0 ? fences.exhibit(on) : nullptr)
+          if (e->tank)
+            h = e->level > -1e8f ? e->level : e->floorHeight + fences.waterLevel(*e);
+        world.setObjectTool(file, 0, facing);
+        int px = 0, py = 0;
+        world.pointToWindow(x, y, h, px, py);
+        world.mouseMove(px, py);
+        ok = world.objectGhostShown();
+        SDL_Log("[LiveScene] hold %s over %.2f,%.2f (window %d,%d): %s at %.3f,%.3f, %s (message %d)", file.c_str(), x,
+                y, px, py, ok ? "shown" : "not shown", world.ghostXOf(), world.ghostYOf(),
+                world.ghostFits() ? "fits" : "doesn't fit", world.fitMessage);
+      }
     } else if (cmd == "fences") {
       int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
       words >> x0 >> y0 >> x1 >> y1;

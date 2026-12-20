@@ -712,6 +712,19 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
   // check sets it, and put back at the end)
   std::vector<int> leaveDoneWas;
   for(auto &t:g.typeList){leaveDoneWas.push_back(t.leaveDone);t.leaveDone=0;}
+  // Staff step up and down a height step (zoo.exe: the staff classes' edge
+  // test, class slot 0x15c, is 0x41215f, which returns 1. measured
+  // 2026-12-20: a scientist walked down the Dinosaur Digs plaza's raised square)
+  {
+    const int x=30,y=30;bool ok=false;
+    if(MapTile *t=map.getTileMutable(x+1,y)){
+      const MapTile was=*t;
+      for(int c=0;c<4;c++)t->cornerHeight[c]+=1;
+      ok=st.walkable(x,y,map,f)&&st.walkable(x+1,y,map,f)&&st.canStep(x,y,x+1,y,map,f)&&st.canStep(x+1,y,x,y,map,f);
+      *t=was;
+    }
+    check("staff step up and down a one-step cliff, as the original's staff",ok);
+  }
   // Picking up and putting down a guest (#227): src/GuestPickupChecks.cpp -
   // first, on the empty flat zoo (its fixture taken down after)
   {
