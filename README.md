@@ -67,16 +67,16 @@ Both places get the same three files with each alpha. **Two of them play the gam
 
 | Download | What it is |
 |---|---|
-| **`ZT1-Engine-Setup-<version>.exe`** — 4 MB | **The engine. Get this one.** An installer, no admin prompt. Start ZT1-Engine and it finds your Zoo Tycoon by itself (or asks you once where it is), reads the game where it's installed without ever changing your game's folder, and offers each new alpha at the main menu. |
-| **`ZT1-Game-Build-<version>-win64.zip`** — 3 MB | **The other way to play.** A folder that runs on its own, like the first alpha: unzip it anywhere and run `start.bat`. The first time it copies your Zoo Tycoon's files in beside the engine, and for that it needs [Python 3](https://www.python.org/downloads/) installed. After that the folder plays by itself, but it doesn't update itself — download the next one when it's out. |
-| **`ZT1-Lab-Setup-<version>.exe`** — 570 MB | **Not needed to play.** The workbench the engine is developed with: it reads your own `zoo.exe`, shows what each address in it does, records which code runs in which situation, and edits and builds this engine's C++ beside it. |
+| **`ZT1-Engine-Setup-<version>.exe`** — 7 MB | **The engine. Get this one.** An installer, no admin prompt. Start ZT1-Engine and it finds your Zoo Tycoon by itself (or asks you once where it is), reads the game where it's installed without ever changing your game's folder, and offers each new alpha at the main menu. |
+| **`ZT1-Game-Build-<version>-win64.zip`** — 7 MB | **The other way to play.** A folder that runs on its own, like the first alpha: unzip it anywhere and run `start.bat`. The first time it copies your Zoo Tycoon's files in beside the engine, and for that it needs [Python 3](https://www.python.org/downloads/) installed. After that the folder plays by itself, but it doesn't update itself — download the next one when it's out. |
+| **`ZT1-Lab-Setup-<version>.exe`** — 600 MB | **Not needed to play.** The workbench the engine is developed with: it reads your own `zoo.exe`, shows what each address in it does, records which code runs in which situation, and edits and builds this engine's C++ beside it. |
 
 Every download has its **`.sha256`** beside it, so you can check what you got.
 
 ### The ZT1 Lab, if you want it
 
 The Lab is for anyone who wants to know how Zoo Tycoon and this engine actually
-work. **Playing does not need it, and it is a 570 MB download** — skip it unless
+work. **Playing does not need it, and it is a 600 MB download** — skip it unless
 that sentence describes you.
 
 It installs the same way, for you alone with no admin prompt, and **everything
@@ -111,10 +111,10 @@ The base game's **freeform** mode is the focus, and most of it works as in the o
 - **Guests:** arriving by the zoo's rating, needs, shops, tours, donations, thoughts, litter, fleeing.
 - **Staff:** zookeepers, maintenance workers and tour guides, with hiring, firing and duties.
 - **The zoo's business:** zoo rating, admissions, marketing, finances, graphs, research and conservation, freeform goals and awards, private foundation donations.
-- **Scenarios:** each scenario starts with its goals, time limit, money settings and locked items; animals and items arrive as you meet its goals, and it ends with the original's win or lose. Wins are remembered, so later scenarios open and each tutorial leads on to the next. The tutorials' step-by-step popups and some scenario events are still being copied.
+- **Scenarios and tutorials:** each scenario starts with its goals, time limit, money settings and locked items; animals and items arrive as you meet its goals, and it ends with the original's win or lose. Wins are remembered, so later scenarios open and each tutorial leads on to the next. The tutorials play step by step with the original's popups, played side by side with the original game to match it.
 - **Sound:** music, ambience, crowds, guests, animals and buildings.
 
-**Marine Mania** (Complete Collection) is in: tanks, marine animals, tank filters, Marine Specialists who climb in, feed and clean underwater as in the original, and scheduled animal shows with their tricks, audiences and income. **Dinosaur Digs** has started: dinosaurs, eggs and DRT capture work, and the rest is still being checked against the original.
+**Marine Mania** (Complete Collection) is in: tanks, marine animals, tank filters, Marine Specialists who climb in, feed and clean underwater as in the original, and scheduled animal shows with their tricks, audiences and income. **Dinosaur Digs** is in too: dinosaurs, eggs and their hatching, dinosaur scientists, escapes and DRT capture, and the expansion's tutorial. Both expansions are still being checked against the original, item by item.
 
 ### Graphics and Game Options
 
@@ -174,7 +174,7 @@ Mods use the game's own kind of files. A mod is a folder in `mods/` with a `mod.
 
 | | |
 |---|---|
-| ![The Mod Menu with an HD art mod picked: its cover, details and size](docs/screenshots/mod_menu.jpg) | ![The mod repository in the Mod Menu, with each mod's picture](docs/screenshots/mod_repository.jpg) |
+| ![The Mod Menu with a freeform map mod picked: its picture, details and size](docs/screenshots/mod_menu.jpg) | ![The mod repository in the Mod Menu, with each mod's picture](docs/screenshots/mod_repository.jpg) |
 | The Mod Menu: your mods with their pictures and sizes, sorting, and the mods folder on any drive | The mod repository: checked mods to download in the game |
 | ![HD art: giraffe, dolphin, grizzly bear and cheetah before and after](docs/screenshots/hd_art.jpg) | ![The ZT1 Lab making a new animal: its pictures and values](docs/screenshots/lab_animal_maker.jpg) |
 | HD art mods: the game's own art at four times the detail | The ZT1 Lab: a new animal made from your own art, with its values |
@@ -226,8 +226,8 @@ You're also free to fork it and take it your own way. That's what open source is
 
 1. **Base Zoo Tycoon freeform, one to one with the original.** Every system checked against `zoo.exe`, function by function.
 2. ~~An options menu for the extras, and a friendlier mod menu~~ (done: the Game Options window, the Mod Menu and the mod repository).
-3. **Scenarios:** goals, time limits, unlocks, winning and losing are in; the tutorials' steps and the remaining scenario events are next.
-4. **Marine Mania and Dinosaur Digs:** tanks, marine animals, specialists, scheduled shows, dinosaur eggs and DRT capture are implemented; wider expansion parity remains in progress.
+3. ~~Scenarios~~ (in: goals, time limits, unlocks, winning and losing, and the tutorials step by step). What's left is checking each scenario against the original, one by one.
+4. **Marine Mania and Dinosaur Digs:** tanks, marine animals, specialists, scheduled shows, dinosaurs, eggs, DRT capture and both expansions' tutorials are in; checking every item against the original is under way.
 5. **The original's `.zoo` saves:** imports and shared original-compatible export are implemented. Exact AI/task continuation and remaining state conversion still need work.
 6. **Graphics for today's PCs, always optional:** quality presets, Direct3D 11, OpenGL and Vulkan, and lighting on the graphics card are in; HDR output is experimental. Next: more of what a modern game's graphics page offers, such as smoother zoomed-out art and ambient occlusion, each one a switch that's off unless you pick it.
 
@@ -255,7 +255,7 @@ Yes. The engine ships none of the game's art, sound or files. It reads them from
 The base game is enough. The Complete Collection adds Marine Mania's animals, tanks and shows, along with Dinosaur Digs animals, eggs and DRT capture. These expansion systems are still being polished.
 
 **Which download do I want?**
-Almost everyone wants `ZT1-Engine-Setup`. It's small, needs no admin rights, finds your game by itself and offers each new alpha at the main menu. `ZT1-Game-Build` is the same game as a folder you unzip and run with `start.bat`. It needs Python 3 the first time and doesn't update itself. `ZT1-Lab-Setup` is 570 MB and is only for people who want to look inside `zoo.exe`. You don't need it to play.
+Almost everyone wants `ZT1-Engine-Setup`. It's small, needs no admin rights, finds your game by itself and offers each new alpha at the main menu. `ZT1-Game-Build` is the same game as a folder you unzip and run with `start.bat`. It needs Python 3 the first time and doesn't update itself. `ZT1-Lab-Setup` is 600 MB and is only for people who want to look inside `zoo.exe`. You don't need it to play.
 
 **Will it change my Zoo Tycoon install?**
 No. The installer version reads your game where it is and never writes to that folder.
@@ -264,7 +264,7 @@ No. The installer version reads your game where it is and never writes to that f
 It's made for Windows 10 and 11 on ordinary PCs. Everything beyond the original look (effects, day and night, HD art) is off unless you switch it on, and each setting in Game Options says what it does. The HD art mods are the heaviest: they need more memory, and their Graphics card memory setting keeps that down.
 
 **Can I load my old saves, or play scenarios?**
-Original `.zoo` saves can be imported. New shared `.zoo` saves contain a compatible stock world for the original game and the full engine state in the same file; engine-only `.zt1save` files remain available. Compatibility is incomplete, especially exact AI/task continuation. Scenarios play with their goals, unlocks, winning and losing; the tutorials' step-by-step popups are still to come. Resaving in the original removes engine-only data from that copy, so keep a separate engine copy and older backups.
+Original `.zoo` saves can be imported. New shared `.zoo` saves contain a compatible stock world for the original game and the full engine state in the same file; engine-only `.zt1save` files remain available. Compatibility is incomplete, especially exact AI/task continuation. Scenarios play with their goals, unlocks, winning and losing, and the tutorials step by step. Resaving in the original removes engine-only data from that copy, so keep a separate engine copy and older backups.
 
 **Something behaves differently from the original. Where do I report it?**
 Open an issue. Say what you did, what the original does and what the engine does. A screenshot or a saved zoo helps a lot. These reports are the most useful thing anyone can send me.
@@ -329,6 +329,8 @@ Building your own fork, or something related to Zoo Tycoon, on any system? Open 
 | [sharkwouter/zt1-engine, `openztc` branch](https://github.com/sharkwouter/zt1-engine/tree/openztc) | Cross-platform | A separate cross-platform line, developed independently |
 | [StevenGann/zt1-engine, `linux-port`](https://github.com/StevenGann/zt1-engine/tree/linux-port) | Linux | A Linux port of this engine |
 | [RustyZoo](https://github.com/RustyZoo/RustyZoo) | Windows, macOS, Linux | A separate reimplementation written from scratch in Rust (GPL-3.0), loading your own game's data |
+| [dekkaaa9/zoo-tycoon-port](https://github.com/dekkaaa9/zoo-tycoon-port) | Windows, macOS, Linux, Android | A fork of RustyZoo with an Android port (GPL-3.0) |
+| [PilzBros/ZooTycoonWebsite](https://github.com/PilzBros/ZooTycoonWebsite) | Web | The old Microsoft Zoo Tycoon websites and forums from the 2000s, rebuilt from Internet Archive captures ([zootycoon.pilzbros.com](https://zootycoon.pilzbros.com)) |
 
 ---
 
