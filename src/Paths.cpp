@@ -146,8 +146,6 @@ const char *kDefaultZooIni =
     "[resource]\r\n"
     "path=./dlupdate;./updates;./xpack2/loc;./xpack2;./dupdate;./zupdate1;./xpack1/loc;./xpack1;./zupdate;./loc;.\r\n"
     "\r\n[ui]\r\nnoMenuMusic=0\r\nmenuMusic=sounds/mainmenu.wav\r\n"
-    "progressRed=255\r\nprogressGreen=200\r\nprogressBlue=0\r\n"
-    "progressLeft=229\r\nprogressTop=417\r\nprogressRight=583\r\nprogressBottom=440\r\n"
     "\r\n[Paths]\r\npath=.\r\nai=ai\r\nanim=anim\r\nmaps=maps\r\nscenarios=scenarios\r\nsaves=saves\r\nzoo=zoo\r\n"
     "\r\n[lib]\r\nres=res0.dll\r\nlang=lang0.dll\r\n"
     "\r\n[user]\r\nfullscreen=0\r\nscreenwidth=1280\r\nscreenheight=720\r\ncolourdepth=32\r\nmsaa=0\r\n";

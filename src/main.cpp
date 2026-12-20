@@ -15237,6 +15237,20 @@ int main(int argc, char *argv[]) {
 
   // addition: offline HD jobs must not repeatedly take desktop focus.
   for(int a=1;a<argc;++a)if(std::string(argv[a]).starts_with("--hd-")){SDL_HideWindow(window.window);break;}
+  // The original's films before its loading screen (zoo.exe 0x52bcfd): a
+  // player's start or the Lab's Play Game, never a test run nor the Lab's
+  // own windows; closing the window while they play quits, as there
+  {
+    bool films = true;
+    for (int i = 1; i < argc; i++)
+      for (const char *special :
+           {"--lab-host", "--lab", "--panel-shots", "--render-maps", "--check-update", "--hd-export", "--hd-finish",
+            "--hd-survey", "--hd-index", "--update-ui-checks"})
+        if (std::string(argv[i]) == special)
+          films = false;
+    if (films && !LoadScreen::films(&window))
+      return 0;
+  }
   LoadScreen::run(&window, &config, &resource_manager);
   Mods::markApplied();
   for (int i = 1; i + 1 < argc; ++i)

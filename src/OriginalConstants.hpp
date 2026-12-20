@@ -27,6 +27,17 @@ inline constexpr int bulldozeClickPixels = 16;
 // at the mouse and 0x17 pixels right (zoo.exe 0x4fb052: GetCursorPos,
 // ScreenToClient, x + 0x17, y as it is, then the price's canvas drawn there)
 inline constexpr int pointerPriceX = 0x17;
+// The loading bar before the main menu: zoo.exe 0x52ae16 reads where it is,
+// its colour and its shadow's from zoo.ini's [UI] progress... keys, these
+// when a key is missing (the game's own zoo.ini sets 231, 420, 581, 435, a
+// shadow 3 left and 3 down); 0x4f202e draws the shadow, then the bar on it
+inline constexpr int progressLeft = 230, progressTop = 480, progressRight = 570, progressBottom = 495;
+inline constexpr int progressRed = 255, progressGreen = 184, progressBlue = 43;
+inline constexpr int progressShadowRed = 32, progressShadowGreen = 32, progressShadowBlue = 32;
+inline constexpr int progressShadowXOffset = -2, progressShadowYOffset = 2;
+// The films before it (zoo.exe 0x52bcfd): [UI] playMovie, playSecondMovie,
+// movieVolume1/2 in hundredths of a decibel (DirectShow's), each 0 when missing
+inline constexpr int movieVolumeMissing = 0;
 // Construction's terraform Modification Cost is coloured by the cost it's
 // given (zoo.exe 0x4d9cae, colour set on 3305 at 0x4d9ce5): over 0 (one the
 // zoo can pay) green, 0 gold, under 0 (more than the zoo has) red - the

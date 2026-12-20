@@ -7,6 +7,9 @@
 
 class LoadScreen {
 public:
+  // The original's films before it (IntroFilms.hpp); false if the window
+  // was closed while they played
+  static bool films(Window * window);
   static void run(Window * window, Config * config, ResourceManager * resource_manager);
 };
 

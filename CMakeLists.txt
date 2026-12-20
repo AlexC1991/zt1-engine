@@ -208,6 +208,10 @@ if(WIN32)
         bcrypt
         crypt32
         ws2_32
+        # (the original's films before the loading screen: Media Foundation)
+        mfplat
+        mfreadwrite
+        mfuuid
         winhttp
     )
 endif()
