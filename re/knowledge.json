@@ -49726,6 +49726,11 @@
    "by": "Claude",
    "on": "2026-12-20",
    "what": "Note at 0x49d7c7: Update 2026-12-20 (#385): the Tutorial 3 difference was not this pick - the save itself holds both keepers already on their way (task 0x65 to Exhibit 3's and Exhibit 2's gates, see 0x454aaf); ours re-picked at load. Also seen: +0xf4 (headed) stays 0 for a keeper walking on from the save, and is set when a keeper hops from a finished habitat to the next."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-21",
+   "what": "Note at 0x433918: Draws the price by the pointer (the canvas at +0x460, filled by 0x4fb175): far chunk 0x4fb001 - when [0x638148+0x4a4] is set, GetCursorPos + ScreenToClient, then the canvas blitted (0x41981c, top-left) at x+0x17, y unchanged. One rule for every tool's price, the bulldozer's too."
   }
  ],
  "notes": {
@@ -52033,6 +52038,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: drawing - an object draw / animation slot: slots 0xd4, 0x60, 0xf0, 0x5c, 0x64 around the blitter 0x4325a9 (read in outline)"
+  },
+  "0x433918": {
+   "by": "Claude",
+   "on": "2026-12-21",
+   "text": "Draws the price by the pointer (the canvas at +0x460, filled by 0x4fb175): far chunk 0x4fb001 - when [0x638148+0x4a4] is set, GetCursorPos + ScreenToClient, then the canvas blitted (0x41981c, top-left) at x+0x17, y unchanged. One rule for every tool's price, the bulldozer's too."
   },
   "0x433933": {
    "by": "Claude",

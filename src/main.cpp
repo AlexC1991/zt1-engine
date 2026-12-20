@@ -3067,9 +3067,9 @@ static void drawToolCost(SDL_Renderer *renderer, ResourceManager *rm) {
     return;
   int w = 0, h = 0;
   rm->getTextSize(text, &w, &h);
-  SDL_Rect r = {g_mouseX + static_cast<int>(14 * t.scale), g_mouseY - h / 2, w, h};
-  if (g_world->isBulldozing())
-    r = {g_mouseX + static_cast<int>(6 * t.scale), g_mouseY + static_cast<int>(8 * t.scale), w, h};
+  // (its top-left at the mouse and 0x17 right, whatever the tool - zoo.exe
+  // 0x4fb052; ours had it beside the pointer and, bulldozing, under it)
+  SDL_Rect r = {g_mouseX + static_cast<int>(Original::pointerPriceX * t.scale), g_mouseY, w, h};
   ZT_RenderCopy(renderer, text, nullptr, &r);
 }
 

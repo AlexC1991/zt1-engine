@@ -23,6 +23,10 @@ inline constexpr float sellFactor = 0.8f;
 // tile and no more than this many pixels from the press (zoo.exe
 // bulldozeMouse 0x509071, at 0x4ec0cb: cmp 0x10, jg)
 inline constexpr int bulldozeClickPixels = 16;
+// The price by the pointer (building, bulldozing, dragging): its top-left
+// at the mouse and 0x17 pixels right (zoo.exe 0x4fb052: GetCursorPos,
+// ScreenToClient, x + 0x17, y as it is, then the price's canvas drawn there)
+inline constexpr int pointerPriceX = 0x17;
 // Construction's terraform Modification Cost is coloured by the cost it's
 // given (zoo.exe 0x4d9cae, colour set on 3305 at 0x4d9ce5): over 0 (one the
 // zoo can pay) green, 0 gold, under 0 (more than the zoo has) red - the
