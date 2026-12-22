@@ -1,5 +1,16 @@
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <zlib.h>
 #include "D3D11Util.hpp"
+#include "Paths.hpp"
 
 // ours: see D3D11Util.hpp
 
@@ -32,6 +43,117 @@ bool g_tried = false, g_ready = false;
 ID3D11Device *g_dev = nullptr;
 ID3D11DeviceContext *g_ctx = nullptr;
 pD3DCompile g_compile = nullptr;
+using CreateBlob = HRESULT(WINAPI *)(SIZE_T, ID3DBlob **);
+CreateBlob g_createBlob = nullptr;
+constexpr UINT kCompileFlags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS;
+
+// ours: the compiled shaders kept between runs, <data>/cache/shaders/<key>.dxbc
+// - the key is of the source, the target, the flags and the compiler's
+// version, so a changed shader is another file. A missing or damaged one is
+// compiled again
+struct CacheHeader {
+  uint32_t magic, bytes;
+  uint64_t key;
+  uint32_t checksum, spare;
+};
+constexpr uint32_t kCacheMagic = 0x3153545a; // "ZTS1"
+
+uint64_t shaderKey(const std::string &source, const std::string &target) {
+  uint64_t h = 1469598103934665603ull;
+  auto mix = [&](const void *data, size_t n) {
+    for (const auto *p = static_cast<const unsigned char *>(data); n--; p++)
+      h = (h ^ *p) * 1099511628211ull;
+  };
+  const uint32_t how[2] = {kCompileFlags, D3D_COMPILER_VERSION};
+  mix(how, sizeof how);
+  mix(target.data(), target.size() + 1);
+  mix(source.data(), source.size());
+  return h;
+}
+
+std::filesystem::path cacheFile(uint64_t key) {
+  const char *setting = std::getenv("ZT_SHADER_CACHE");
+  if (setting && std::strcmp(setting, "0") == 0)
+    return {};
+  char name[32];
+  std::snprintf(name, sizeof name, "%016llx.dxbc", static_cast<unsigned long long>(key));
+  return std::filesystem::path(Paths::dataDir()) / "cache" / "shaders" / name;
+}
+
+ID3DBlob *readCached(uint64_t key) {
+  const auto path = cacheFile(key);
+  if (path.empty() || !g_createBlob)
+    return nullptr;
+  std::ifstream in(path, std::ios::binary);
+  CacheHeader h{};
+  if (!in.read(reinterpret_cast<char *>(&h), sizeof h) || h.magic != kCacheMagic || h.key != key || !h.bytes || h.bytes > 16u << 20)
+    return nullptr;
+  ID3DBlob *code = nullptr;
+  if (FAILED(g_createBlob(h.bytes, &code)) || !code)
+    return nullptr;
+  auto *data = static_cast<unsigned char *>(code->GetBufferPointer());
+  if (!in.read(reinterpret_cast<char *>(data), h.bytes) || uint32_t(crc32(0, data, h.bytes)) != h.checksum)
+    release(code);
+  return code;
+}
+
+void writeCached(uint64_t key, ID3DBlob *code) {
+  const auto path = cacheFile(key);
+  if (path.empty())
+    return;
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  const auto *data = static_cast<const unsigned char *>(code->GetBufferPointer());
+  const uint32_t bytes = uint32_t(code->GetBufferSize());
+  const CacheHeader h{kCacheMagic, bytes, key, uint32_t(crc32(0, data, bytes)), 0};
+  // (written beside it, then put in its place whole)
+  auto part = path;
+  part += "." + std::to_string(SDL_GetPerformanceCounter()) + ".partial";
+  bool ok = false;
+  {
+    std::ofstream out(part, std::ios::binary | std::ios::trunc);
+    ok = out.write(reinterpret_cast<const char *>(&h), sizeof h) && out.write(reinterpret_cast<const char *>(data), bytes);
+  }
+  if (!ok || !MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+    std::filesystem::remove(part, ec);
+}
+
+struct Compiled {
+  ID3DBlob *code = nullptr;
+  std::string log;
+};
+
+Compiled compileNow(const std::string &source, const std::string &target) {
+  Compiled r;
+  const uint64_t key = shaderKey(source, target);
+  if ((r.code = readCached(key)))
+    return r;
+  ID3DBlob *errors = nullptr;
+  const HRESULT hr = g_compile(source.data(), source.size(), "zt1", nullptr, nullptr, "main", target.c_str(),
+                               kCompileFlags, 0, &r.code, &errors);
+  if (errors) {
+    r.log.assign(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize());
+    errors->Release();
+  }
+  if (FAILED(hr)) {
+    release(r.code);
+    if (r.log.empty())
+      r.log = "the shader didn't compile";
+  } else
+    writeCached(key, r.code);
+  return r;
+}
+
+// (compileAhead's, till compile() asks: never freed, as a thread may still be
+// at one when the game's closed)
+struct Ahead {
+  std::mutex lock;
+  std::map<uint64_t, std::future<Compiled>> shaders;
+};
+Ahead &ahead() {
+  static Ahead *a = new Ahead;
+  return *a;
+}
 
 // (SDL's own records as SDL 2.32 lays them out - src/render/SDL_sysrender.h
 // and src/render/direct3d11/SDL_render_d3d11.c in vendor/SDL; the same
@@ -86,7 +208,10 @@ bool ready(SDL_Renderer *renderer) {
   }
   g_dev->GetImmediateContext(&g_ctx);
   if (HMODULE lib = LoadLibraryA("d3dcompiler_47.dll"))
+  {
     g_compile = reinterpret_cast<pD3DCompile>(GetProcAddress(lib, "D3DCompile"));
+    g_createBlob = reinterpret_cast<CreateBlob>(GetProcAddress(lib, "D3DCreateBlob"));
+  }
   g_ready = g_ctx && g_compile;
   return g_ready;
 }
@@ -98,20 +223,35 @@ ID3DBlob *compile(const std::string &source, const char *target, std::string &lo
   log.clear();
   if (!g_compile)
     return log = "no shader compiler", nullptr;
-  ID3DBlob *code = nullptr, *errors = nullptr;
-  const HRESULT hr = g_compile(source.data(), source.size(), "zt1", nullptr, nullptr, "main", target,
-                               D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &code, &errors);
-  if (errors) {
-    log.assign(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize());
-    errors->Release();
+  std::future<Compiled> begun;
+  {
+    Ahead &a = ahead();
+    std::lock_guard<std::mutex> hold(a.lock);
+    if (auto it = a.shaders.find(shaderKey(source, target)); it != a.shaders.end()) {
+      begun = std::move(it->second);
+      a.shaders.erase(it);
+    }
   }
-  if (FAILED(hr)) {
-    release(code);
-    if (log.empty())
-      log = "the shader didn't compile";
-    return nullptr;
+  Compiled r = begun.valid() ? begun.get() : compileNow(source, target);
+  log = r.log;
+  return r.code;
+}
+
+void compileAhead(const std::vector<std::pair<std::string, std::string>> &shaders) {
+  if (!g_compile)
+    return;
+  Ahead &a = ahead();
+  std::lock_guard<std::mutex> hold(a.lock);
+  for (const auto &[source, target] : shaders) {
+    std::promise<Compiled> promise;
+    if (!a.shaders.emplace(shaderKey(source, target), promise.get_future()).second)
+      continue;
+    // (detached: closing the game doesn't wait for the compiler)
+    std::thread([source = source, target = target, promise = std::move(promise)]() mutable {
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+      promise.set_value(compileNow(source, target));
+    }).detach();
   }
-  return code;
 }
 
 struct Saved::Impl {

@@ -54,6 +54,9 @@ struct Frame {
 
 // The pass can run here (Direct3D 11 feature level 11, the compiler)
 bool available(SDL_Renderer *renderer);
+// Its shaders begun compiling on threads of their own (D3D11Util::compileAhead),
+// as the game starts
+void warm(SDL_Renderer *renderer);
 // The scenery faces, kept on the graphics card until key changes
 void setFaces(const std::vector<Face> &faces, uint64_t key);
 uint64_t facesKey();

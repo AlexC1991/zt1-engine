@@ -8,6 +8,8 @@
 // only; everything answers "not available" elsewhere or on older hardware.
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -25,8 +27,14 @@ namespace D3D11Util {
 bool ready(SDL_Renderer *renderer);
 ID3D11Device *device();
 ID3D11DeviceContext *context();
-// HLSL compiled (entry point main); 0 and log when it doesn't
+// HLSL compiled (entry point main); 0 and log when it doesn't. What was
+// compiled is kept in the player's cache folder and read from there after
+// (ZT_SHADER_CACHE=0: always compiled)
 ID3DBlob *compile(const std::string &source, const char *target, std::string &log);
+// The same (source, target) pairs compiled on threads of their own from now,
+// for a compile() that comes later: the lighting's took 13 s of the first
+// zoo's first frame
+void compileAhead(const std::vector<std::pair<std::string, std::string>> &shaders);
 
 // The state SDL left bound (every stage this engine's passes touch), kept
 // across a pass and put back exactly, so SDL's own record of it stays true

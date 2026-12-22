@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
 
 namespace GpuSurfacesD3D11 {
 namespace {
@@ -285,22 +286,33 @@ struct GSOut { float4 pos : SV_Position; float4 colour : COLOR0; };
 float4 main(GSOut i) : SV_Target { return i.colour; }
 )";
 
-bool setup() {
-  auto *dev = D3D11Util::device();
-  std::string log;
-  auto build = [&](const char *src, const char *target) {
-    ID3DBlob *b = D3D11Util::compile(src, target, log);
-    if (!b)
-      SDL_Log("[GpuSurfaces] a %s shader didn't compile: %s", target, log.c_str());
-    return b;
-  };
+// This file's shaders (their source, their target), in the order setup() makes them
+std::vector<std::pair<std::string, std::string>> shaders() {
   auto withSun = [](const char *source) {
     std::string s = source;
     s.replace(s.find("#include \"sun\""), std::strlen("#include \"sun\""), GpuSunD3D11::kHlsl);
     return s;
   };
-  ID3DBlob *vs = build(kVertex, "vs_5_0"), *gs = build(withSun(kGeometry).c_str(), "gs_5_0"), *ps = build(kPixel, "ps_5_0");
-  ID3DBlob *groundGs = build(withSun(kGroundGeometry).c_str(), "gs_5_0"), *groundPs = build(kGroundPixel, "ps_5_0");
+  return {{kVertex, "vs_5_0"}, {withSun(kGeometry), "gs_5_0"}, {kPixel, "ps_5_0"},
+          {withSun(kGroundGeometry), "gs_5_0"}, {kGroundPixel, "ps_5_0"}};
+}
+
+// (ZT_LIGHTING_CPU: the lighting kept on the CPU, for comparing)
+bool keptOnCpu() {
+  const char *cpu = SDL_getenv("ZT_LIGHTING_CPU");
+  return cpu && *cpu && std::strcmp(cpu, "0") != 0;
+}
+
+bool setup() {
+  auto *dev = D3D11Util::device();
+  std::string log;
+  std::vector<ID3DBlob *> built;
+  for (const auto &[source, target] : shaders()) {
+    built.push_back(D3D11Util::compile(source, target.c_str(), log));
+    if (!built.back())
+      SDL_Log("[GpuSurfaces] a %s shader didn't compile: %s", target.c_str(), log.c_str());
+  }
+  ID3DBlob *vs = built[0], *gs = built[1], *ps = built[2], *groundGs = built[3], *groundPs = built[4];
   if (groundGs)
     dev->CreateGeometryShader(groundGs->GetBufferPointer(), groundGs->GetBufferSize(), nullptr, &g_groundGs);
   if (groundPs)
@@ -354,12 +366,16 @@ bool setup() {
 
 } // namespace
 
+void warm(SDL_Renderer *renderer) {
+  if (!keptOnCpu() && D3D11Util::ready(renderer))
+    D3D11Util::compileAhead(shaders());
+}
+
 bool available(SDL_Renderer *renderer) {
   if (g_tried)
     return g_ready;
   g_tried = true;
-  const char *cpu = SDL_getenv("ZT_LIGHTING_CPU");
-  if (cpu && *cpu && std::strcmp(cpu, "0") != 0)
+  if (keptOnCpu())
     return false;
   g_ready = D3D11Util::ready(renderer) && setup();
   SDL_Log("[GpuSurfaces] receiving surfaces on the graphics card: %s", g_ready ? "yes" : "no (CPU)");
@@ -544,6 +560,7 @@ bool drawGround(SDL_Renderer *renderer, const std::vector<uint32_t> &quads, cons
 #else
 
 namespace GpuSurfacesD3D11 {
+void warm(SDL_Renderer *) {}
 bool available(SDL_Renderer *) { return false; }
 void setFaces(const std::vector<Face> &, uint64_t) {}
 uint64_t facesKey() { return ~0ull; }
