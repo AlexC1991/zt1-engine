@@ -679,6 +679,12 @@ Object.assign(ACTIONS, {
       const wait = step.match(/^wait\s+(\d+)/);
       if (wait) await new Promise((r) => setTimeout(r, +wait[1]));
       else {
+        // (shown from another tab, the game had no place yet: it came up at
+        // its own window's size, not the Play view's)
+        if (step === 'show') {
+          if (S.tab !== 'play') setTab('play');
+          sendPlayRect();
+        }
         lab.playCmd(step);
         await new Promise((r) => setTimeout(r, 400));
       }

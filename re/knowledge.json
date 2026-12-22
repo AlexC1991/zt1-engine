@@ -4928,6 +4928,13 @@
    "provisional": false,
    "summary": "Returns 1 (class slot 0xb4)"
   },
+  "0x414d3f": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "pathSearch",
+   "provisional": false,
+   "summary": "A* over the tiles: keeps the looked-at node with the least estimate (+0x10; edi) as it goes; no way (+0x88 set) and the 4th argument set, lays the list to that one (0x41580f), a list of only the start tile emptied (0x4a7b73)"
+  },
   "0x415a41": {
    "by": "Claude",
    "confidence": "likely",
@@ -5705,6 +5712,20 @@
    "name": "setNextTask",
    "provisional": false,
    "summary": "Hands the unit its next task (class slot 11): the task state set to that number (taskStateSet) and its target cleared"
+  },
+  "0x4221c3": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "unitPathTo",
+   "provisional": false,
+   "summary": "The unit's route to coordinates (the search 0x638098's slot 0x18, pathRequest 0x43cea4); a flyer (+0x1bc 1) just gets the destination"
+  },
+  "0x422238": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "unitPathToTile",
+   "provisional": false,
+   "summary": "The unit's route to a tile (its +0x34 coordinates) by 0x4221c3; second argument: as near as it can get when there's no way. Set by guestLeaveZoo, Job13/14/15 (tranquilizing, boxing), the tank platform jobs, a walk about's first pick and Task65's second try"
   },
   "0x42224d": {
    "by": "batty251 (read its code, from the live steps)",
@@ -6907,6 +6928,13 @@
    "provisional": false,
    "summary": "The first of a building slot's exit points (0x42b101) that 0x42ab29 passes; copies it out. Read"
   },
+  "0x42b875": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "buildingTileFacing",
+   "provisional": false,
+   "summary": "The building's own tile facing a given tile: from it, tile by tile towards the building (0x42b79a's directions, tileNeighbour 0x40fa92), the first the building stands on; its x, y with the given height. Used by Task68 (going inside) and guestGoToBuilding"
+  },
   "0x42c02b": {
    "by": "Claude",
    "confidence": "likely",
@@ -7779,10 +7807,10 @@
   },
   "0x43735c": {
    "by": "Claude",
-   "confidence": "likely",
-   "name": "unitBuildingCheckSetGoal",
-   "provisional": true,
-   "summary": "ZTAnimal/ZTGuest::chooseTask helper in animalCheckBuildingUse: sets the goal only; the next choice takes it to the slot's entrance (not re-read)"
+   "confidence": "sure",
+   "name": "guestOffToBuilding",
+   "provisional": false,
+   "summary": "Whether the building at the guest's goal (its goal tile +0x244 and point +0x214, given) is one it goes to: class slot 0x278 (0x43a819: food, drink, bathroom, gift, trash, energy, eat, or a grandstand) or 0x4373eb (fun, showtrick). The needs, trash and souvenir ticks leave such a guest alone: measured 12-22, 12 of 12 over a threshold went on"
   },
   "0x4373eb": {
    "by": "Claude",
@@ -8170,6 +8198,13 @@
    "provisional": false,
    "summary": "Task 0x78, a maintenance worker looking for work: through the zoo's work list (0x638fa4) - each entry a job by its number (7 a trash pile, 9 a trash can, 0x10 a fence...) - the one to do picked"
   },
+  "0x439cee": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "unitWalkRoute",
+   "provisional": false,
+   "summary": "Moves a unit along its route: tile by tile, each step's length +0x1f8 a side, cutting the corner within 5/64 (a footprint over 4) or 20/64 of a tile's middle; diagonal steps 1.41 as long on land"
+  },
   "0x43a24b": {
    "by": "Claude",
    "class": "ZTUnit",
@@ -8177,6 +8212,13 @@
    "name": "unitIsAtTile",
    "provisional": false,
    "summary": "ZTAnimal slot: is the unit's tile (unitTile 0x41426f) the given one - all three of x,y,z, or only x,y when its +0x1bc is 3 (not read through)"
+  },
+  "0x43a28c": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "unitWalkStep",
+   "provisional": false,
+   "summary": "One step of unitWalkRoute: the lanes 20 and 44 of 64 across a tile, by the way it's going; +0x1d8 the last way"
   },
   "0x43a62c": {
    "by": "Claude",
@@ -8214,6 +8256,13 @@
    "name": "unitAtNeedBuilding",
    "provisional": false,
    "summary": "True when the building in the unit's point cell (2x2 cells of 32 units) is of any of the guest need kinds (food 0x63c4e8, drink 0x63c4c8, restroom 0x63c4d8, gift 0x63c528, trash 0x63c508, seat 0x63c518, 0x63c4f8) or a grandstand class (0x63afb8). Read"
+  },
+  "0x43a837": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "guestOnRide",
+   "provisional": false,
+   "summary": "ZTGuest class slot 0x264: whether it is on a ride (+0x284's low 19 bits, the ride's building type)"
   },
   "0x43a85a": {
    "by": "Claude",
@@ -8458,6 +8507,13 @@
    "name": "getHappiness",
    "provisional": false,
    "summary": "Returns +0x2a8 (happiness) - class slot 0x1bc of ZTAnimal, ZTGuest"
+  },
+  "0x43cea4": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "pathRequest",
+   "provisional": false,
+   "summary": "The path search asked for by a unit (the search object 0x638098, slot 0x18; arguments start, goal, unit, nearest): refuses a goal its slot 0x164 gives 20 for, a goal or start shut in on all sides, and goals that failed before (map +0x12c); then 0x414d3f. No whole way but 'nearest' set and a list laid: the goal becomes the list's last tile and it counts as found (0x4a17ea); an empty list, not found"
   },
   "0x43d948": {
    "by": "Claude",
@@ -12280,11 +12336,11 @@
    "summary": "The animation name \"subswim\" (swimming under water), made once and kept"
   },
   "0x4973d9": {
-   "by": "batty251 (read its code, from the live steps)",
-   "confidence": "guess",
-   "name": "followPathStep",
-   "provisional": true,
-   "summary": "A unit's path followed a step: its path list (+0x154) walked, positions worked out (0x4116a9, 0x411654)"
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "swimmerWalkStep",
+   "provisional": false,
+   "summary": "A swimming unit's step: diagonal steps at 0.707 a side, so no faster than straight ones, and no corners cut"
   },
   "0x497ad1": {
    "by": "Claude",
@@ -13045,14 +13101,14 @@
    "summary": "A message about a unit by text number: 10031 \"%s doesn't like its exhibit.\"..."
   },
   "0x49d202": {
-   "by": "zt1-engine (batty251, earlier sessions)",
-   "confidence": "likely",
+   "by": "Claude",
+   "confidence": "sure",
    "engine": [
     "src/Staff.cpp:879"
    ],
-   "name": "keeperPickAnimalTask",
-   "provisional": true,
-   "summary": "A keeper's next animal: one to heal, one hungry, dung, or not visited"
+   "name": "habitatNeedsKeeper",
+   "provisional": false,
+   "summary": "Does a habitat need this keeper? (keeper, flag). A tank only for a marine specialist, land only for the others (slot 0x16c). Yes for: an animal it looks after (0x423f00) that is sickly (0x4a88cf), or hungry with no food of its own (0x49d3e1; not an egg, not in a show tank); dirt it cleans on any tile (slot 0x324), animals there or not; a tank's murky water; its show wanting it (0x41680c); and, only with an animal it looks after there, no visit yet or one longer ago than the service interval (mgr +0x64, 90)"
   },
   "0x49d3e1": {
    "by": "Claude",
@@ -13126,6 +13182,13 @@
    "name": "habitatNextNeedingVisit",
    "provisional": false,
    "summary": "Marks the habitat visited (+0x168) and, if it still needs a visit (0x49d202 with connected habitats) and isn't the staff's current one, returns it; else searches connected habitats (+0x48 list). Task 0x6e's last duty: on to the next one"
+  },
+  "0x49e950": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "habitatMarkVisited",
+   "provisional": false,
+   "summary": "The habitat's last-visit stamp (+0xec) set to the time given, and its joined habitats' when the second argument is set; from the end of the keeper's duties (0x49ebe7), an empty visit too. All 0 after loading a saved zoo"
   },
   "0x49e97b": {
    "by": "batty251 (the task class tables read from memory; unitMakeTask, the shared tick 0x43679e)",
@@ -16459,6 +16522,20 @@
    "name": "viewingSees",
    "provisional": false,
    "summary": "Can a viewing tile see an exhibit tile: squared distance <= 100, then the sight line 0x4f2d44 (doubled coordinates, heights +0x3c*2+2)"
+  },
+  "0x4f3e7d": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "mapPlaceObject",
+   "provisional": false,
+   "summary": "An object into every tile quarter its footprint (slot 0x94) covers, 0x4f402a each; false when one is taken. The debug setting +0x441 skips it"
+  },
+  "0x4f402a": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tileQuarterPlace",
+   "provisional": false,
+   "summary": "An object into a map tile's quarter slot (+4 + 4 * (x / 32 * 2 + y / 32), its point in 64ths): false if the slot is taken; the tile's list and +0x85 |= 1 too"
   },
   "0x4f429d": {
    "by": "batty251 (read its code; texts by number from the game's text)",
@@ -20115,6 +20192,41 @@
    "provisional": true,
    "summary": "Adds a show's stands' monthly upkeep to the books (cited at Shows.cpp 140) [named from our code's citation, not re-read]"
   },
+  "0x59eaad": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showCountOfType",
+   "provisional": false,
+   "summary": "How many units of a type (or 0x2550, a marine specialist) the show has registered: the map at +0x44 by type id, its list counted"
+  },
+  "0x59ec16": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showCallTime",
+   "provisional": false,
+   "summary": "Sets its out flag on every 5th AI clock tick of the last 60 (0x6355bc, or the wait if shorter) before the show's next start (+0x6c); 6 when the show has no tricks (0x59e2bd)"
+  },
+  "0x59efc8": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showStaffType",
+   "provisional": false,
+   "summary": "The staff a show needs: 0x2550 (the marine specialist) when the show's species (+0x50 list at +0xa4) is an animal, else 0"
+  },
+  "0x59f07c": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showHasSpecialist",
+   "provisional": false,
+   "summary": "Whether a marine specialist is in the show's tank on its show job (showCountOfType of 0x59efc8's 0x2550 above 0): the waiting state starts the show at its time only with one"
+  },
+  "0x59f94c": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showWantsStaff",
+   "provisional": false,
+   "summary": "The show's +0x22 (its waiting state's +0x1e): set from 60 s before the start, cleared at the start or when it's called off"
+  },
   "0x59f963": {
    "by": "batty251 (the job class tables read from memory; each job's own status text)",
    "class": "Job19",
@@ -20853,6 +20965,13 @@
    "name": "fPlayWithBase",
    "provisional": false,
    "summary": "fPlayWithBase(<base>, <anim>...): fewer than two arguments: false. +0xf9 set (ready): the base (arg 1, 0x410ffe) and each other found into two lists (either empty: false), 0x42296d(others, base, unit, .., 1) starts them layered; +0xf8 set, +0xf9 and the line's done byte (+0x18) cleared. +0xf9 clear: while +0xf8 and the layer at +0x74 still plays (+0x9c != +0x8c and 0x411fed) it waits; then +0xf9 set, +0x18 set, +0xf8 cleared. guests.ai's grandstand sets: bGoodTrick/bGreatTrick/bBadTrick end fPlayWithBase(gssit, <reaction>), fKeepControl(). Engine: Guests::standSetNext (#282)"
+  },
+  "0x5a99f1": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "showWantsThisStaff",
+   "provisional": false,
+   "summary": "The show wants a unit of this staff type: the type it needs (0x59efc8), none registered yet (0x59eaad), and +0x22 set"
   },
   "0x5a9c96": {
    "by": "Claude",
@@ -49731,6 +49850,341 @@
    "by": "Claude",
    "on": "2026-12-21",
    "what": "Note at 0x433918: Draws the price by the pointer (the canvas at +0x460, filled by 0x4fb175): far chunk 0x4fb001 - when [0x638148+0x4a4] is set, GetCursorPos + ScreenToClient, then the canvas blitted (0x41981c, top-left) at x+0x17, y unchanged. One rule for every tool's price, the bulldozer's too."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x428cc9: With no passable path tile on the ring it still returns 1 with the last tile looked at (local [esp+0x14]): the ring's far corner, own tile + (half width, half height); 0 only when that corner is off the map (0x4267a5 clears it). measured 2026-12-22: a zoo with no paths past its gate, 96 of 96 guest routes off the paths went down-right to such a corner; its guests drift over the grass. Ported: Guests::walkAbout, Staff::walkAbout"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x414d3f: The route finder: (unit, from, to, unit, nearest). Sets the unit's +0x158 (goal tile) only while it searches, clears it at the end; the last argument set, a failed search still lays the route to the nearest tile it reached (0x41580f) but returns 0 (unitWalkAbout's first pick sets it)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x59eaad showCountOfType"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x59f07c showHasSpecialist"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x59efc8 showStaffType"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x59f94c showWantsStaff"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x5a99f1 showWantsThisStaff"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x59ec16 showCallTime"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x59e773: Measured (Play original 12-22, a dolphin show, wait 90): called (+0x22) at clock 12801, the specialist in the tank at 12852, started at 12861 (the dolphin sent at once, task 0x85), over at 12875 with the next start 12965 (end + 90). Due without a specialist (0x59f07c): 9, showStopEvent, the next start a whole wait on"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x5a85e9: Its tail 0x5a86a0 runs for a stopped show too (showStopEvent 0x612d20 calls slot 0x14): event 10005, the state cleared (0x5a8b25), showSetNextStart(1)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x43735c guestOffToBuilding"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4373eb: Its tile and point are the ones given (from 0x43735c the guest's goal), the kinds 0x63af90 'fun' and 0x63afd8 'showtrick' (read live)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x59d5d3: Read 2026-12-22 (#379): the argument set = the nearest bin with room (findNearestOfKindB 0x4290f3), nothing dropped when there's none; clear = one at random within cSearchRadius (0x5a033a), else the litter dropped. guestTrashTick 0x43aedc asks with 1 first; none, no route, or that bin full (+0x19c >= 0x18), it asks again with 0. +0x33d (the last drop failed: 0x4e8247) set and the random one full: dropped again. Failing always clears the goal and sets +0x33e"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42ab29: Live 2026-12-22 (#379): zoo land is what keeps guests off the benches outside the gate: on shops.zoo (s41) the two there took nobody in seven weeks while guests queued for energy; in ours 11 sat there before the rule was ported (Guests::roomFor)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42ae68: Ported for guests 2026-12-22 (#379): Guests::roomFor. The swing, slide, bounce houses and ring toss have one slot for boys and girls (9505, 9506), the dino putt one for men and women (9503, 9504): any other guest that draws one walks there, finds no room and says 10243"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42ae68: Correction 2026-12-22 (measured live, Play original): a guest of a kind no slot takes does NOT walk there. Room is looked at the moment the attraction is drawn (guestGoToBuilding 0x43b2f6 -> 0x42c02b -> 0x42ac87); none: the task is over at once, nothing said, no visit counted, +0x33e set, and the next update draws again."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4a840e: Measured live 2026-12-22 (play sets, refused guests): refused when drawn, +0x334 unchanged and no 10243; full a tile short of the entrance (Task66 0x4a830c), 10243 but no visit; full at the entrance (Task67 0x42c8af -> 0x5ad86f), 10243 and the visit counted."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x52da40: Fails (the guest keeps its rubbish, +0x33d = 1) when the quarter of the tile it stands on already holds something: 0x4fe07c -> worldAdd 0x410556 -> slot 0x74 0x4f40af -> 0x4f421f -> 0x4f3e7d -> 0x4f402a, one object per tile quarter (+4..+0x10). Measured live 2026-12-22: 68 piles in 68 quarters; five of six guests still holding rubbish stood in a taken quarter. On water nothing happens and +0x33d stays."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x4f402a tileQuarterPlace"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x4f3e7d mapPlaceObject"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x59d5d3: +0x33d (last drop failed): with argument 1 (the nearest) not looked at; with 0 (one at random) that bin isn't gone to - full (0x18), another try at dropping the rubbish; else nothing, the guest carries on as it was (0x5e55f6)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42c02b: Read again 2026-12-22: a slot counts as taken only by the users in it (0x42ac87: the slot's +4 under its capacity), never by those on their way; with none it returns 0 and guestGoToBuilding fails at 0x42bd9b, so a guest never sets off without a slot. Ours let a second guest go without one, and it then stayed cTimeInside (1 s) in the swing, slide, bounce house and dino putt instead of playing the set (5-22 s): play equipment was 2-3 times too popular. Ported: Guests::slotFree"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42a5af: 2026-12-22: asked with room (arg 1): no slot (+0x24d 0xff) returns none; else the byte at arg 0 is 0x42ac87 for the guest's own slot only. Ported: Guests::hasRoom (g.slot)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42a7cf: Read 2026-12-22: the building's tile facing the guest (0x42b875), its cost under the cap (class slot 0x160), a route onto it, +0x210 = 1; with +0x1a6 cUserStaysOutside or +0x1a7 cUserTeleportsInside it stays put (0x4a723c). Measured (Lab Play, shops.zoo): 1.4-3.1 s from the entrance tile to the building tile's edge at 20/64 or 44/64. Ported: Guests::walkIn"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42cd39: 2026-12-22: the room looked at once more here, for the guest's own slot (0x5ad8ea): full - 10243, the visit counted for a fun or showtrick building, the task over. Ported: Guests::atEntrance with goingIn"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x42b875 buildingTileFacing"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42e527: Read 2026-12-22: at 0x42e57e the guest's facing (+0x12c) is set to the way its viewing area was found (+0x328, 0-7 from its tile towards the exhibit, 0x43b92e): it looks along that way for its whole visit, not at the exhibit's middle. Ours: Guests::playGawk"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x42e793: Correction, re-read 2026-12-22: the lowest band (suitability <= -60) is cGawkTime[0] with nothing random (0x4fbbab); the other four add rand % 6; outside every band rand & 3 + 10. The attractiveness figure (habitat +0xf8: < 20, 50, 90, 150, 200) is added to all. Ours, Guests::gawkSeconds, is the same"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x440b92: Measured 2026-12-22 (Lab Play original, shops zoo): the play equipment's sets end as their last fPlay(idle) starts, so it adds nothing: swing 12.6-12.7 s, bounce house 5.2, ring toss 6.9, dino putt 29.7, slide 17.0, the same for boys and girls. fEnterBuilding after a first fPlay runs at once: the building's user count (+0x18c) is up 0.11-0.14 s after task 0x6a begins. fPlayWithSound 0x4383bb has the same test (0x4383e3). Ported: Guests::buildingSetLine, caughtNext, eating standing"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x435e57: 2026-12-22: in a bCaughtBy set fShowPredator so runs as getupall starts (its line done then): a man a T. rex eats is gone at that moment, never seen getting up. Read, not watched live"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4225b5: Measured 2026-12-22 (Lab Play original, shops zoo): 369 of 369 walks about that ran to their end set +0x33e with the task going to 0; the guest stands till needsTick 0x43ab00 clears it (median 0.34 s, at most 1.02), and only then is the next task chosen - all 682 task ends watched, but going to eat (0x6c) at once. So needs, leaving, rubbish and the souvenir roll (0x43af5b) run at the end of every walk about, not just at their own checks. Ours never set it there: wishes for souvenirs 91/62/23 a week against 113/104/76. Ported: Guests::update, decide"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4a6889: Measured 2026-12-22 (Lab Play original, shops zoo, +0x339 / +0x33a poked): the route is made by 0x4221c3 -> 0x41426f at cNonPathCost (5), only then +0x230 = cNonPathCostEmergency and bRunFromPredator (0x422072 starts the set, no route): 88 afraid and 90 calm all kept to the paths. Afraid 0.70 tiles a second an adult, 0.46 a child, calm 0.23; once +0x33a is cleared they walk on. Ported"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x425e30: Before the four sides (0x425ebe..0x425ee2): the dword at tile + 4 + 4*(y%32 + 2*(x%32)) must be 0, else -1 (no side). Meant as the tile's quarter (+4..+0x10), but it's position % 32, not / 32, so it reads other fields and the next tiles. Measured 2026-12-22 (Lab Play original): 39% and 42% of the spots on path tiles beside a fence pass (shops, sci zoos). Watchers stand on a tile's edge, 20 or 44 of 64 along it, so it goes by the way they came. Not ported: ours stop nearer the middle"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x43a6e4: A goal (+0x24e, +0x244/+0x214) set by the needs checks while a task runs is only acted on once the task lets go (0x43b1d8..0x43b248). Measured 2026-12-22 (Lab Play original): task 1 (walk about) walks on and its end clears the goal (clearGoal 0x422763) and sets +0x33e, so 25 of 25 mid-walk souvenir wishes went nowhere unless rolled again; 0x80 (to scenery) walks on, 0x81 lasts 0.1 s, then 0x66 to the goal; 0x81 is broken off at once (6 of 6); 0x65 (to an exhibit) walks on, 0x70 0.1 s, goal cleared, +0x33e (one guest); eating (0x6c, 0x6d) finishes, then 0x66. Ported: Guests::tick goFor, goToWant"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Named 0x43a837 guestOnRide"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4a639e: Read 2026-12-22: every unit (type class 0x6386b0 'unit'), ring cPredatorRadius (0x6394f4) + 2, else 3; each ring gathers its passable tiles (slot 0x168 with 0: a guest's, +0x1bc 2, path tiles only), those with direction (0x4116a9) the threat-to-unit way or one either side pushed to the list's front, others to its back, x then y rising; the first it can route to (0x4221c3), else a ring nearer; none, unitWalkAbout 0x43d948. The guest's slot 0x30c is 0x50d14d, a jump here. Ported: Animals::fleeRing, Guests::flee"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4a5471: A guest not on a ride (slot 0x264, 0x43a837) whose flight ends gets +0x339 set (0x4a629c, 0x50e61c): it leaves the zoo. Ported in Guests::update; read, not yet seen live"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x43af5b: 0x43c02f: no wish while +0x33f (off to eat what it bought). Measured from shops.zoo's first 100 play seconds, 533 guests: 146 wishes; 943+82 looks by +0x33e while free, 640+29 by the countdown (Lab Play original 12-22)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4a5471: Seen live 2026-12-22 (Lab Play original, sci.zoo): 12 guests put beside three animals; the 8 beside two hunters fled (task 0x75) and all 8 went to task 0x71, leaving, once none was near, +0x339 cleared as 0x71 began; the 4 beside the third animal never fled"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x50ed8f: The name's last letter is the attacker's type +0xa4 (its sub-type: m, f or y): the ten kinds with cBabiesAttack each have a bCaughtBy<kind>y in guests.ai ('caught by young Allosaurus'). No such set: first letter f -> bCaughtBylionf, else bCaughtBylionm (0x5d995d). Ported: Guests::caught"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x43a6e4: Just done with something (+0x33e set), no goal and no food in hand (0x43b29f): every update rand % 15 == 0 clears +0x33e, sets +0x20e and calls chooseTask 0x436109 (0x43b2dc) - a walk about, its needs and souvenir not looked at; else chooseTask with +0x33e still set, which mayWalkOn 0x422594 refuses: it stands. Measured 2026-12-22 (Lab Play original, shops.zoo): 297 of 772 (38%) went straight to task 1; the wait 0.34 s at the median (1 in 15 at 67 ms against the once-a-second needs tick: 0.31). Ported: Guests::update"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Field ZTGuest+0x20e = walkNow"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4385e5: Its mate and breeding part (0x4218de on) is skipped for an animal whose habitat (slot 0x24c) is a tank (slot 0x20) with a show (+4), 0x42190b, and for one busy in a show (slot 0x22c 0x437402), 0x421939: performers never have young. Ported: Animals::tick"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4290f3: Correction, read 2026-12-22 (0x429406): the weight is the PRICE, not the crowd. For a commerce type (+0x23d): building +0x1ac (price) >= type +0x178 (default) x gameMgr +0x118 (cItemExpensive) -> distance = (int)(sqrt(d2) x cItemExpensive), squared; price <= default x gameMgr +0x114 (cItemCheap) -> x cItemCheap; else as it is. d2 is between whole tiles (unitTile 0x40f8ac both). Equal distances are all kept, one picked at random. Engine: Guests::seekBuilding"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4f3e7d: First quarter = place + (32 - 32 x footprint)/2 (64ths a tile), then every 32, footprint of them each way: a 1 x 1 object on a tile's middle holds the SE quarter. A scenery type whose .ai gives no cFootprint is 1 x 1 (read from type +0xb4 live: acacia, umbacac, birch...). A taken quarter refuses the object, so overlapping objects in a zoo file are dropped on load. Engine: ViewingAreas::findBlockers"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "what": "Note at 0x4f2fa0: A tank wall is in its own tank's tile's slot (Turtle Tank sunk 4: wall 14.5,46.0 in slot N of 14,46, none in 14,45), so it counts from the sunken floor and is seen over. Engine: ViewingAreas::edgeBlocks. Areas and seen tiles then match zoo for zoo (sci 335, s31 302, s33 291)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x439cee unitWalkRoute"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x43a28c unitWalkStep"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x4973d9 swimmerWalkStep"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x414d3f: 8 neighbours, the estimate 2 x the Manhattan distance, a binary heap, given up after 500 nodes (settings +0x30..+0x4c); a swimmer's change of way 0.1; 13 for a path's corner; a turn 2 or 4 only when walking about (+0x20f). Checked live and against Pathfinder::findAsOriginal, 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4145da: Corrected 2026-12-23: a diagonal costs the most of the four tiles it touches, and 13 more round a path's corner"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x414b13: An animal's cost of a tile: its own 1, blocked 20, a slope that isn't plain blocked for a big footprint, the wrong medium 17, a path or an unplain slope 16"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x60b4d3: Ours draws the original's screen too, with the Mod Menu switched off (newItemsScreen, main.cpp), 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x483b71: keprinfo's Animal_InfoPlaque (26021) has no handler: only the panel's shown and hidden are registered (0x51763a), so the button does nothing"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4973d9: Read and measured 2026-12-23: a leg is one line from where the unit stands to the route's next tile and level (64 a tile, 16 a level, its length in all three), and is done when its tile and its level (z >> 4) are both the route's (0x497713). Its facing (0x4403ea) and its rise or fall (+0x208, slot 0x138) are set as a leg starts (0x497816). ours: Pathfinder::walkTiles with levels"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x414d3f: In a tank (+0x50, a water tile at either end or move mode 3) the search has depth (2026-12-23): 0x41511e looks at the 8 ways at three depths, never straight down; a step's length by the axes it moves on 1 / 1.414 / 1.732 (0x635460); 0.1 more for a change of way and for a change of rise or fall (0x493ac9); the estimate 2 x (dx + dy + dz) (0x493a19). 132 routes read live: a level a step, to and fro once over the goal"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4135fd: Under the water, +0x208 -1 is \"dive\" (0x497388), 1 \"rise\" (0x4973b5), 0 \"subswim\" (0x497323) (read 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x43cea4 pathRequest"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x414d3f pathSearch"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x422238 unitPathToTile"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x4221c3 unitPathTo"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x58bf5e: Task65 (keeper to a habitat), no way to the 3 x 3 round the tile inside its gate: +0x2a8 set (every ground costs 1), the route asked for again with 'nearest', it walks there; if that ends outside the habitat and it's no tank, staffPathTrouble as it sets off (11004), and it isn't counted in +0xf4. Gate blocked: 11001 and no walk. Read live 2026-12-23, scenario 41's zoo, a keeper shut in the T. rex pen"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x43db4d: unitWalkAbout: only the first pick's route (slot 0x1f4) is asked for with 'nearest'; the ring's and the four neighbours' aren't. Read live 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x49959d: A staff job with an animation set is over as the set's last line starts: checkArrived (here food; 0x46ff99 heal, 0x4269de dirt, 0x50d958 zoodoo, 0x52d018 litter) compares unit +0x54 with the set's name, cleared by 0x435e57 as the last line is taken. That play is seen to its end if a walk about follows, cut by a walk to a habitat (task 0x65) or a new set. Timed live 2026-12-23: food 4.2-4.4 s of 3 plays, in a tank 8.4, raking 5.7 of 4, healing 0.2 of 1, a fence 0.7 of 2"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4a2170: Job16_GoToFence (and Job26_GoToFilter 0x595bdb) hands the work entry's +0xc (urgent: a broken or electric fence, a broken filter) to unitStartMoveSet 0x4a8cfb: the worker runs there. Read live 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x49d202 habitatNeedsKeeper"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x49e950 habitatMarkVisited"
   }
  ],
  "notes": {
@@ -51089,6 +51543,11 @@
    "on": "2026-11-21",
    "text": "plumbing: animalWaterIdleAnim wrapper choosing the type's +0xd4 / +0xd8 names by crated or egg (read)"
   },
+  "0x4135fd": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Under the water, +0x208 -1 is \"dive\" (0x497388), 1 \"rise\" (0x4973b5), 0 \"subswim\" (0x497323) (read 2026-12-23)"
+  },
   "0x41396c": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -51134,6 +51593,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a thunk: whether a tile is the unit's own tile (unitTile compare)"
   },
+  "0x4145da": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Corrected 2026-12-23: a diagonal costs the most of the four tiles it touches, and 13 more round a path's corner"
+  },
   "0x4146d4": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -51153,6 +51617,16 @@
    "by": "Claude",
    "on": "2026-11-14",
    "text": "Crushing (read 0x4a4115-0x416ed4): after the climb, jump and bash tests, an animal whose type's cCrushesFences (+0x3dc) is not 0 crosses a fence whose type's cHeight (+0x64) is no more than it - any fence but one with live current (0x4a44a0). The young have it too: ZTAnimalType::setDefaults 0x4b659e loads the default subtype's section, then the type's own. So T. rex, Allosaurus and Spinosaurus (3) cross every fence of height 3 without live current"
+  },
+  "0x414b13": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "An animal's cost of a tile: its own 1, blocked 20, a slope that isn't plain blocked for a big footprint, the wrong medium 17, a path or an unplain slope 16"
+  },
+  "0x414d3f": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "In a tank (+0x50, a water tile at either end or move mode 3) the search has depth (2026-12-23): 0x41511e looks at the 8 ways at three depths, never straight down; a step's length by the axes it moves on 1 / 1.414 / 1.732 (0x635460); 0.1 more for a change of way and for a change of rise or fall (0x493ac9); the estimate 2 x (dx + dy + dz) (0x493a19). 132 routes read live: a level a step, to and fro once over the goal"
   },
   "0x4159cf": {
    "by": "Claude",
@@ -51524,6 +51998,11 @@
    "on": "2026-11-18",
    "text": "fGuestRoutine: 0x4224b0(unit, line + 0x18). Engine: Guests::collect, the frame running on (cited)"
   },
+  "0x4225b5": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Measured 2026-12-22 (Lab Play original, shops zoo): 369 of 369 walks about that ran to their end set +0x33e with the task going to 0; the guest stands till needsTick 0x43ab00 clears it (median 0.34 s, at most 1.02), and only then is the next task chosen - all 682 task ends watched, but going to eat (0x6c) at once. So needs, leaving, rubbish and the souvenir roll (0x43af5b) run at the end of every walk about, not just at their own checks. Ours never set it there: wishes for souvenirs 91/62/23 a week against 113/104/76. Ported: Guests::update, decide"
+  },
   "0x422b05": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -51643,6 +52122,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x425e30": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Before the four sides (0x425ebe..0x425ee2): the dword at tile + 4 + 4*(y%32 + 2*(x%32)) must be 0, else -1 (no side). Meant as the tile's quarter (+4..+0x10), but it's position % 32, not / 32, so it reads other fields and the next tiles. Measured 2026-12-22 (Lab Play original): 39% and 42% of the spots on path tiles beside a fence pass (shops, sci zoos). Watchers stand on a tile's edge, 20 or 44 of 64 along it, so it goes by the way they came. Not ported: ours stop nearer the middle"
   },
   "0x42612f": {
    "by": "Claude",
@@ -51774,6 +52258,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x428cc9": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "With no passable path tile on the ring it still returns 1 with the last tile looked at (local [esp+0x14]): the ring's far corner, own tile + (half width, half height); 0 only when that corner is off the map (0x4267a5 clears it). measured 2026-12-22: a zoo with no paths past its gate, 96 of 96 guest routes off the paths went down-right to such a corner; its guests drift over the grass. Ported: Guests::walkAbout, Staff::walkAbout"
+  },
   "0x42909f": {
    "by": "Claude",
    "on": "2026-11-18",
@@ -51781,8 +52270,8 @@
   },
   "0x4290f3": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "Each building of the kind (param 6 a type filter, -1 any): same habitat (slot 0x248 both ways), room (0x429330: any slot with 0x42ac87), whole-tile distance squared from the unit's tile (type +0x23d: weighted by the crowd, gameMgr +0x114/+0x118 against +0x1ac), the nearest (<= the max, param 5 squared), ties kept, one at random (Claude)"
+   "on": "2026-12-22",
+   "text": "Correction, read 2026-12-22 (0x429406): the weight is the PRICE, not the crowd. For a commerce type (+0x23d): building +0x1ac (price) >= type +0x178 (default) x gameMgr +0x118 (cItemExpensive) -> distance = (int)(sqrt(d2) x cItemExpensive), squared; price <= default x gameMgr +0x114 (cItemCheap) -> x cItemCheap; else as it is. d2 is between whole tiles (unitTile 0x40f8ac both). Equal distances are all kept, one picked at random. Engine: Guests::seekBuilding"
   },
   "0x429760": {
    "by": "Claude",
@@ -51813,6 +52302,16 @@
    "by": "Claude",
    "on": "2026-11-17",
    "text": "Task6a whileGoing: only looks up the building at the guest's tile; does nothing with it (no movement)."
+  },
+  "0x42a5af": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "2026-12-22: asked with room (arg 1): no slot (+0x24d 0xff) returns none; else the byte at arg 0 is 0x42ac87 for the guest's own slot only. Ported: Guests::hasRoom (g.slot)"
+  },
+  "0x42a7cf": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Read 2026-12-22: the building's tile facing the guest (0x42b875), its cost under the cap (class slot 0x160), a route onto it, +0x210 = 1; with +0x1a6 cUserStaysOutside or +0x1a7 cUserTeleportsInside it stays put (0x4a723c). Measured (Lab Play, shops.zoo): 1.4-3.1 s from the entrance tile to the building tile's edge at 20/64 or 44/64. Ported: Guests::walkIn"
   },
   "0x42a84f": {
    "by": "Claude",
@@ -51849,6 +52348,11 @@
    "on": "2026-11-17",
    "text": "Task6a atTarget: on to Task69 (0x69); a building without cHideUser and with type +0x1a8 rebuilds the icons (iconRebuild 0x4b1e62). Ours: outNow."
   },
+  "0x42ab29": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Live 2026-12-22 (#379): zoo land is what keeps guests off the benches outside the gate: on shops.zoo (s41) the two there took nobody in seven weeks while guests queued for energy; in ours 11 sat there before the rule was ported (Guests::roomFor)"
+  },
   "0x42ac87": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -51856,8 +52360,8 @@
   },
   "0x42ae68": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "Read 2026-11-17 (#241): a building slot (type slot, 0x88 each) for a unit: its id list (+0x18..+0x1c, the [slot] id= cNameIDs) empty or holding the unit's class slot 0x20; isreturnslot (+0x45) equal to the unit's slot 0x264 (animals' 0x4016d1: false, so never a return slot); filter (+0x3c, [slot] filter=) - 0x409ee3 strstr(filter, unit +0xa4 letter m/f/y) must be 0. Stock filter=y (no young) on toys, monkbar2 yf. Engine: Animals::slotHasRoom (Claude)"
+   "on": "2026-12-22",
+   "text": "Correction 2026-12-22 (measured live, Play original): a guest of a kind no slot takes does NOT walk there. Room is looked at the moment the attraction is drawn (guestGoToBuilding 0x43b2f6 -> 0x42c02b -> 0x42ac87); none: the task is over at once, nothing said, no visit counted, +0x33e set, and the next update draws again."
   },
   "0x42aeaf": {
    "by": "Claude",
@@ -51876,8 +52380,8 @@
   },
   "0x42c02b": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16: the free slot - each slot in turn (at random when type +0x23f), with room (0x42ac87): its entrances (0x42b101), squared distance from the guest (+0x114/+0x118), the nearest it has a route to (class slot 0x18) -> slot index and entrance"
+   "on": "2026-12-22",
+   "text": "Read again 2026-12-22: a slot counts as taken only by the users in it (0x42ac87: the slot's +4 under its capacity), never by those on their way; with none it returns 0 and guestGoToBuilding fails at 0x42bd9b, so a guest never sets off without a slot. Ours let a second guest go without one, and it then stayed cTimeInside (1 s) in the swing, slide, bounce house and dino putt instead of playing the set (5-22 s): play equipment was 2-3 times too popular. Ported: Guests::slotFree"
   },
   "0x42c3c4": {
    "by": "Claude",
@@ -51896,8 +52400,8 @@
   },
   "0x42cd39": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "2026-11-17 (#228): every slot of the playground and games has an id list (boy 9505, girl 9506; the dino putt man 9503, woman 9504) and each of those kinds has its b<name>fun0 set in guests.ai, so the 'no set' case isn't reached in stock data. Ported: Guests::useBuilding -> buildingSetLine."
+   "on": "2026-12-22",
+   "text": "2026-12-22: the room looked at once more here, for the guest's own slot (0x5ad8ea): full - 10243, the visit counted for a fun or showtrick building, the task over. Ported: Guests::atEntrance with goingIn"
   },
   "0x42ce0a": {
    "by": "Claude",
@@ -51938,6 +52442,16 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x42e527": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Read 2026-12-22: at 0x42e57e the guest's facing (+0x12c) is set to the way its viewing area was found (+0x328, 0-7 from its tile towards the exhibit, 0x43b92e): it looks along that way for its whole visit, not at the exhibit's middle. Ours: Guests::playGawk"
+  },
+  "0x42e793": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Correction, re-read 2026-12-22: the lowest band (suitability <= -60) is cGawkTime[0] with nothing random (0x4fbbab); the other four add rand % 6; outside every band rand & 3 + 10. The attractiveness figure (habitat +0xf8: < 20, 50, 90, 150, 200) is added to all. Ours, Guests::gawkSeconds, is the same"
   },
   "0x42ea14": {
    "by": "Claude",
@@ -52171,8 +52685,8 @@
   },
   "0x435e57": {
    "by": "Claude",
-   "on": "2026-11-30",
-   "text": "Correction 2026-11-30: runner +0x34 (and the command name at +0x0c) is the NEXT line, already read, not the one playing. In crowd.zoo's zebras, bIdle1's 24 s fPlayTime(lie_idle,24) showed in 0.7% of samples and the line after it, fPlayReverse(lie_down), in 9.9%; bHappy3's fPlayTime(eat,10) the same against its next line fPlayReverse(head_ground) at 25%. The line playing is the one before +0x34 in the set (the last line when the set is about to end)."
+   "on": "2026-12-22",
+   "text": "2026-12-22: in a bCaughtBy set fShowPredator so runs as getupall starts (its line done then): a man a T. rex eats is gone at that moment, never seen getting up. Read, not watched live"
   },
   "0x436161": {
    "by": "Claude",
@@ -52224,6 +52738,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x4373eb": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Its tile and point are the ones given (from 0x43735c the guest's goal), the kinds 0x63af90 'fun' and 0x63afd8 'showtrick' (read live)"
+  },
   "0x4374f5": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -52268,6 +52787,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Corrected 2026-11-16: bSleep is asked for with replaceable 0, forced 0 (0x42161a) and waits for the running set's end (0x435cfb); asked, +0x3a8 is set and 'Sleepy' posted; refused (another set asked for), nothing - no energy either. The energy goes up only where it can't sleep or under cEnergyThreshold. startBehaviour 0x437102 with no set, allowed and tired, starts nothing but calls this (its countdown one an update). Ported: Animals::tirednessCheck, chooseBehaviour (Claude, 2026-11-16)"
+  },
+  "0x4385e5": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Its mate and breeding part (0x4218de on) is skipped for an animal whose habitat (slot 0x24c) is a tank (slot 0x20) with a show (+4), 0x42190b, and for one busy in a show (slot 0x22c 0x437402), 0x421939: performers never have young. Ported: Animals::tick"
   },
   "0x4386a9": {
    "by": "Claude",
@@ -52346,8 +52870,8 @@
   },
   "0x43a6e4": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "0x50d079: +0x24c set, not fleeing or in a building: predator again or +0x24c cleared; found: stop, task 0x75 priority 3, +0x230 = cNonPathCostEmergency, +0x22c = it, +0x339 cleared. 0x43a7e9: leaving (+0x339), no predator, not tasks 0x71/0x75/0x7f or in a building -> task 0x71"
+   "on": "2026-12-22",
+   "text": "Just done with something (+0x33e set), no goal and no food in hand (0x43b29f): every update rand % 15 == 0 clears +0x33e, sets +0x20e and calls chooseTask 0x436109 (0x43b2dc) - a walk about, its needs and souvenir not looked at; else chooseTask with +0x33e still set, which mayWalkOn 0x422594 refuses: it stands. Measured 2026-12-22 (Lab Play original, shops.zoo): 297 of 772 (38%) went straight to task 1; the wait 0.34 s at the median (1 in 15 at 67 ms against the once-a-second needs tick: 0.31). Ported: Guests::update"
   },
   "0x43a837": {
    "by": "Claude",
@@ -52371,8 +52895,8 @@
   },
   "0x43af5b": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "Bands on raw happiness (-100..100): 71..100 cBuySouvenirChanceHigh, 31..70 cBuySouvenirChanceMed"
+   "on": "2026-12-22",
+   "text": "0x43c02f: no wish while +0x33f (off to eat what it bought). Measured from shops.zoo's first 100 play seconds, 533 guests: 146 wishes; 943+82 looks by +0x33e while free, 640+29 by the countdown (Lab Play original 12-22)"
   },
   "0x43b03a": {
    "by": "Claude",
@@ -52433,6 +52957,11 @@
    "by": "Claude",
    "on": "2026-11-18",
    "text": "Read 2026-11-18 (#280): before the ring, the unit's own pick (class slot 0x1f4: ZTUnit 0x428cc9 a path tile on a ring; staff 0x423a7e; guest 0x42909f; animal 0x43e363) routed to (AI manager slot 0x18) unless it's the unit's own tile; only unrouted, the ring with slot 0x168(tile, 1)"
+  },
+  "0x43db4d": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "unitWalkAbout: only the first pick's route (slot 0x1f4) is asked for with 'nearest'; the ring's and the four neighbours' aren't. Read live 2026-12-23"
   },
   "0x43dd1d": {
    "by": "Claude",
@@ -52506,8 +53035,8 @@
   },
   "0x440b92": {
    "by": "Claude",
-   "on": "2026-11-30",
-   "text": "fPlay: a fresh line (+0xf9) queues its animations (0x42296d, the queue at +0x8c..+0xa8) and sets +0xf8; later updates count the line done when the queue is empty (+0x9c == +0x8c) or nothing is current (0x411fed) - so a line is done when its animation STARTS. The first fPlay of a set is done the next update; the set ends as its last animation starts. Measured 11-30 (Lab Play, mix.zoo, unit +0x48 = the line played): bEat's first fPlay(stand) 0.17 s, the rest ~4.4 s each (#394)"
+   "on": "2026-12-22",
+   "text": "Measured 2026-12-22 (Lab Play original, shops zoo): the play equipment's sets end as their last fPlay(idle) starts, so it adds nothing: swing 12.6-12.7 s, bounce house 5.2, ring toss 6.9, dino putt 29.7, slide 17.0, the same for boys and girls. fEnterBuilding after a first fPlay runs at once: the building's user count (+0x18c) is up 0.11-0.14 s after task 0x6a begins. fPlayWithSound 0x4383bb has the same test (0x4383e3). Ported: Guests::buildingSetLine, caughtNext, eating standing"
   },
   "0x440c3c": {
    "by": "Claude",
@@ -53404,6 +53933,11 @@
    "on": "2026-11-21",
    "text": "plumbing: UI - panel / list / button code of the animals screens (info panel refresh, buy list, recommendations text, main bar meter, Sell / Move Animal buttons); the rules behind them are in the named gameplay functions; read in outline (ui calls, strings) 2026-11-21"
   },
+  "0x483b71": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "keprinfo's Animal_InfoPlaque (26021) has no handler: only the panel's shown and hidden are registered (0x51763a), so the button does nothing"
+  },
   "0x483d34": {
    "by": "Claude",
    "on": "2026-11-15",
@@ -53704,6 +54238,11 @@
    "on": "2026-11-21",
    "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
   },
+  "0x4973d9": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Read and measured 2026-12-23: a leg is one line from where the unit stands to the route's next tile and level (64 a tile, 16 a level, its length in all three), and is done when its tile and its level (z >> 4) are both the route's (0x497713). Its facing (0x4403ea) and its rise or fall (+0x208, slot 0x138) are set as a leg starts (0x497816). ours: Pathfinder::walkTiles with levels"
+  },
   "0x498a05": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -53731,8 +54270,8 @@
   },
   "0x49959d": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16: arrived once the behaviour set is no longer bFeedHerb / bFeedCarn / bFeedTank"
+   "on": "2026-12-23",
+   "text": "A staff job with an animation set is over as the set's last line starts: checkArrived (here food; 0x46ff99 heal, 0x4269de dirt, 0x50d958 zoodoo, 0x52d018 litter) compares unit +0x54 with the set's name, cleared by 0x435e57 as the last line is taken. That play is seen to its end if a walk about follows, cut by a walk to a habitat (task 0x65) or a new set. Timed live 2026-12-23: food 4.2-4.4 s of 3 plays, in a tank 8.4, raking 5.7 of 4, healing 0.2 of 1, a fence 0.7 of 2"
   },
   "0x49962d": {
    "by": "Claude",
@@ -53904,6 +54443,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x4a2170": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Job16_GoToFence (and Job26_GoToFilter 0x595bdb) hands the work entry's +0xc (urgent: a broken or electric fence, a broken filter) to unitStartMoveSet 0x4a8cfb: the worker runs there. Read live 2026-12-23"
+  },
   "0x4a25b5": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -53961,8 +54505,8 @@
   },
   "0x4a5471": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Task 0x75 checkArrived (2026-11-16): unless forced (+0x25c): its flight over (chaseOver 0x4a5508 or no predator) and it can stop (slot 0x260) -> clearGoal, 'Stopping Avoiding', +0x24c = 0; a predator of its own kind chasing it (0x4a4bb7) forgets it (slot 0x258); +0x22c = 0. Not over: with fewer than 2 route points left, the leg ends (0x431834 if arrived) and slot 0x4c(0). Forced: +0x25c cleared when it can stop. For the staff side of fleeing (#189): the unit's +0x24c = avoiding, +0x25c = forced, +0x22c = being chased (Claude)"
+   "on": "2026-12-22",
+   "text": "Seen live 2026-12-22 (Lab Play original, sci.zoo): 12 guests put beside three animals; the 8 beside two hunters fled (task 0x75) and all 8 went to task 0x71, leaving, once none was near, +0x339 cleared as 0x71 began; the 4 beside the third animal never fled"
   },
   "0x4a5508": {
    "by": "Claude",
@@ -53978,6 +54522,16 @@
    "by": "Claude",
    "on": "2026-11-17",
    "text": "Returns 0 while the unit's set name (+0x54) holds bCaughtBy or bDefense - can't be caught then. Engine: Animals' prey choice (catchable) (Claude, 2026-11-17)"
+  },
+  "0x4a639e": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Read 2026-12-22: every unit (type class 0x6386b0 'unit'), ring cPredatorRadius (0x6394f4) + 2, else 3; each ring gathers its passable tiles (slot 0x168 with 0: a guest's, +0x1bc 2, path tiles only), those with direction (0x4116a9) the threat-to-unit way or one either side pushed to the list's front, others to its back, x then y rising; the first it can route to (0x4221c3), else a ring nearer; none, unitWalkAbout 0x43d948. The guest's slot 0x30c is 0x50d14d, a jump here. Ported: Animals::fleeRing, Guests::flee"
+  },
+  "0x4a6889": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Measured 2026-12-22 (Lab Play original, shops zoo, +0x339 / +0x33a poked): the route is made by 0x4221c3 -> 0x41426f at cNonPathCost (5), only then +0x230 = cNonPathCostEmergency and bRunFromPredator (0x422072 starts the set, no route): 88 afraid and 90 calm all kept to the paths. Afraid 0.70 tiles a second an adult, 0.46 a child, calm 0.23; once +0x33a is cleared they walk on. Ported"
   },
   "0x4a6acc": {
    "by": "Claude",
@@ -54008,6 +54562,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Task66 at the full building: slot 0x2e8 looks again - room now, task 0x67 (go in); else thoughtAdd(0x2803, building) - %s is the building - and it faces it. Ours (seekBuilding) thinks it at once without walking there (not ported)"
+  },
+  "0x4a840e": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Measured live 2026-12-22 (play sets, refused guests): refused when drawn, +0x334 unchanged and no 10243; full a tile short of the entrance (Task66 0x4a830c), 10243 but no visit; full at the entrance (Task67 0x42c8af -> 0x5ad86f), 10243 and the visit counted."
   },
   "0x4a84d0": {
    "by": "Claude",
@@ -55109,6 +55668,16 @@
    "on": "2026-11-21",
    "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
   },
+  "0x4f2fa0": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "A tank wall is in its own tank's tile's slot (Turtle Tank sunk 4: wall 14.5,46.0 in slot N of 14,46, none in 14,45), so it counts from the sunken floor and is seen over. Engine: ViewingAreas::edgeBlocks. Areas and seen tiles then match zoo for zoo (sci 335, s31 302, s33 291)"
+  },
+  "0x4f3e7d": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "First quarter = place + (32 - 32 x footprint)/2 (64ths a tile), then every 32, footprint of them each way: a 1 x 1 object on a tile's middle holds the SE quarter. A scenery type whose .ai gives no cFootprint is 1 x 1 (read from type +0xb4 live: acacia, umbacac, birch...). A taken quarter refuses the object, so overlapping objects in a zoo file are dropped on load. Engine: ViewingAreas::findBlockers"
+  },
   "0x4f40af": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -55829,6 +56398,11 @@
    "on": "2026-11-16",
    "text": "fShowPredator -> 0x50e6fa (line done flag +0x18): used only by guests.ai's bCaughtBy<animal> sets (238 sets with fHidePredator 200), none an animal's (2026-11-16 scan) (Claude)"
   },
+  "0x50ed8f": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "The name's last letter is the attacker's type +0xa4 (its sub-type: m, f or y): the ten kinds with cBabiesAttack each have a bCaughtBy<kind>y in guests.ai ('caught by young Allosaurus'). No such set: first letter f -> bCaughtBylionf, else bCaughtBylionm (0x5d995d). Ported: Guests::caught"
+  },
   "0x513adb": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -55888,6 +56462,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Task6d checkArrived: arrived once the unit's current set (+0x54) is no longer bEatStanding (0x63ced4). bEatStanding = fPlay(eatstanding) (the kind's eat animation), fPlay(idle)"
+  },
+  "0x52da40": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Fails (the guest keeps its rubbish, +0x33d = 1) when the quarter of the tile it stands on already holds something: 0x4fe07c -> worldAdd 0x410556 -> slot 0x74 0x4f40af -> 0x4f421f -> 0x4f3e7d -> 0x4f402a, one object per tile quarter (+4..+0x10). Measured live 2026-12-22: 68 piles in 68 quarters; five of six guests still holding rubbish stood in a taken quarter. On water nothing happens and +0x33d stays."
   },
   "0x52dbfe": {
    "by": "Claude",
@@ -56118,6 +56697,11 @@
    "by": "Claude",
    "on": "2026-11-15",
    "text": "Correction 2026-11-15: the 50/50 is between viewing areas (habitat +0x34), not joined sub-habitats: a random area that has guests at it (0x428741(1)) or, of those, the one whose random viewing tile is nearest the guide (0x58b46e(tile,1)); then a random tile of that area (0x58cf31). So a guide only tours where guests already are. (Claude)"
+  },
+  "0x58bf5e": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Task65 (keeper to a habitat), no way to the 3 x 3 round the tile inside its gate: +0x2a8 set (every ground costs 1), the route asked for again with 'nearest', it walks there; if that ends outside the habitat and it's no tank, staffPathTrouble as it sets off (11004), and it isn't counted in +0xf4. Gate blocked: 11001 and no walk. Read live 2026-12-23, scenario 41's zoo, a keeper shut in the T. rex pen"
   },
   "0x58c7de": {
    "by": "Claude",
@@ -56414,6 +56998,11 @@
    "on": "2026-11-16",
    "text": "Read 2026-11-16: findNearestOfKindB(unitTile, 'eat' [0x63b178], out, cSearchRadius [0x6390d8], -1) -> +0x18; found: guestGoToBuilding(0), +0x24e = 'eat'; always marks arrived (slot 0x48(1)) the first tick. 'eat' buildings: the benches and picnic tables ([Satisfies] eat)"
   },
+  "0x59d5d3": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "+0x33d (last drop failed): with argument 1 (the nearest) not looked at; with 0 (one at random) that bin isn't gone to - full (0x18), another try at dropping the rubbish; else nothing, the guest carries on as it was (0x5e55f6)."
+  },
   "0x59d758": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -56453,6 +57042,11 @@
    "by": "Claude",
    "on": "2026-12-05",
    "text": "A show's readiness: its key looked up in the show manager's map at 0x639008+0x34 (VC6 tree: key +0x10, value +0x14, children +8/+0xc); ready when the value's list +0x10 is non-empty - the show's tricks (class table 0x6322b0, name at +0x10, e.g. TrickFinswim). Read live 12-05, show2.zoo (#392)"
+  },
+  "0x59e773": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Measured (Play original 12-22, a dolphin show, wait 90): called (+0x22) at clock 12801, the specialist in the tank at 12852, started at 12861 (the dolphin sent at once, task 0x85), over at 12875 with the next start 12965 (end + 90). Due without a specialist (0x59f07c): 9, showStopEvent, the next start a whole wait on"
   },
   "0x59e9a3": {
    "by": "Claude",
@@ -56698,6 +57292,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Seated at a grandstand: the show's tank (show +0xa0, its tile +0x8c) onto the guest's visited list (0x4a840e)"
+  },
+  "0x5a85e9": {
+   "by": "Claude",
+   "on": "2026-12-22",
+   "text": "Its tail 0x5a86a0 runs for a stopped show too (showStopEvent 0x612d20 calls slot 0x14): event 10005, the state cleared (0x5a8b25), showSetNextStart(1)"
   },
   "0x5a8809": {
    "by": "Claude",
@@ -57271,8 +57870,8 @@
   },
   "0x60b4d3": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "plumbing: the original's online update window (Get New Zoo Tycoon Items); its service is gone, ours has the Mod Menu"
+   "on": "2026-12-23",
+   "text": "Ours draws the original's screen too, with the Mod Menu switched off (newItemsScreen, main.cpp), 2026-12-23"
   },
   "0x60b7d3": {
    "by": "Claude",
@@ -181434,6 +182033,13 @@
   },
   "ZTGuest": {
    "fields": {
+    "0x20e": {
+     "by": "Claude",
+     "confidence": "likely",
+     "name": "walkNow",
+     "summary": "",
+     "type": "Set by the chooser as it clears +0x33e without a needs check (0x43b2e2), cleared once a walk about is picked (0x4290d7) or a goal set (0x43e6ef); read by 0x43ec91"
+    },
     "0x22c": {
      "by": "Claude",
      "confidence": "sure",
