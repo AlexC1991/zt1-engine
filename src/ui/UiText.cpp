@@ -436,8 +436,18 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
   // the box's corner, the lines 16 px apart for Arial Bold 10 - the font's
   // height and one, as a list's rows (ours: 4 px in, 14 apart)
   const int pitch = resource_manager->getFontLineHeight(font, ini_reader->getInt(name, "fontsize", 0)) + 1;
-  if (is_multiline)
-      SDL_SetRenderClipRect(renderer, &dest_rect);
+  // (ours: inside whatever it's drawn in - a page of the Options window clips
+  // its rows, and a note's last line went over the description under them)
+  SDL_Rect outer = {0, 0, 0, 0};
+  const bool clipped = SDL_RenderClipEnabled(renderer);
+  if (clipped)
+      SDL_GetRenderClipRect(renderer, &outer);
+  if (is_multiline) {
+      SDL_Rect inside = dest_rect;
+      if (clipped && !SDL_GetRectIntersection(&dest_rect, &outer, &inside))
+          inside.w = inside.h = 0;
+      SDL_SetRenderClipRect(renderer, &inside);
+  }
 
   // 3. Color Setup
   std::vector<std::string> color_values = ini_reader->getList(name, "forecolor");
@@ -499,7 +509,7 @@ void UiText::drawLines(SDL_Renderer * renderer, SDL_Rect * layout_rect) {
   }
 
   // 5. Reset Clip
-  if (is_multiline) SDL_SetRenderClipRect(renderer, NULL);
+  if (is_multiline) SDL_SetRenderClipRect(renderer, clipped ? &outer : NULL);
 
   // 6. Draw Scrollbar (Zoo Tycoon Style)
   int total_h = ((int)cached_lines.size() * pitch) + 15;

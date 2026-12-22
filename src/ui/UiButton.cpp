@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "UiButton.hpp"
 #include "../RenderSettings.hpp"
 #include <set>
@@ -409,6 +410,26 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     }
   }
 
+  // A text button (the menu's lines, the Credits' and the new-items screen's):
+  // dx wide and its line and two borders tall, the words from its top and
+  // sides in by the border, in the middle between them for center, nothing
+  // behind them (zoo.exe 0x40eb96: the text's box is +0x4c less twice the
+  // border +0x84, "fitfont" its line and twice the border +0x88; drawn by
+  // 0x419b0c, DrawTextA from the box's top). measured: the Lab's Play
+  // original 12-23, the Credits' Exit has no fill though not transparent
+  const bool plainText = !has_valid_animation && !this->is_static &&
+                         this->ini_reader->get(this->name, "dy") == "fitfont" && text_rect.w > 0;
+  if (plainText) {
+    const int border = this->ini_reader->getInt(this->name, "border", 0);
+    dest_rect.w = std::max(this->ini_reader->getInt(this->name, "dx", 0), text_rect.w + 2 * border);
+    dest_rect.h = text_rect.h + 2 * border;
+    dest_rect.x = alignedX(dest_rect.w);
+    text_rect.x = justify == "center"  ? dest_rect.x + (dest_rect.w - text_rect.w) / 2
+                  : justify == "right" ? dest_rect.x + dest_rect.w - border - text_rect.w
+                                       : dest_rect.x + border;
+    text_rect.y = dest_rect.y + border;
+  }
+
   // --- AUTO-SIZING LOGIC ---
   if (dest_rect.w <= 1 || dest_rect.h <= 1) {
     if (text_rect.w != 0 && text_rect.h != 0) {
@@ -468,7 +489,7 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   }
 
   // Fallback Gradient (Only if NO animation and NO image found)
-  if (!has_valid_animation && !this->is_static) {
+  if (!has_valid_animation && !this->is_static && !plainText) {
     bool force_bg =
         (this->name == "Back" || this->name == "Play" || this->name == "back" ||
          this->name == "play" || this->name == "back to main menu" ||

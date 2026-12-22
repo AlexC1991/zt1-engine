@@ -19,6 +19,7 @@ struct ListBoxItem {
     SDL_Texture* iconTex = nullptr;
     bool loadAttempted = false; // [FIX] Prevents lag if file is missing
     bool checked = true;        // toggleselect lists: the item's checkbox
+    bool noBox = false;         // toggleselect lists: words only, nothing to tick
     std::vector<std::string> lines; // toggleselect lists: wrapped text
     bool hasColor = false;          // its own text colour (a warning in red)
     SDL_Color color = {0, 0, 0, 255};
@@ -105,6 +106,9 @@ public:
     }
     void setChecked(int index, bool on) {
         if (index >= 0 && index < (int)items.size()) items[index].checked = on;
+    }
+    void setItemNoBox(int index) {
+        if (index >= 0 && index < (int)items.size()) items[index].noBox = true;
     }
 
     // Id of the UIScrollBar this list uses ("scrollbar=" in the layout)

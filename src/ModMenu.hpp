@@ -38,6 +38,8 @@ bool changed();
 void repository(UiLayout *layout, ResourceManager *rm);
 // Add a mod... (ModImport.hpp): an old .ztd, a .zip or a mod's folder put
 // in the mods folder, for this game only
+// A file picked in a box with this title, added to the mods folder: what came of it, "" if none was
+std::string importFile(const std::string &title);
 void addMod(UiLayout *layout, ResourceManager *rm);
 // Each frame while it's open: the repository's list and a download's
 // progress kept up to date

@@ -353,7 +353,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
         for (int i = 0; i < count; i++) {
             ListBoxItem& item = items[scroll_offset + i];
             int h = itemHeight(item);
-            if (toggle_select && checkbox && art) {
+            if (toggle_select && checkbox && art && !item.noBox) {
                 int bw = 0, bh = 0;
                 checkbox->queryTexture(CompassDirection::N, &bw, &bh);
                 SDL_Rect box = {cached_rect.x + (minicon_width - bw) / 2,

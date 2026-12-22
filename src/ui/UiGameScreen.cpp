@@ -70,7 +70,7 @@ static std::string extrasLabel(const std::string &name) {
       {"fastforward", "Game speed"},
       {"dragwindows", "Drag windows"},   {"infocloseslists", "Info closes lists"},
       // (as the Options window names them, shortened to the panel's 100 px)
-      {"tankgroundback", "Tank ground back"}, {"nofenceonpath", "No path fences"},
+      {"tankgroundback", "Tank ground"}, {"nofenceonpath", "No path fences"},
       {"modfilter", "Mods buy filter"},  {"custommaps", "Custom maps"},
       {"suitabilityadvice", "Exhibit advice"}, {"tankclip", "Tank edge clip"},
       {"showstatus", "Show status"},

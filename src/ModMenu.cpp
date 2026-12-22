@@ -894,6 +894,24 @@ void sort(UiLayout *layout, ResourceManager *rm) {
   refresh(layout, rm);
 }
 
+std::string importFile(const std::string &title) {
+#ifdef _WIN32
+  char file[MAX_PATH * 4] = {};
+  OPENFILENAMEA of{};
+  of.lStructSize = sizeof of;
+  of.lpstrFilter = "Zoo Tycoon files (*.ztd)\0*.ztd\0";
+  of.lpstrFile = file;
+  of.nMaxFile = sizeof file;
+  of.lpstrTitle = title.c_str();
+  of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+  if (GetOpenFileNameA(&of))
+    return ModImport::import(file).message;
+#else
+  (void)title;
+#endif
+  return "";
+}
+
 void addMod(UiLayout *layout, ResourceManager *rm) {
 #ifdef _WIN32
   char file[MAX_PATH * 4] = {};

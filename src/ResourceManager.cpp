@@ -554,6 +554,10 @@ SDL_Texture *ResourceManager::getTexture(SDL_Renderer *r,
 
   if (!s)
     return nullptr;
+  // measured: the Lab's Play original, 12-23: magenta in a 24-bit .tga is
+  // see-through (only the Get New Zoo Tycoon Items panel's, updbck10 and 11)
+  if (SDL_BYTESPERPIXEL(s->format) == 3 && Utils::string_to_lower(Utils::getFileExtension(name)) == "tga")
+    SDL_SetSurfaceColorKey(s, true, SDL_MapSurfaceRGB(s, 255, 0, 255));
 
   SDL_Texture *t = magnified ? magnifiedTexture(r, s, name, factor, tileable)
                              : SDL_CreateTextureFromSurface(r, s);
