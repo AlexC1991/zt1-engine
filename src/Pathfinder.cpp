@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdint>
 #include <queue>
+#include <unordered_map>
 
+#include "Features.hpp"
 #include "LabTrace.hpp"
 
 namespace Pathfinder {
@@ -206,6 +208,246 @@ bool findTiles(int width, int height, int sx, int sy, int gx, int gy, const Pass
   return true;
 }
 } // namespace
+
+int wayOf(int dx, int dy) {
+  if (dx == 0 && dy == 0)
+    return -1;
+  static const int ways[3][3] = {{7, 0, 1}, {6, -1, 2}, {5, 4, 3}};
+  return ways[(dy > 0) - (dy < 0) + 1][(dx > 0) - (dx < 0) + 1];
+}
+
+bool arrived(float x, float y, float gx, float gy, float within) {
+  if (Features::smoothRoutes)
+    return std::hypot(x - gx, y - gy) < within;
+  return std::floor(x) == std::floor(gx) && std::floor(y) == std::floor(gy);
+}
+
+bool findAsOriginal(int width, int height, int sx, int sy, int gx, int gy, const Unit &unit,
+                    std::vector<std::pair<int, int>> &out, int maxNodes, std::vector<int> *levels, bool *nearest) {
+  if (nearest)
+    *nearest = false;
+  constexpr int kNoWay = 20; // zoo.exe 0x635494
+  out.clear();
+  if (levels)
+    levels->clear();
+  const int gz = levels ? unit.toLevel : 0, sz = levels ? unit.fromLevel : 0;
+  const int low = std::min(sz, gz), high = std::max(sz, gz);
+  auto on = [&](int x, int y) { return x >= 0 && y >= 0 && x < width && y < height; };
+  if (!on(sx, sy) || !on(gx, gy))
+    return false;
+  struct Node {
+    double f = 0, g = 0, h = 0;
+    int x = 0, y = 0, z = 0, from = -1, way = -1, rise = 0;
+    int state = 0; // 0 new, 1 open, 2 looked at
+  };
+  thread_local std::vector<Node> nodes;
+  thread_local std::vector<int> heap;
+  thread_local std::unordered_map<int, int> known;
+  nodes.clear();
+  heap.clear();
+  known.clear();
+  auto nodeOf = [&](int x, int y, int z) {
+    auto [it, fresh] = known.try_emplace((x * height + y) * (high - low + 1) + z - low, static_cast<int>(nodes.size()));
+    if (fresh) {
+      Node n;
+      n.x = x;
+      n.y = y;
+      n.z = z;
+      n.h = 2.0 * (std::abs(x - gx) + std::abs(y - gy) + std::abs(z - gz));
+      nodes.push_back(n);
+    }
+    return it->second;
+  };
+  // A straight step's way out of a tile (0x4145da)
+  auto wayOut = [&](int x, int y, int way) {
+    const int nx = x + wayX[way], ny = y + wayY[way];
+    if (!on(nx, ny) || !unit.step(x, y, nx, ny))
+      return kNoWay;
+    if (unit.facing >= 0 && x == sx && y == sy) {
+      const int turn = std::abs(unit.facing - way);
+      if (turn == 2 || turn == 6)
+        return 2;
+      if (turn > 2 && turn < 6)
+        return 4;
+    }
+    return 1;
+  };
+  auto stepCost = [&](int x, int y, int way) {
+    const int nx = x + wayX[way], ny = y + wayY[way];
+    int cost;
+    if (way % 2 == 0) {
+      cost = wayOut(x, y, way);
+    } else {
+      const int across = wayX[way] > 0 ? 2 : 6, along = wayY[way] > 0 ? 4 : 0;
+      cost = std::max({wayOut(x, y, across), wayOut(x, y, along), wayOut(nx, y, along), wayOut(x, ny, across)});
+      if (unit.path(x, y) && unit.path(nx, ny) && !(unit.path(nx, y) && unit.path(x, ny)))
+        cost += 13;
+    }
+    return std::min(kNoWay, cost >= kNoWay ? kNoWay : cost + unit.entry(nx, ny));
+  };
+  auto later = [&](int a, int b) { return nodes[a].f > nodes[b].f; };
+  int at = nodeOf(sx, sy, sz);
+  nodes[at].state = 2;
+  nodes[at].way = unit.facing;
+  int near = at; // (0x414eed: the least estimate of those looked at)
+  while (nodes[at].x != gx || nodes[at].y != gy || nodes[at].z != gz) {
+    if (static_cast<int>(nodes.size()) > maxNodes)
+      return false;
+    const int x = nodes[at].x, y = nodes[at].y, z = nodes[at].z;
+    for (int rise = z > low ? -1 : 0; rise <= (z < high ? 1 : 0); rise++)
+      for (int dx = -1; dx <= 1; dx++)
+        for (int dy = -1; dy <= 1; dy++) {
+          const int way = wayOf(dx, dy);
+          if (way < 0 || !on(x + dx, y + dy))
+            continue;
+          const int cost = stepCost(x, y, way);
+          if (cost >= kNoWay)
+            continue;
+          static const double lengths[4] = {0.0, 1.0, 1.414213562373, 1.732050807569}; // zoo.exe 0x635460
+          double each = lengths[1 + way % 2 + std::abs(rise)];
+          if (unit.swims && way != nodes[at].way)
+            each += 0.1; // zoo.exe 0x6354c8
+          if (unit.swims && rise != nodes[at].rise)
+            each += 0.1;
+          const double g = nodes[at].g + cost * each;
+          const int n = nodeOf(x + dx, y + dy, z + rise);
+          if (nodes[n].state != 0 && g >= nodes[n].g)
+            continue;
+          nodes[n].g = g;
+          nodes[n].f = g + nodes[n].h;
+          nodes[n].from = at;
+          nodes[n].way = way;
+          nodes[n].rise = rise;
+          if (nodes[n].state == 1) {
+            std::make_heap(heap.begin(), heap.end(), later);
+          } else {
+            nodes[n].state = 1;
+            heap.push_back(n);
+            std::push_heap(heap.begin(), heap.end(), later);
+          }
+        }
+    if (heap.empty()) {
+      if (!nearest || nodes[near].from < 0)
+        return false;
+      *nearest = true;
+      at = near;
+      break;
+    }
+    std::pop_heap(heap.begin(), heap.end(), later);
+    at = heap.back();
+    heap.pop_back();
+    nodes[at].state = 2;
+    if (nodes[at].h < nodes[near].h)
+      near = at;
+  }
+  // (0x41580f lays it back from the goal: a tile bettered since may lead on
+  // to one found from it, never round to itself - the costs are all over 0)
+  for (; at >= 0; at = nodes[at].from) {
+    out.push_back({nodes[at].x, nodes[at].y});
+    if (levels)
+      levels->push_back(nodes[at].z);
+  }
+  std::reverse(out.begin(), out.end());
+  if (levels)
+    std::reverse(levels->begin(), levels->end());
+  return true;
+}
+
+void walkTiles(const Walk &unit, const std::vector<std::pair<float, float>> &route, size_t end, float distance,
+               int margin, bool swims) {
+  const float m = margin / 64.0f, last = 1.0f / 64.0f; // (its place is whole 64ths: 0 to 63)
+  end = std::min(end, route.size());
+  if (swims && unit.z && unit.levels && unit.levels->size() == route.size()) {
+    // (each leg one line, a level a quarter of a tile, from where the last
+    // one ended: 0x497816)
+    constexpr float grain = 1.0f / 256.0f;
+    while (unit.at < end) {
+      const auto [cx, cy] = std::make_pair(std::floor(unit.x), std::floor(unit.y));
+      const auto [tx, ty] = route[unit.at];
+      const int level = (*unit.levels)[unit.at], here = static_cast<int>(std::floor(*unit.z + 1e-4f));
+      if (cx == std::floor(tx) && cy == std::floor(ty) && here == level) {
+        unit.at++;
+        continue;
+      }
+      if (distance <= 0.0f)
+        return;
+      float lx = std::floor(tx) - cx, ly = std::floor(ty) - cy, lz = static_cast<float>(level - here);
+      if (unit.at > 0) {
+        lx = std::floor(tx) - std::floor(route[unit.at - 1].first);
+        ly = std::floor(ty) - std::floor(route[unit.at - 1].second);
+        lz = static_cast<float>(level - (*unit.levels)[unit.at - 1]);
+      }
+      const float length = std::sqrt(lx * lx + ly * ly + lz * lz / 16.0f), go = std::min(distance, grain);
+      if (length <= 0.0f)
+        return;
+      const float flat = std::hypot(lx, ly);
+      if (flat > 0.0f) {
+        unit.fx = lx / flat;
+        unit.fy = ly / flat;
+      }
+      // (each way no further than its tile, or level: rounding never takes it past)
+      auto toward = [&](float &v, float by, float tile) {
+        v = by > 0 ? std::min(v + by, tile + 1.0f - last) : by < 0 ? std::max(v + by, tile) : v;
+      };
+      toward(unit.x, lx / length * go, std::floor(tx));
+      toward(unit.y, ly / length * go, std::floor(ty));
+      toward(*unit.z, lz / length * go, static_cast<float>(level));
+      distance -= go;
+      if (const int nx = static_cast<int>(std::floor(unit.x)), ny = static_cast<int>(std::floor(unit.y));
+          nx != static_cast<int>(cx) || ny != static_cast<int>(cy))
+        unit.way = wayOf(nx - static_cast<int>(cx), ny - static_cast<int>(cy));
+    }
+    return;
+  }
+  for (int guard = 0; guard < 256 && unit.at < end; guard++) {
+    const int cx = static_cast<int>(std::floor(unit.x)), cy = static_cast<int>(std::floor(unit.y));
+    const int tx = static_cast<int>(std::floor(route[unit.at].first)),
+              ty = static_cast<int>(std::floor(route[unit.at].second));
+    if (cx == tx && cy == ty) {
+      unit.at++;
+      continue;
+    }
+    if (distance <= 0.0f)
+      return;
+    const int ahead = wayOf(tx - cx, ty - cy);
+    int way = ahead;
+    const float u = unit.x - cx, v = unit.y - cy;
+    float left = 1e9f; // to the end of the corner it's cutting
+    if (swims) {
+      // (the leg's way, from the tile it left)
+      if (unit.at > 0)
+        if (const int leg = wayOf(tx - static_cast<int>(std::floor(route[unit.at - 1].first)),
+                                  ty - static_cast<int>(std::floor(route[unit.at - 1].second)));
+            leg % 2 == 1 && (ahead == leg || ahead == (leg + 1) % 8 || ahead == leg - 1))
+          way = leg;
+    } else if (unit.way >= 0 && ahead % 2 == 0 && unit.way % 2 == 0 && ahead % 4 != unit.way % 4) {
+      const float side = ahead % 4 == 0 ? u : v;
+      constexpr float close = 1e-4f;
+      int push = 0;
+      if (side > 1.0f - m + close) {
+        push = -1;
+        left = side - (1.0f - m);
+      } else if (side < m - close) {
+        push = 1;
+        left = m - side;
+      }
+      if (push)
+        way = ahead % 4 == 0 ? wayOf(push, wayY[ahead]) : wayOf(wayX[ahead], push);
+    }
+    const int dx = wayX[way], dy = wayY[way];
+    unit.fx = dx && dy ? dx * 0.70710678f : static_cast<float>(dx);
+    unit.fy = dx && dy ? dy * 0.70710678f : static_cast<float>(dy);
+    const float each = swims && dx && dy ? 0.70710678f : 1.0f;
+    const float toX = dx > 0 ? 1.0f - u : dx < 0 ? u + last : 1e9f, toY = dy > 0 ? 1.0f - v : dy < 0 ? v + last : 1e9f;
+    const float go = std::min({distance * each, left, toX, toY});
+    unit.x = go >= toX ? (dx > 0 ? cx + 1.0f : cx - last) : unit.x + dx * go;
+    unit.y = go >= toY ? (dy > 0 ? cy + 1.0f : cy - last) : unit.y + dy * go;
+    distance -= go / each;
+    const int nx = static_cast<int>(std::floor(unit.x)), ny = static_cast<int>(std::floor(unit.y));
+    if (nx != cx || ny != cy)
+      unit.way = wayOf(nx - cx, ny - cy);
+  }
+}
 
 bool findGraph(int nodes, int start, int goal, const Next &next, const Guess &guess,
                std::vector<int> &out, int maxNodes) {

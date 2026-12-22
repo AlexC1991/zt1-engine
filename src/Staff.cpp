@@ -27,6 +27,12 @@ static const char *const kJobNames[] = {"nothing", "fix a fence", "service a fil
 
 namespace {
 constexpr float kIdleSeconds = 2.0f;   // fPlayTime(idle,2)
+// From a job's end to the next thing it does: the job off, the task off, the
+// chooser, an update each. measured: 2026-12-23 (the Lab's Play original):
+// 0.1-0.3 s for keepers, marine specialists and a maintenance worker
+constexpr float kNextTask = 3 * static_cast<float>(Original::updateMs) / 1000.0f;
+// ours: a visit's phase (Member::phase) while it goes as near as it can get
+constexpr int kAsNearAsItCan = 40;
 constexpr int kWanderRadius = 5;       // tiles, for a walk about
 // Lang strings: what they're doing. The maintenance worker's by its job
 // (zoo.exe ZTMaintenanceWorker::statusText 0x4725ea, +0x174: 7-12 10500-10505,
@@ -633,10 +639,12 @@ void Staff::restoreJob(Member &m, const SavedJob &s) {
   if (s.working) {
     // (at its work: there again next tick, the work's set from its start)
     m.path = {{m.x, m.y}};
+    m.byTiles = false;
     m.pathLayers.clear();
     m.pathAt = 0;
   } else if (s.pathAt < s.path.size()) {
     m.path = s.path;
+    m.byTiles = !Features::smoothRoutes && s.pathLayers.empty();
     m.pathLayers = s.pathLayers;
     m.pathAt = s.pathAt;
     m.layer = s.layer;
@@ -980,7 +988,7 @@ Fences::Fit Staff::canPlaceMember(float x, float y, const WorldMap &map,
 // (never cutting a corner off a path).
 constexpr float kOffPath = 6.0f;
 bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fences &fences,
-                     float endX, float endY) {
+                     float endX, float endY, Reach reach) {
   if (Features::elevatedPaths && this->walkways && !this->walkways->all().empty())
     return findLayeredPath(m, gx, gy, map, fences, endX, endY);
   m.pathLayers.clear();
@@ -999,17 +1007,43 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
   // slot 0x164: a path tile 1, other ground 2 (1 for a temporary router, +0x2a8); on, the addition's
   // kOffPath times a path tile)
   auto cost = [&](int x, int y) {
+    if (reach == Reach::NearestAnyGround)
+      return 1.0f; // (+0x2a8 set: a temporary router)
     if (Features::staffPaths)
       return onPathTile(x, y) ? 1.0f : kOffPath;
     return map.isPath(x, y) ? 1.0f : 2.0f;
   };
   int sx = static_cast<int>(std::floor(m.x)), sy = static_cast<int>(std::floor(m.y));
   std::vector<std::pair<int, int>> tiles;
-  if (!Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, gx, gy, pass, step, tiles, 40000,
-                        cost)) {
+  // (smoothroutes off: the original's route, zoo.exe 0x414d3f)
+  m.byTiles = !Features::smoothRoutes;
+  Pathfinder::Unit unit;
+  unit.entry = [&](int x, int y) {
+    return x == sx && y == sy ? 1 : pass(x, y) || (x == gx && y == gy) ? static_cast<int>(cost(x, y)) : 20;
+  };
+  unit.step = step;
+  unit.path = [&](int x, int y) { return map.isPath(x, y); };
+  if (m.walkingAbout)
+    unit.facing = Pathfinder::wayOf(static_cast<int>(std::lround(m.fx)), static_cast<int>(std::lround(m.fy)));
+  // (as near as it can get: the original's search with either way of walking)
+  bool found = false, isShort = false;
+  if (reach != Reach::Goal) {
+    found = Pathfinder::findAsOriginal(map.getWidth(), map.getHeight(), sx, sy, gx, gy, unit, tiles, 40000, nullptr, &isShort);
+    if (found && isShort) {
+      gx = tiles.back().first;
+      gy = tiles.back().second;
+      endX = gx + 0.5f;
+      endY = gy + 0.5f;
+    }
+  } else {
+    found = m.byTiles ? Pathfinder::findAsOriginal(map.getWidth(), map.getHeight(), sx, sy, gx, gy, unit, tiles)
+                      : Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, gx, gy, pass, step, tiles, 40000, cost);
+  }
+  if (!found) {
     if (this->logRoutes)
-      SDL_Log("[Path] %s: %d,%d -> %d,%d  NO ROUTE  (%s)", m.name.c_str(), sx, sy, gx, gy,
-              dutyText(m).c_str());
+      SDL_Log("[Path] %s: %d,%d -> %d,%d  NO ROUTE  (%s) access %d, open %d%d%d%d, step %d%d%d%d", m.name.c_str(), sx, sy,
+              gx, gy, dutyText(m).c_str(), access, pass(sx - 1, sy), pass(sx + 1, sy), pass(sx, sy - 1), pass(sx, sy + 1),
+              step(sx, sy, sx - 1, sy), step(sx, sy, sx + 1, sy), step(sx, sy, sx, sy - 1), step(sx, sy, sx, sy + 1));
     return false;
   }
   // Waypoints at tile middles (a little loose off the paths), in runs of
@@ -1043,6 +1077,11 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
   flush();
   if (path.empty())
     path.push_back({endX, endY}); // (already on the goal tile)
+  if (m.byTiles) {
+    path.clear();
+    for (auto [x, y] : tiles)
+      path.push_back({x + 0.5f, y + 0.5f});
+  }
   m.path = path;
   m.pathAt = 0;
   m.routeTiles = tiles;
@@ -1207,6 +1246,7 @@ bool Staff::findLayeredPath(Member &m, int gx, int gy, const WorldMap &map, cons
   m.path.clear();
   m.pathLayers.clear();
   m.routeTiles.clear();
+  m.byTiles = false;
   std::uniform_real_distribution<float> jitter(0.4f, 0.6f);
   int decks = 0;
   for (size_t i = 0; i < nodes.size(); i++) {
@@ -1270,6 +1310,11 @@ void Staff::addToIndex(WorldIndex &index) const {
 // gate; the neighbours' order and canStep stand for 0x4171a1's and the step
 // cost
 bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
+  struct About {
+    bool &on;
+    explicit About(bool &b) : on(b) { on = true; }
+    ~About() { on = false; }
+  } about(m.walkingAbout); // (zoo.exe 0x43d948 sets +0x20f while it picks)
   const int W = map.getWidth(), H = map.getHeight();
   const int sx = static_cast<int>(std::floor(m.x)), sy = static_cast<int>(std::floor(m.y));
   const int here = fences.exhibitAt(sx, sy);
@@ -1300,8 +1345,7 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
   // to both and one assigned none went to the tile past either gate at
   // random, and from that tile to a path tile on a ring; a guide assigned
   // to one the same with its gate.)
-  // ours: the step cost's refusal is walkable() with its access; tanks have
-  // no gate here (Fences::pastGateTile), so in one it's the ring
+  // ours: the step cost's refusal is walkable() with its access
   {
     int gx = -1, gy = -1;
     bool picked = false;
@@ -1321,6 +1365,11 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
           std::tie(gx, gy) = round[static_cast<size_t>(rnd(static_cast<int>(round.size())))];
           picked = true;
         }
+        if (this->logRoutes)
+          SDL_Log("[Path] %s: a stroll from %d,%d inside %s: past its gate %d,%d (exhibit %d, walkable %d, fit %d, thing %d), %zu tiles",
+                  m.name.c_str(), sx, sy, in->name.c_str(), ox, oy, side, walkable(ox, oy, map, fences, m.access) ? 1 : 0,
+                  static_cast<int>(fences.tileFit(ox, oy, map)),
+                  this->index ? static_cast<int>(this->index->at(ox, oy)) : -1, round.size());
         ZT_STEP("0x49ebce", "Walk about from inside a habitat: a tile by its gate, outside",
                 {"gate x", ox}, {"gate y", oy}, {"tiles", static_cast<int>(round.size())});
       }
@@ -1351,10 +1400,22 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
         if (!paths.empty()) {
           std::tie(gx, gy) = paths[static_cast<size_t>(rnd(static_cast<int>(paths.size())))];
           picked = true;
+        } else if (sx + px < W && sy + py < H &&
+                   !(map.isPath(sx, sy) && this->typeList[m.type].kind == Kind::Guide)) {
+          // No path tile on it: 0x428cc9 gives back the last tile it looked
+          // at, the ring's far corner (as Guests::walkAbout). Not a tour
+          // guide on a path: its tile cost (0x58cfd6) blocks the grass there
+          gx = sx + px;
+          gy = sy + py;
+          picked = true;
         }
       }
     }
-    if (picked && !(gx == sx && gy == sy) && findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f))
+    // (this one as near as it can get - 0x43db4d's search is asked for that,
+    // the ring's and the neighbours' aren't. measured: 2026-12-23, a keeper
+    // shut in the scenario 41 zoo's T. rex pen strolls to and fro inside its
+    // gate)
+    if (picked && !(gx == sx && gy == sy) && findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f, Reach::Nearest))
       return true;
   }
   const bool pathOnly = map.isPath(sx, sy) && this->typeList[m.type].kind == Kind::Guide;
@@ -1514,7 +1575,8 @@ void Staff::idleStep(Member &m, const WorldMap &map, Fences &fences) {
   bool habitats = false;
   for (const Fences::Exhibit &e : fences.exhibits())
     habitats = habitats || !e.pocket;
-  if (((k == Kind::Keeper || k == Kind::Scientist || k == Kind::Trainer) && habitats) || k == Kind::Guide) {
+  // (straight from a job: its last play stands for the idle one)
+  if (((k == Kind::Keeper || k == Kind::Scientist || k == Kind::Trainer) && habitats && m.lastPlay <= 0) || k == Kind::Guide) {
     m.idleLeft = std::max(0.1f, animSeconds(m, "idle"));
     m.walksLeft = 1;
     m.anim = "idle";
@@ -2006,11 +2068,8 @@ std::vector<int> Staff::dungFor(const Member &m, int exhibit) const {
   return out;
 }
 
-// zoo.exe 0x41680c (habitatShowWantsKeeper: Task 0x6e's first pick, then job 0x13): a show that
-// wants a specialist takes it at its next pick, between two tanks' duties - not in the middle
-// of one. ours: a specialist on its way to a tank (job Visit, in no tank, not in the water) is
-// between duties; with the hop to the next tank needing a visit (#297) there is no other
-// moment, and none ever came while the tanks came due in turn
+// ours: a show started at once (Shows::claimSpecialist) takes a specialist that's between two
+// tanks' duties: on its way to a tank (job Visit, in no tank, not in the water)
 bool Staff::betweenDuties(const Member &m) const {
   return m.job == Job::Visit && m.tank < 0 && !m.water && !m.climbing;
 }
@@ -2019,31 +2078,41 @@ bool Staff::needsVisit(const Member &m, int exhibit, const Fences &fences) const
   const Fences::Exhibit *ex = fences.exhibit(exhibit);
   if (!ex || !this->items)
     return false;
+  // (its show wants a specialist: 0x41680c at 0x49d3a6)
+  if (ex->show && this->shows && this->typeList[m.type].kind == Kind::Trainer && this->shows->wantsSpecialist(exhibit))
+    return true;
   // measured: 2026-11-18 (#297, the Lab's Play original, an unassigned marine
   // specialist): a tank with no animal in it, its water dirty (purity 20), was
   // the first it went to - a tank's murky water is work with nobody in it
+  // (dirt it cleans is too, on land as well: the tiles looked at whatever's
+  // there, 0x49d2e4)
   if (ex->animalCount() <= 0)
-    return ex->tank && ex->water > 0 && ex->purity < kMurkyPurity;
+    return !dungFor(m, exhibit).empty() || (ex->tank && ex->water > 0 && ex->purity < kMurkyPurity);
   // Real animals (zoo.exe 0x49d202): one to heal (health 85% or less), one
   // hungry with no food, any poo, or not visited for a while - never
   // visited, or longer ago than the service interval (habitatMgr +100
   // against the habitat's +0xec stamp), food there or not: a marine
   // specialist went into a tank with food in it only when an animal starved
   if (ex->animals > 0 && this->animals) {
-    bool heal = false, starving = false;
+    // (of the animals it looks after alone, staffCaresForAnimal at 0x49d2c1 -
+    // and due only with one of those there, 0x49d3b3: a marine specialist kept
+    // going back to a tank of hurt sea lions, a zookeeper's, never healing
+    // them, and missed its shows)
+    bool heal = false, starving = false, mine = false;
     float food = this->items->foodIn(exhibit);
     // (hungry with none of its own food: animalHungryNoFood 0x49d3e1 ->
     // habitatKeeperFoodCheck 0x4a8624, its keeper food +0x3c8 alone)
     for (const Animals::Member &a : this->animals->members())
-      if (a.exhibit == exhibit && !a.boxed) {
+      if (a.exhibit == exhibit && !a.boxed && caresFor(m, a.type)) {
+        mine = true;
         heal = heal || this->animals->needsHealing(a);
-        starving = starving || (a.hunger >= this->animals->types()[a.type].hungerThreshold &&
+        starving = starving || (!a.egg && a.hunger >= this->animals->types()[a.type].hungerThreshold &&
                                 this->items->foodIn(exhibit, this->animals->keeperFoodOf(a.type)) <= 0);
       }
     if(ex->show)starving=false;
     bool poo = !dungFor(m, exhibit).empty(); // (0x49d375: slot 0x324, its cDirt)
     auto last = this->lastVisit.find(exhibit);
-    bool due = last == this->lastVisit.end() || this->clock - last->second > kRevisitSeconds;
+    bool due = mine && (last == this->lastVisit.end() || this->clock - last->second > kRevisitSeconds);
     // (a tank: its water murky too - under tanks.cfg murkyWaterPurity 60,
     // zoo.exe 0x49f22b)
     bool murky = ex->tank && ex->water > 0 && ex->purity < kMurkyPurity;
@@ -2080,10 +2149,15 @@ void Staff::keepersAt(int exhibit, int self, const Fences &fences, int &inDuties
   const Fences::Exhibit *ex = fences.exhibit(exhibit);
   for (const Member &o : this->list) {
     const Kind k = this->typeList[o.type].kind;
+    if (o.id != self && o.showTank == exhibit) { // (conducting its show: task 0x6e, job 0x13)
+      headed++;
+      inDuties += o.tank == exhibit ? 1 : 0;
+      continue;
+    }
     if (o.id == self || o.job != Job::Visit || o.visit != exhibit ||
         !(k == Kind::Keeper || k == Kind::Scientist || k == Kind::Trainer))
       continue;
-    if (o.phase == 6 || o.phase == 24 || o.phase == 26 || o.phase == 27 || o.phase == 29)
+    if (o.phase == kAsNearAsItCan || o.phase == 6 || o.phase == 24 || o.phase == 26 || o.phase == 27 || o.phase == 29)
       continue;
     headed++;
     const bool inside = ex && ex->tank ? o.tank == exhibit && o.phase != 0 && o.phase != 30
@@ -2117,6 +2191,18 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
         list.push_back(e.id);
     }
   }
+  // ours: one assigned to a home tank alone still conducts the show tank it
+  // opens into (not compared: the original's pick has its own list only)
+  if (this->shows && !m.exhibits.empty() && this->typeList[m.type].kind == Kind::Trainer)
+    for (const Fences::Exhibit &e : fences.exhibits())
+      if (e.tank && e.show && this->shows->wantsSpecialist(e.id) &&
+          std::find(list.begin(), list.end(), e.id) == list.end()) {
+        const auto homes = this->shows->links(e.id);
+        if (std::any_of(homes.begin(), homes.end(), [&](const auto &p) {
+              return std::find(m.exhibits.begin(), m.exhibits.end(), p.second) != m.exhibits.end();
+            }))
+          list.push_back(e.id);
+      }
   // Most in need first - no distance (zoo.exe 0x49d7c7, Task 0x65's target,
   // sorted by the comparison at 0x49da35): the animals to heal (habitat
   // +0xa0, likely), then the hungry ones with no food (0x49d9e2 counting
@@ -2183,6 +2269,7 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
     // the one in. No way to it, and Task65 (0x423f57 -> 0x58c060) says so
     // and ends the look - the next exhibit waits for the next one
     bool blocked = false;
+    std::vector<std::pair<int, int>> inside; // (0x4a8a23: the 3 x 3 round the tile in its gate)
     for (const auto &kv : fences.pieces()) {
       if (!kv.second.gate || fences.exhibitOf(kv.first) != ex)
         continue;
@@ -2207,6 +2294,10 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
       if (!findPath(m, ox, oy, map, fences, m.outX, m.outY)) {
         m.dutyId = kMonitoring;
         m.dutyArg.clear();
+        for (int dx = -1; dx <= 1; dx++)
+          for (int dy = -1; dy <= 1; dy++)
+            if (fences.exhibitAt(ix + dx, iy + dy) == ex)
+              inside.push_back({ix + dx, iy + dy});
         continue;
       }
       m.job = Job::Visit;
@@ -2219,7 +2310,28 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
       ZT_STEP("", "Off to visit the exhibit, by its gate", {"exhibit", fences.exhibit(ex)->name}, {"gate x", ox}, {"gate y", oy});
       return true;
     }
-    pathTrouble(m, fences.exhibit(ex)->name, blocked);
+    // No way: it goes as near as it can get to a tile inside the gate, every
+    // ground alike to it (0x58bf5e: +0x2a8 set, the search asked again for
+    // the nearest), having said so as it sets off - for a tank it doesn't
+    // (0x58c03e). The gate blocked, it says that and stays (0x4e85e8 gives
+    // back 0). Not counted as headed there (+0xf4). measured: 2026-12-23,
+    // a keeper shut in the scenario 41 zoo's T. rex pen: along the pen to the
+    // side nearest the other pens each time, then its strolls
+    const bool tank = fences.exhibit(ex)->tank;
+    if (blocked || inside.empty() || !tank)
+      pathTrouble(m, fences.exhibit(ex)->name, blocked);
+    if (!blocked && !inside.empty()) {
+      const auto [gx, gy] = inside[std::uniform_int_distribution<size_t>(0, inside.size() - 1)(this->rng)];
+      m.access = -1;
+      m.dutyId = kGoingTo;
+      m.dutyArg = fences.exhibit(ex)->name;
+      if (findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f, Reach::NearestAnyGround)) {
+        m.job = Job::Visit;
+        m.visit = ex;
+        m.phase = kAsNearAsItCan;
+        return true;
+      }
+    }
     m.dutyId = kMonitoring;
     m.dutyArg.clear();
     return false;
@@ -2410,7 +2522,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     m.visit = -1;
     m.access = -1;
     m.anim = "idle";
-    m.idleLeft = 0.5f;
+    m.idleLeft = kNextTask;
     m.dutyId = kMonitoring;
     m.dutyArg.clear();
     // (its duties in the habitat over: both lists emptied, zoo.exe 0x49ebe7)
@@ -2438,6 +2550,15 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
   };
   if (!ex || !this->items) {
     done();
+    return;
+  }
+  if (m.phase == kAsNearAsItCan) { // (it couldn't get there: that's as far as it goes)
+    m.job = Job::None;
+    m.visit = m.access = -1;
+    m.anim = "idle";
+    m.idleLeft = kNextTask;
+    m.dutyId = kMonitoring;
+    m.dutyArg.clear();
     return;
   }
   // A platform can move when another tank or building covers its bank.
@@ -2525,6 +2646,13 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     ty = y + 0.5f;
     return true;
   };
+  // (its show wants it: before any other duty, 0x49eee6)
+  if (tank && ex->show && this->shows && t.kind == Kind::Trainer &&
+      (m.phase == 0 || m.phase == 20 || m.phase == 24 || m.phase == 27) && this->shows->takeSpecialist(m, m.visit)) {
+    if (this->animals)
+      this->animals->keeperArrives(m.showTank);
+    return;
+  }
   if (tank)
     switch (m.phase) {
     case 0: { // outside the gate: up the wall to its rim (Job20_ClimbUp
@@ -2565,7 +2693,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
       bool heal = false;
       if (this->animals)
         for (const Animals::Member &a : this->animals->members())
-          heal = heal || (a.exhibit == m.visit && !a.boxed && this->animals->needsHealing(a));
+          heal = heal || (a.exhibit == m.visit && !a.boxed && this->animals->needsHealing(a) && caresFor(m, a.type)); // (0x49f165)
       bool dung = !dungFor(m, m.visit).empty();
       ZT_STEP("0x42400a", "At the surface: work under the water? (heal, food, dung, murky water)",
               {"to heal", heal ? 1 : 0}, {"needs food", hungry ? 1 : 0}, {"dung", dung ? 1 : 0},
@@ -2640,6 +2768,12 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
       // interpolation, so nothing pushes it out of them (ours:, not
       // compared number for number)
       const float ex0 = (m.inX + m.outX) * 0.5f, ey0 = (m.inY + m.outY) * 0.5f;
+      // (smoothroutes off, its swim ends at its tile's edge: put at the
+      // wall, as Job20_ClimbUp's 0x49ae22 above)
+      if (!Features::smoothRoutes) {
+        m.x = ex0 + (m.inX - ex0) * 0.2f;
+        m.y = ey0 + (m.inY - ey0) * 0.2f;
+      }
       m.phase = 26;
       climb(m, ex0, ey0, ex->wallTop() - groundAt(map, ex0, ey0), false, true, 1, map);
       return;
@@ -2765,7 +2899,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     // 0x5084b3)
     m.phase = 2;
     if (tank)
-      play(m, "subfeed", 3);
+      playSet(m, "bfeedtank", "subfeed", 3);
     else
       playSet(m, carnivore ? "bfeedcarn" : "bfeedherb", carnivore ? "feedc" : "feedh", 3);
     return;
@@ -2819,7 +2953,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     // water; an egg, bHealEgg - the scientist's healegg, then backwards:
     // Job4_HealAnimal's begin, zoo.exe 0x47002e, by the animal's +0x395)
     if (tank)
-      play(m, "subheal", 1);
+      playSet(m, "bsubheal", "subheal", 2);
     else
       playSet(m, a && a->egg ? "bhealegg" : "bheal", "heal", 1);
     return;
@@ -2931,9 +3065,20 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     // zoo" (ZTKeeper::statusText 0x471399: 10304 for task 1 - 10306 only for
     // a tank's task 0x7f), and its walk about (0x43d948, a tile in a ring
     // round it) had it outside the paddock 10 s later.
+    // Its duties over, the habitat is stamped visited (+0xec, 0x49e95f from
+    // Task 0x6e's 0x49ebe7), an empty visit too. With no work's last play to
+    // see out, one play of its idle animation first, as after any walk
+    // (idleOriginal). measured: 2026-12-23, four keepers: an empty visit, a
+    // stand of 2.7 to 5.4 s, then the walk; the next visit much later
     if (!Features::staffPaths) {
+      this->lastVisit[m.visit] = this->clock;
       done();
-      walkAbout(m, map, fences);
+      if (m.lastPlay > 0) {
+        walkAbout(m, map, fences);
+      } else {
+        m.idleLeft = std::max(0.1f, animSeconds(m, "idle"));
+        m.walksLeft = 1;
+      }
       return;
     }
     // addition (staffpaths): out by the gate, to keep to the paths
@@ -2959,9 +3104,9 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
       return;
     }
     m.phase = 5;
-    // (a marine specialist's bClean: subpoo twice)
+    // (a marine specialist's bClean: subpoo twice, then idle)
     if (tank)
-      play(m, "subclean", 2);
+      playSet(m, "bclean", "subpoo", 2);
     else
       playSet(m, "bclean", "clean", 4);
     return;
@@ -3209,13 +3354,13 @@ int Staff::assign(int id, int exhibit, const Fences &fences) {
 // ours: the dev console sends one to a tile
 bool Staff::walkTo(int id, int x, int y, const WorldMap &map, const Fences &fences) {
   Member *m = this->member(id);
-  if (!m)
-    return false;
+  if (!m || !findPath(*m, x, y, map, fences, x + 0.5f, y + 0.5f))
+    return false; // (no way there: left at what it was doing)
   m->job = Job::None;
   m->playsLeft = 0;
   m->walksLeft = 0;
   m->workCheck = 30.0f; // (not straight off to other work)
-  return findPath(*m, x, y, map, fences, x + 0.5f, y + 0.5f);
+  return true;
 }
 
 // ----------------------------------------------------------------------------
@@ -3275,7 +3420,7 @@ void Staff::catchStep(Member &m, float seconds, const WorldMap &map, const Fence
     m.job = Job::None;
     m.path.clear();
     m.anim = "idle";
-    m.idleLeft = 0.5f;
+    m.idleLeft = kNextTask;
     m.dutyId = kMonitoring;
     return;
   }
@@ -3308,7 +3453,7 @@ void Staff::catchStep(Member &m, float seconds, const WorldMap &map, const Fence
     m.job = Job::None;
     m.path.clear();
     m.anim = "idle";
-    m.idleLeft = 0.5f;
+    m.idleLeft = kNextTask;
     m.dutyId = kMonitoring;
     return;
   }
@@ -3603,9 +3748,9 @@ int Staff::findThreat(const Member &m, const Fences &fences) const {
 // the maintenance worker's chooseTask (0x423d04, 0x439c33) take it first,
 // priority 3, while +0x24c is set, so what it was doing is dropped. Its
 // whileGoing (0x4a557f) gets a target from slot 0x30c (animalFleeTarget
-// 0x4a639e: a tile on the ring cPredatorRadius + 2 out, the way away from
-// it or a turn of 45 degrees either side; nearer in if none - as the
-// animals' Animals::runFrom) and runs there by bRunFromPredator. There
+// 0x4a639e: of the tiles cPredatorRadius + 2 out, in Animals::fleeRing's
+// order, the first it can get to; nearer in if none, and at last a walk
+// about) and runs there by bRunFromPredator. There
 // (atTarget 0x431834 does nothing for staff) the task's over; still having
 // seen it, the chooser runs again.
 // The tour guide's chooser (0x58ce7e) does the same, but first lets its
@@ -3654,15 +3799,10 @@ bool Staff::flee(Member &m, const WorldMap &map, Fences &fences) {
   m.reverse = false;
   m.path.clear();
   m.pathAt = 0;
-  const float ax = m.x - threat->x, ay = m.y - threat->y;
-  const float a = std::fabs(ax) + std::fabs(ay) < 0.01f ? std::uniform_real_distribution<float>(0, 6.2832f)(this->rng)
-                                                       : std::atan2(ay, ax);
+  const int ax = static_cast<int>(std::floor(threat->x)), ay = static_cast<int>(std::floor(threat->y));
   const int mx = static_cast<int>(std::floor(m.x)), my = static_cast<int>(std::floor(m.y));
   for (int r = this->predatorRadius + 2; r >= 1; r--)
-    for (float turn : {0.0f, 0.7854f, -0.7854f}) {
-      const float cx = std::cos(a + turn), cy = std::sin(a + turn);
-      const float k = r / std::max(std::fabs(cx), std::fabs(cy));
-      const int x = mx + static_cast<int>(std::lround(cx * k)), y = my + static_cast<int>(std::lround(cy * k));
+    for (auto [x, y] : Animals::fleeRing(mx, my, ax, ay, r)) {
       if (fences.exhibitAt(x, y) >= 0 || !walkable(x, y, map, fences, -1))
         continue;
       if (findPath(m, x, y, map, fences, x + 0.5f, y + 0.5f)) {
@@ -3673,8 +3813,14 @@ bool Staff::flee(Member &m, const WorldMap &map, Fences &fences) {
         return true;
       }
     }
+  // (none it can get to: a walk about, 0x4a65ab -> 0x43d948)
+  if (walkAbout(m, map, fences)) {
+    m.job = Job::Flee;
+    m.idleLeft = 0;
+    return true;
+  }
   m.anim = "idle";
-  m.idleLeft = 0.5f;
+  m.idleLeft = kNextTask;
   return false;
 }
 
@@ -3992,7 +4138,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
     // more (the animals taken out, the dirt cleaned) - ends the job (unit slot
     // 0x174, 0x49e55b): it stands, and its chooser looks again. Not once it is
     // at the gate (Job::Visit's phase 0 with its access set)
-    if (keeperClass && m.job == Job::Visit && m.phase == 0 && m.access < 0 && !m.climbing) {
+    if (keeperClass && m.job == Job::Visit && (m.phase == 0 || m.phase == kAsNearAsItCan) && m.access < 0 && !m.climbing) {
       const Fences::Exhibit *e = fences.exhibit(m.visit);
       if (e && mayServe(m, *e) != 0) {
         ZT_STEP("0x423f75", "Going to the habitat: nothing there needs it now, the job ends",
@@ -4003,7 +4149,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
         m.pathAt = 0;
         m.anim = "idle";
         m.animTime = 0;
-        m.idleLeft = 0.5f;
+        m.idleLeft = kNextTask;
         m.dutyId = kMonitoring;
         m.dutyArg.clear();
         m.invalid.clear();
@@ -4090,11 +4236,30 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
           continue;
       }
     }
-    // Playing a work animation
+    // Playing a work animation. A job is over as its set's last play begins,
+    // not as it ends: each job's checkArrived (0x49959d food, 0x46ff99 heal,
+    // 0x4269de dung, 0x52d018 sweep, 0x50d958 bag, ...) asks whether the
+    // unit's set (+0x54) still is the job's, and the set's name goes as its
+    // last line is taken (the runner 0x435e57). That play is still seen to
+    // its end if the next thing is a walk, but for one to an exhibit (task
+    // 0x65), which sets off at once, or another set, which cuts it.
+    // measured: 2026-12-23 (the Lab's Play original, task, job and set read 20
+    // times a second): food, three plays of 2-2.1 s - over in 4.2-4.4 s; in a
+    // tank, three of 4.1 - 8.4; raking, four of 1.8 - 5.7; healing, one of
+    // 9.25 - 0.2; a fence, two of 0.6 - 0.7. Walks about began 2.1 s (food),
+    // 2.4 (raking) and 9.3 s (healing) later, a walk to an exhibit 0.2-0.3 s
+    // (ours: a dart or an animal's crate as before, not measured)
     if (m.playsLeft > 0) {
+      m.lastPlay = 0;
       float len = animSeconds(m, m.anim);
-      if (m.animTime >= len) {
-        m.animTime -= len;
+      const bool over = m.playsLeft == 1 && m.job != Job::Catch;
+      if (m.animTime >= len || over) {
+        if (over) {
+          m.lastPlay = std::max(0.0f, len - m.animTime);
+          m.lastAnim = m.anim;
+          m.lastReverse = m.reverse;
+        }
+        m.animTime = std::max(0.0f, m.animTime - len);
         if (m.playsLeft > 1 && m.steps.empty())
           workSound(m, m.anim);
         if (--m.playsLeft > 0 && !m.steps.empty())
@@ -4168,11 +4333,30 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
             finishEntry(m);
           m.job = Job::None;
           m.anim = "idle";
-          m.idleLeft = 0.5f;
+          m.idleLeft = kNextTask;
           m.dutyId = t.kind == Kind::Maint ? kMaintMonitoring : kMonitoring;
         }
       }
       continue;
+    }
+    // (the last play of the job before, seen to its end - as above)
+    if (m.lastPlay > 0) {
+      m.lastPlay -= seconds;
+      if ((m.job == Job::Visit && (m.phase == 0 || m.phase == kAsNearAsItCan) && m.access < 0) || m.job == Job::Flee || m.job == Job::Catch)
+        m.lastPlay = 0;
+      if (m.lastPlay > 0 && m.pathAt < m.path.size()) {
+        m.anim = m.lastAnim;
+        m.reverse = m.lastReverse;
+        m.animTime = std::max(0.0f, animSeconds(m, m.lastAnim) - m.lastPlay);
+        continue;
+      }
+      if (m.lastPlay > 0 && m.idleLeft > seconds && m.path.empty()) {
+        m.anim = m.lastAnim;
+        m.reverse = m.lastReverse;
+        m.animTime = std::max(0.0f, animSeconds(m, m.lastAnim) - m.lastPlay);
+        m.idleLeft -= seconds;
+        continue;
+      }
     }
     // A tour guide: a look for followers every cCrowdCheck ticks (on the way
     // and while talking); the talk (speak, looped - see where it starts)
@@ -4192,7 +4376,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
           m.followers.clear();
           m.job = Job::None;
           m.anim = "idle";
-          m.idleLeft = 0.5f;
+          m.idleLeft = kNextTask;
           m.dutyId = kGuideMonitoring;
           m.dutyArg.clear();
           m.workCheck = 0;
@@ -4245,7 +4429,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
         m.job = Job::None;
         m.jobItem = -1;
         m.anim = "idle";
-        m.idleLeft = 0.5f;
+        m.idleLeft = kNextTask;
         m.dutyId = kMaintMonitoring;
         m.workCheck = 0;
       }
@@ -4266,7 +4450,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
       m.job = Job::None;
       m.jobItem = -1;
       m.anim = "idle";
-      m.idleLeft = 0.5f;
+      m.idleLeft = kNextTask;
       m.dutyId = kMaintMonitoring;
       m.workCheck = 0;
       continue;
@@ -4277,6 +4461,14 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
       // (running after an animal: cFastRate, by the same steps as
       // walking - zoo.exe 0x435c42)
       bool running = m.job == Job::Catch;
+      // (a maintenance worker to urgent work, a flagged entry - a broken or
+      // electrified fence, a broken filter: Job16_GoToFence 0x4a2170 and
+      // Job26_GoToFilter 0x595bdb hand its +0xc to unitStartMoveSet 0x4a8cfb,
+      // bRun with it set. measured: 2026-12-23, four fences broken, bRun to
+      // each)
+      if (m.job == Job::Fence || m.job == Job::Filter)
+        if (const WorkEntry *w = m.workEntry >= 0 ? this->workEntry(m.workEntry) : nullptr)
+          running = w->flagged;
       // (running from an animal: its bRunFromPredator's anim and rate)
       const bool fleeing = m.job == Job::Flee;
       float step = tilesPerSecond(m, fleeing, running) * seconds;
@@ -4285,13 +4477,15 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
         m.anim = moving;
         m.animTime = 0;
       }
-      if (dist > 0.0001f) {
+      if (!m.byTiles && dist > 0.0001f) {
         m.fx = dx / dist;
         m.fy = dy / dist;
       }
       if (m.pathAt < m.pathLayers.size())
         m.layer = m.pathLayers[m.pathAt];
-      if (dist <= step) {
+      if (m.byTiles) {
+        Pathfinder::walkTiles({m.x, m.y, m.fx, m.fy, m.lastWay, m.pathAt}, m.path, m.path.size(), step, 20, false);
+      } else if (dist <= step) {
         m.x = tx;
         m.y = ty;
         m.pathAt++;
@@ -4328,7 +4522,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
           // look finds none), off again
           m.job = Job::None;
           m.anim = "idle";
-          m.idleLeft = 0.5f;
+          m.idleLeft = kNextTask;
           // (else the chooser's task 1, the zoo routine: "Monitoring zoo")
           m.dutyId = t.kind == Kind::Guide ? kGuideMonitoring : t.kind == Kind::Maint ? kMaintMonitoring : kMonitoring;
           if (m.sawThreat)
@@ -4347,7 +4541,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
           if (m.followers.empty()) {
             m.job = Job::None;
             m.anim = "idle";
-            m.idleLeft = 0.5f;
+            m.idleLeft = kNextTask;
             m.dutyId = kGuideMonitoring;
             m.dutyArg.clear();
           } else {
@@ -4595,7 +4789,7 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       frame = std::min(frame, count - 1);
       if (m.climbDown)
         frame = count - 1 - frame;
-    } else if (m.reverse && m.playsLeft > 0) {
+    } else if (m.reverse && (m.playsLeft > 0 || m.lastPlay > 0)) {
       // (fPlayReverse: the animation backwards)
       int count = std::max(1, a->frameCount());
       frame = count - 1 - std::min(frame, count - 1);

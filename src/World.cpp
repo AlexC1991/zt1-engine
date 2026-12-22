@@ -370,7 +370,7 @@ bool World::loadFreeform(const std::string &path) {
         gg->fx = by.fx;
         gg->fy = by.fy;
       }
-    this->guests.caught(g, by.id, key, by.female, by.name);
+    this->guests.caught(g, by.id, key, by.female, by.name, by.baby);
   };
   animals.guestHolds = [this](int g, int a) { return this->guests.heldBy(g, a); };
   guests.hidePredator = [this](int a) { this->animals.hidePredator(a); };
@@ -1190,8 +1190,8 @@ void World::draw(SDL_Renderer *renderer) {
   // The camera's zoom times the view's scale, while drawing
   const float userZoom = cam.zoom > 0.0f ? cam.zoom : 1.0f;
   const float zoom = userZoom * this->viewScale;
+  worldRenderer.applyPendingView(this->viewScale);
   cam.zoom = zoom;
-  worldRenderer.applyPendingView();
   FrameProfile::camera(cam.x,cam.y,paused);
 
   // Zoomed in past 1x, GPU FSR draws the map at 1:1 into a layer and

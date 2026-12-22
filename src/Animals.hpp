@@ -50,6 +50,8 @@ class Animals {
   friend std::string buildLandJoinZoo(class World &, class ZooSim &, class UiGameScreen &, const std::string &, const std::string &); // (ZT_LANDJOIN_ZOO's best rated pick)
   friend std::string runShowPolishChecks(class World &, ResourceManager *, bool);
 public:
+  // The tiles r out to run to from a threat, in the order they are tried
+  static std::vector<std::pair<int, int>> fleeRing(int x, int y, int fromX, int fromY, int r);
   // Shared with the Lab checker: unsupported steps cannot be mistaken for handled ones.
   enum class Command { Unknown, EndTrick, Play, PlayWithSound, PlayTime, PlayPingPong, PlayReverse, Halt, SetBase, KeepControl, Die, PlaySet, PlaySetTank, PlaySetProb, PlaySetTerrain, Walk, Move, Run, Trot, MoveWithSound, MoveReverse, FaceTowardFood, Hatch, Dustball, EnterBuilding, ExitBuilding, CaughtPrey, FaceTowardTarget, PlayStopAtEnd, TargetBuilding, PlaySpecial };
   static Command behaviorCommand(const std::string &name);
@@ -352,6 +354,13 @@ public:
     // Walking: the points left, the animation and the speed
     std::vector<std::pair<float, float>> path;
     size_t pathAt = 0;
+    // (Features::smoothRoutes off: the route's tiles, walked as the original
+    // does - Pathfinder::walkTiles - and the way it last went onto a tile,
+    // +0x1d8; transient)
+    bool byTiles = false;
+    std::vector<int> pathLevels; // (in a tank, the route's levels over its floor)
+    int lastWay = -1;
+    bool walkingAbout = false; // +0x20f: a turn off its first tile costs
     std::string moveAnim = "walk";
     float speed = 0.5f;
     // Its move's animation rate in percent (zoo.exe unit +0x1fc, set by
@@ -922,6 +931,8 @@ private:
   // time and it's healthy enough (0x437860)
   void becomeEgg(Member &m);
   void eggTick(Member &m);
+  // Rampaging: its rampage set started there and then (0x437102)
+  void rampageNow(Member &m);
   void healthTick(Member &m);
   void tick(Member &m, const WorldMap &map, const Fences &fences);
   void murkyWaterTick(Member &m, const WorldMap &map, const Fences &fences);

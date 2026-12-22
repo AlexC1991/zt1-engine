@@ -212,6 +212,8 @@ if(WIN32)
         mfplat
         mfreadwrite
         mfuuid
+        # (the soak check's crash dump)
+        dbghelp
         winhttp
     )
 endif()

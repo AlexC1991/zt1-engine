@@ -218,13 +218,30 @@ bool ViewingAreas::edgeBlocks(const WorldMap &map, const Fences &fences, int tx,
   if (it == fences.pieces().end())
     return false;
   const Fences::Piece &p = it->second;
-  if (p.ownerX != tx || p.ownerY != ty || p.facing != side)
-    return false;
   if (p.type < 0 || p.type >= static_cast<int>(fences.types().size()))
     return false;
   const FenceType &t = fences.types()[static_cast<size_t>(p.type)];
+  // A tank's wall is in its own tank's tile, a wall two tanks share in each
+  // one's, so it counts its height from the tank's floor and guests see over
+  // a sunken tank's: measured 12-22, the Lab's Play original, "Turtle Tank"
+  // sunk 4 deep - its wall at 14.5,46.0 is in slot N of tile 14,46 (height
+  // -4), none in 14,45 (height 0). ours: one piece an edge, whose owner is
+  // the tile above or right of it, so the tank's side is found here, as
+  // SaveGame's writer finds it
+  const auto tankAt = [&](int x, int y) -> const Fences::Exhibit * {
+    const Fences::Exhibit *ex = fences.exhibit(fences.exhibitAt(x, y));
+    return ex && ex->tank ? ex : nullptr;
+  };
+  const int ox = tx + (side == 2 ? 1 : side == 6 ? -1 : 0), oy = ty + (side == 4 ? 1 : side == 0 ? -1 : 0);
+  const Fences::Exhibit *own = t.tank ? tankAt(tx, ty) : nullptr, *other = t.tank ? tankAt(ox, oy) : nullptr;
+  if (own || other) {
+    if (!own || (own == other && side != 4 && side != 2))
+      return false;
+  } else if (p.ownerX != tx || p.ownerY != ty || p.facing != side) {
+    return false;
+  }
   // (ours: its tank - the one it walls - for the habitat 0x40f8ac finds)
-  const Fences::Exhibit *tank = fences.exhibit(p.tank >= 0 ? p.tank : fences.exhibitAt(tx, ty));
+  const Fences::Exhibit *tank = own ? own : fences.exhibit(p.tank >= 0 ? p.tank : fences.exhibitAt(tx, ty));
   // (a gate is its own type, the fence's g: its own cSeeThrough, cHeight)
   const bool seeThrough = p.gate ? t.gateSeeThrough : t.seeThrough;
   if (seeThrough) {
@@ -432,8 +449,10 @@ size_t ViewingAreas::findBlockers(const WorldMap &map, const Fences &fences) {
         std::pair<bool, int> v{false, 0};
         int fx = 0, fy = 0;
         // (its file by its kind, else the catalogue's of its type, as
-        // WorldIndex::footprintOf finds it; no footprint (sceneryTypeLoad's
-        // default, 0): it takes no quarter, as WorldIndex has it)
+        // WorldIndex::footprintOf finds it; no cFootprint in it, 1 x 1 - read
+        // from the original's types 12-22 (type +0xb4: acacia, umbacac, birch
+        // and every other of the foliage that gives none), so a tree holds
+        // the quarter it stands in)
         auto readFrom = [&](const std::string &from) {
           if (!this->rm->hasResource(from))
             return;
@@ -457,8 +476,8 @@ size_t ViewingAreas::findBlockers(const WorldMap &map, const Fences &fences) {
         // are scenery/other's, as Fences::isZooGate reads them)
         if ((fx <= 0 || fy <= 0) && o.className == "building")
           readFrom("scenery/other/" + Utils::string_to_lower(o.typeName) + ".ai");
-        if (fx <= 0 || fy <= 0)
-          v.first = false;
+        fx = std::max(1, fx);
+        fy = std::max(1, fy);
         it = this->blockerType.emplace(file, v).first;
         this->footprintHalf[file] = {fx, fy};
       }
@@ -467,11 +486,15 @@ size_t ViewingAreas::findBlockers(const WorldMap &map, const Fences &fences) {
       auto [fx, fy] = this->footprintHalf[file];
       if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
         std::swap(fx, fy);
+      // (mapPlaceObject 0x4f3e7d: its first quarter at its place + (32 - 32 x
+      // its footprint) / 2, of 64 a tile, then every 32 - so one whose middle
+      // is on the footprint's high edge is held too: a 1 x 1 tree on a tile's
+      // middle holds the south-east quarter)
       const float hx = fx / 4.0f, hy = fy / 4.0f;
       for (int qy = static_cast<int>(std::floor((o.y - hy) * 2)); qy <= static_cast<int>(std::floor((o.y + hy) * 2)); qy++)
         for (int qx = static_cast<int>(std::floor((o.x - hx) * 2)); qx <= static_cast<int>(std::floor((o.x + hx) * 2)); qx++) {
           const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
-          if (mx > o.x - hx && mx < o.x + hx && my > o.y - hy && my < o.y + hy) {
+          if (mx > o.x - hx && mx <= o.x + hx && my > o.y - hy && my <= o.y + hy) {
             int &h = this->blockers.try_emplace({qx, qy}, it->second.second).first->second;
             h = std::max(h, it->second.second); // (ours: two in a quarter, the taller)
           }

@@ -326,7 +326,12 @@ int runEverythingZoo(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
         if (id < 0) { fail("could not adopt " + item.file); break; }
         if (auto *m = animals.member(id)) {
           if (k == 2) m->baby = true;
-          if (k == 3) m->egg = true;
+          // (an egg is young, with its ticks to go: bHatch is a [y] set, and a
+          // grown one's egg never hatches - zoo.exe 0x5a5283)
+          if (k == 3 && animals.types()[type].laysEggs) {
+            m->egg = m->baby = true;
+            m->hatchIn = animals.types()[type].timeToHatch;
+          }
         }
         ++adopted;
       }

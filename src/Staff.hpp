@@ -261,10 +261,20 @@ public:
     // one playing backwards when reverse)
     std::vector<Type::Step> steps;
     bool reverse = false;
+    // (the last play of a job that's over, still to be seen: seconds left)
+    float lastPlay = 0;
+    std::string lastAnim;
+    bool lastReverse = false;
     std::vector<std::pair<float, float>> path;
     std::vector<int> pathLayers; // each point's layer: 0 ground, 1 a walkway deck
     int layer = 0;               // where it is now
     size_t pathAt = 0;
+    // (Features::smoothRoutes off: the route's tiles, walked as the original
+    // does - Pathfinder::walkTiles - and the way it last went onto a tile,
+    // +0x1d8; transient)
+    bool byTiles = false;
+    int lastWay = -1;
+    bool walkingAbout = false; // +0x20f: a turn off its first tile costs
     int walksLeft = 0;
     float idleLeft = 0;
     float workCheck = 0;
@@ -628,8 +638,11 @@ private:
   std::vector<int> dungFor(const Member &m, int exhibit) const;
   void face(Member &m, float x, float y);
   // A path over the tiles from a member to a goal (tile); empty: none
+  // (Nearest: with no way there, as near as it can get - Pathfinder::findAsOriginal;
+  // NearestAnyGround: every ground alike to it, a path no quicker)
+  enum class Reach { Goal, Nearest, NearestAnyGround };
   bool findPath(Member &m, int gx, int gy, const WorldMap &map, const Fences &fences,
-                float endX, float endY);
+                float endX, float endY, Reach reach = Reach::Goal);
   void wander(Member &m, const WorldMap &map, const Fences &fences);
   bool walkAbout(Member &m, const WorldMap &map, const Fences &fences);
   // A walk about's exhibit from zoo ground (class slot 0x328), -1 none

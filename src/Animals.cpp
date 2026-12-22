@@ -43,6 +43,7 @@ constexpr float kSpeciesEveryMs = 8000.0f; // (zoo.exe 0x4357c6: the second time
 // measured: cMurkyWaterCheck (zoo.exe 0x6393e4, read at 0x45fcde) is 5 in
 // the running original (Lab memPeek; animals.ai has no such key, every
 // other check's global matched animals.ai)
+constexpr int kPredatorRadius = 7; // ztunit.ai cPredatorRadius (0x6394f4)
 constexpr int kMurkyWaterCheck = 5;
 // (ai.ztd animals.ai cMatePickDelay 3, zoo.exe 0x639454: reproduction checks
 // before a cMatingType 1 animal takes a new mate)
@@ -985,33 +986,40 @@ const Animals::Member *Animals::threatTo(const Member &m, float radius) const {
   return best;
 }
 
-// Away from it (zoo.exe 0x4a639e): a tile it can stand on, on the ring
-// cPredatorRadius + 2 (9) out, the way away from it or a turn either side;
-// nearer in if none
+// Away from it (zoo.exe animalFleeTarget 0x4a639e): of the tiles
+// cPredatorRadius + 2 out it can stand on (its slot 0x168, 0x4273ec), in
+// fleeRing's order, the first it can get to, else a ring nearer, down to 1;
+// none, a walk about (0x4a65ab -> 0x43d948), at a run all the same
 void Animals::runFrom(Member &m, const Member &threat, const WorldMap &map, const Fences &fences) {
   const Type &t = this->typeList[m.type];
-  float ax = m.x - threat.x, ay = m.y - threat.y;
-  float a = (std::fabs(ax) + std::fabs(ay) < 0.01f) ? std::uniform_real_distribution<float>(0, 6.2832f)(this->rng)
-                                                    : std::atan2(ay, ax);
-  int mx = static_cast<int>(std::floor(m.x)), my = static_cast<int>(std::floor(m.y));
+  const int mx = static_cast<int>(std::floor(m.x)), my = static_cast<int>(std::floor(m.y));
+  const int ax = static_cast<int>(std::floor(threat.x)), ay = static_cast<int>(std::floor(threat.y));
   std::string anim;
   float speed;
   moveOf(m, "brunfrompredator", anim, speed);
-  for (int r = 9; r >= 1; r--)
-    for (float turn : {0.0f, 0.7854f, -0.7854f}) {
-      // (to the ring: the larger of the two steps is r)
-      float cx = std::cos(a + turn), cy = std::sin(a + turn);
-      float k = r / std::max(std::fabs(cx), std::fabs(cy));
-      int x = mx + static_cast<int>(std::lround(cx * k)), y = my + static_cast<int>(std::lround(cy * k));
-      if (!standable(x, y, t, m.exhibit, map, fences))
+  auto run = [&] {
+    m.moveAnim = anim;
+    m.speed = speed;
+    setAnimRate(m, 2); // (bRunFromPredator's fRun - 0x4a5194)
+  };
+  // (a swimmer keeps to the water in the water, else to land, as the walk about)
+  auto passable = [&](int x, int y) {
+    if (!standable(x, y, t, m.exhibit, map, fences))
+      return false;
+    const bool wet = isWater(map, x, y) || (tankAt && tankAt(x + 0.5f, y + 0.5f) >= 0);
+    return !t.swims || wet == m.waterMode;
+  };
+  m.stack.clear();
+  for (int r = kPredatorRadius + 2; r >= 1; r--)
+    for (auto [x, y] : fleeRing(mx, my, ax, ay, r)) {
+      if (!passable(x, y))
         continue;
-      m.stack.clear();
-      m.moveAnim = anim;
-      m.speed = speed;
-      setAnimRate(m, 2); // (bRunFromPredator's fRun - 0x4a5194)
+      run();
       if (walkTo(m, x + 0.5f, y + 0.5f, map, fences))
         return;
     }
+  if (walkSomewhere(m, map, fences))
+    run();
 }
 
 // After it (zoo.exe 0x4a5b4d): where it is, or a step or two along where
@@ -1036,7 +1044,11 @@ void Animals::chase(Member &m, const WorldMap &map, const Fences &fences) {
       gy = ny;
     }
   }
-  {
+  if (!Features::smoothRoutes) {
+    // (to its tile, where the original's catch is: 0x42f9de)
+    if (tankAt && tankAt(m.x, m.y) >= 0)
+      m.swimTo = p->swimZ;
+  } else {
     // Approach the body's edge; the catch starts at contact, not inside it.
     float dx=m.x-p->x,dy=m.y-p->y,d=std::hypot(dx,dy);
     float spacing=bodyRadius(m)+bodyRadius(*p)+0.12f;
@@ -1225,13 +1237,22 @@ Animation *Animals::art(const Member &m, const std::string &nameIn, bool orStand
   // A tank has separate surface and submerged locomotion. Amphibious
   // species retain land walk art, so their submerged move needs an alias too.
   // (zoo.exe ZTUnit::unitSlowMoveName 0x4135fd, class slot 0x120: under the
-  // water, +0x258 4, its sub-swim - a rising or diving one by +0x208 1 / -1,
-  // ours the plain subswim -; at the surface, 3, its surface swim; on water
-  // its swim; else its type's walk, slot 0xa8)
+  // water, +0x258 4, its sub-swim - "rise" (0x4973d1) or "dive" (0x497388)
+  // while its route's step goes a level up or down, +0x208 1 / -1 -; at the
+  // surface, 3, its surface swim; on water its swim; else its type's walk,
+  // slot 0xa8. ours: Smooth walking glides, so up or down all the way)
   if (t.underwater && this->tankAt && this->tankAt(m.x, m.y) >= 0 && this->tankDepth) {
     bool top=!underwaterNow(m);
     std::string alias;
-    if(name=="walk" || name=="run" || name=="trot")alias=top?"surfswim":"subswim";
+    if(name=="walk" || name=="run" || name=="trot") {
+      alias=top?"surfswim":"subswim";
+      if(!top && m.pathAt<m.path.size()) {
+        const bool deep=m.byTiles && m.pathLevels.size()==m.path.size();
+        const float up=!deep?m.swimTo-m.swimZ:m.pathAt>0?static_cast<float>(m.pathLevels[m.pathAt]-m.pathLevels[m.pathAt-1]):0.0f;
+        const std::string slope=up>0.05f?"rise":up<-0.05f?"dive":"";
+        if(!slope.empty() && (t.anims[s].count(slope) || t.anims[0].count(slope)))alias=slope;
+      }
+    }
     else if(name=="stand" || name=="idle")alias=top?"surfidle":"subidle";
     if(!alias.empty() && (t.anims[s].count(alias) || t.anims[0].count(alias)))name=alias;
   }
@@ -2773,7 +2794,7 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
         });
         for (auto [x, y] : spots) {
           m.rampageBuilding = id;
-          if (std::hypot(x-m.x, y-m.y) < 0.2f) {
+          if (Pathfinder::arrived(m.x, m.y, x, y, 0.2f)) {
             faceToward(m, ox, oy);
             if (rubbleAt) rubbleAt(static_cast<int>(std::floor(std::clamp(m.x, ox-hx+0.01f, ox+hx-0.01f))),
                                    static_cast<int>(std::floor(std::clamp(m.y, oy-hy+0.01f, oy+hy-0.01f))), m);
@@ -2988,6 +3009,62 @@ bool Animals::walkTo(Member &m, float gx, float gy, const WorldMap &map, const F
     return fences.showPortal(e, show, home) && (show == m.showTank || home == m.showTank);
   };
   std::vector<std::pair<int, int>> tiles;
+  m.byTiles = !Features::smoothRoutes;
+  if (m.byTiles) {
+    // The original's route (zoo.exe 0x414d3f), entering a tile its class
+    // slot 0x164 (0x414b13): 1; a swimmer off what it's on (water or land,
+    // +0x380) 17, a path or - for one that keeps off cliffs - a tile with a
+    // slope that isn't plain 16, or blocked for a footprint of 4 or more
+    // (0x416523); its own tile 1
+    const auto [footX, footY] = footprint(m, false);
+    const bool steep = footX * footY >= Original::animalSteepFootprintArea;
+    Pathfinder::Unit unit;
+    unit.swims = tankAt && (tankAt(m.x, m.y) >= 0 || tankAt(gx, gy) >= 0);
+    unit.entry = [&](int x, int y) {
+      if (x == sx && y == sy)
+        return 1;
+      if (!pass(x, y))
+        return 20;
+      const bool plain = unit.swims || map.pathShapeOk(x, y);
+      if (!plain && steep)
+        return 20;
+      if (m.showTank >= 0)
+        return 1;
+      if (t.swims && (isWater(map, x, y) || (tankAt && tankAt(x + 0.5f, y + 0.5f) >= 0)) != m.waterMode)
+        return 17;
+      return map.isPath(x, y) || (!t.climbsCliffs && !plain) ? 16 : 1;
+    };
+    unit.step = step;
+    unit.path = [&](int x, int y) { return map.isPath(x, y); };
+    if (m.walkingAbout)
+      unit.facing = Pathfinder::wayOf(static_cast<int>(std::lround(m.fx)), static_cast<int>(std::lround(m.fy)));
+    // (from water to water it's routed in depth too)
+    m.pathLevels.clear();
+    const bool deep = t.underwater && tankAt && tankAt(m.x, m.y) >= 0 && tankAt(tx + 0.5f, ty + 0.5f) >= 0;
+    unit.fromLevel = static_cast<int>(std::floor(m.swimZ + 1e-3f));
+    // (no higher than the water there: a show tank's deeper than its home)
+    auto topAt = [&](float x, float y) {
+      const int pool = tankAt ? tankAt(x, y) : -1;
+      return pool >= 0 && this->tankDepth ? static_cast<int>(std::floor(this->tankDepth(pool) + 1e-3f)) : 0;
+    };
+    unit.toLevel = static_cast<int>(std::floor(m.swimTo + 1e-3f));
+    if (deep)
+      unit.toLevel = std::min(unit.toLevel, topAt(tx + 0.5f, ty + 0.5f));
+    if (!Pathfinder::findAsOriginal(map.getWidth(), map.getHeight(), sx, sy, tx, ty, unit, tiles, 4000,
+                                    deep ? &m.pathLevels : nullptr))
+      return false;
+    for (size_t i = 0; i < m.pathLevels.size(); i++)
+      m.pathLevels[i] = std::min(m.pathLevels[i], topAt(tiles[i].first + 0.5f, tiles[i].second + 0.5f));
+    m.path.clear();
+    for (auto [x, y] : tiles)
+      m.path.push_back({x + 0.5f, y + 0.5f});
+    m.pathAt = 0;
+    m.anim = m.moveAnim;
+    m.mode = Member::Mode::Loop;
+    m.animTime = 0;
+    m.stepping = true;
+    return true;
+  }
   if (!Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, tx, ty, pass, step, tiles, 4000))
     return false;
   std::vector<std::pair<float, float>> points;
@@ -3074,6 +3151,11 @@ std::vector<std::string> Animals::labSets(int id) const {
 // wrapping round (tileNeighbours4 0x4171a1), the first it can step to
 bool Animals::walkSomewhere(Member &m, const WorldMap &map, const Fences &fences) {
   const Type &t = this->typeList[m.type];
+  struct About {
+    bool &on;
+    explicit About(bool &b) : on(b) { on = true; }
+    ~About() { on = false; }
+  } about(m.walkingAbout); // (zoo.exe 0x43d948 sets +0x20f while it picks)
   const int sx = static_cast<int>(std::floor(m.x)), sy = static_cast<int>(std::floor(m.y));
   std::uniform_real_distribution<float> in(0.15f, 0.85f);
   // The ring walk (the end of unitWalkAbout 0x43d948): loose, on the zoo's
@@ -3521,6 +3603,10 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
       Member *p = this->member(m.huntAnimal);
       bool contact=p && bodyDistance(m,m.x,m.y,bodyHeight(m,m.x,m.y,m.swimZ),*p,p->x,p->y,
                        bodyHeight(*p,p->x,p->y,p->swimZ)) <= 1.08f;
+      // (smoothroutes off, as the original: on its tile, at its height -
+      // unitTouchesTarget 0x4a4ca0, at 0x42f9de: 0x41426f of each)
+      if (p && !Features::smoothRoutes)
+        contact = Pathfinder::arrived(m.x, m.y, p->x, p->y, 0) && std::floor(m.swimZ) == std::floor(p->swimZ);
       // (at play, one of its own kind: caught once their footprint boxes
       // meet - zoo.exe unitTouchesTarget 0x4a4ca0, IntersectRect of each
       // one's class slot 0x24 0x42721a: its middle +/- cMapFootprint x 16
@@ -3612,7 +3698,8 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
     // only for 0x638710, ZTStaff)
     if (m.prey >= 0 && this->preyAt && !m.tranquilised && !m.boxed) {
       float px = 0, py = 0;
-      if (this->preyAt(m.prey, px, py) && std::hypot(px - m.x, py - m.y) < 0.6f) {
+      // (on its tile: zoo.exe unitTouchesTarget 0x4a4ca0, at 0x42f9de)
+      if (this->preyAt(m.prey, px, py) && Pathfinder::arrived(m.x, m.y, px, py, 0.6f)) {
         ZT_STEP("0x4a6043", "Catches a guest", {"guest", m.prey});
         const int guest = m.prey;
         m.prey = -1;
@@ -3687,16 +3774,26 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
         }
       }
       float step = m.speed * seconds;
-      if (dist > 0.0001f) {
+      const bool tiles = m.byTiles && static_cast<int>(m.pathAt) != m.crossAt;
+      if (!tiles && dist > 0.0001f) {
         m.fx = dx / dist;
         m.fy = dy / dist;
       }
       // (swimming up or down as it goes: there by the end of the leg)
-      if (m.swimZ != m.swimTo) {
-        float frac = dist > step ? step / dist : 1.0f;
+      const bool deep = tiles && m.pathLevels.size() == m.path.size();
+      if (m.swimZ != m.swimTo && !deep) {
+        const float leg = tiles ? static_cast<float>(m.path.size() - m.pathAt) : dist;
+        float frac = leg > step ? step / leg : 1.0f;
         m.swimZ += (m.swimTo - m.swimZ) * frac;
       }
-      if (dist <= step) {
+      if (tiles) {
+        // (a footprint over 4 - +0x150, its x times its y - cuts its
+        // corners at 5/64 of a tile, others at 20: zoo.exe 0x43a28c)
+        const auto [footX, footY] = footprint(m, false);
+        Pathfinder::walkTiles({m.x, m.y, m.fx, m.fy, m.lastWay, m.pathAt, deep ? &m.swimZ : nullptr, &m.pathLevels}, m.path,
+                              m.crossAt >= 0 ? static_cast<size_t>(m.crossAt) : m.path.size(), step,
+                              footX * footY > 4 ? 5 : 20, tankAt && tankAt(m.x, m.y) >= 0);
+      } else if (dist <= step) {
         m.x = tx;
         m.y = ty;
         if (static_cast<int>(m.pathAt) == m.crossAt) {
@@ -5135,6 +5232,26 @@ bool Animals::nearDirection(int want, int dir) {
   return dir >= 0 && want >= 0 && want < 8 && (diff == 0 || diff == 1 || diff == 7);
 }
 
+// The tiles r out to run to from a threat, in the order they're tried
+// (zoo.exe 0x4a639e at L_4a6492: the ring's tiles, x then y rising, those the
+// way away from it or either way next to that put first in its list, 0x4a66ff,
+// the others last, 0x4a6672 - so the last one found leading away is the
+// first tried)
+std::vector<std::pair<int, int>> Animals::fleeRing(int x, int y, int fromX, int fromY, int r) {
+  const int away = direction8(x - fromX, y - fromY);
+  std::vector<std::pair<int, int>> tiles, others;
+  for (int dx = -r; dx <= r; dx++)
+    for (int dy = -r; dy <= r; dy++) {
+      if (std::abs(dx) != r && std::abs(dy) != r)
+        continue;
+      const int turn = std::abs(away - direction8(dx, dy));
+      (turn <= 1 || turn == 7 ? tiles : others).emplace_back(x + dx, y + dy);
+    }
+  std::reverse(tiles.begin(), tiles.end());
+  tiles.insert(tiles.end(), others.begin(), others.end());
+  return tiles;
+}
+
 // The tank water check (zoo.exe 0x438a37, every cMurkyWaterCheck ticks, its
 // countdown at animal +0x2fc): in a tank, the water's purity (tank +0x1a8)
 // under its cExtremelyMurky / cVeryMurky / cMurkyWaterThreshold, that
@@ -5594,9 +5711,13 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     // A grown one keeps one mate (zoo.exe 0x4385e5): none, it looks for
     // one; its mate gone or in another exhibit, it takes another - at once,
     // or (cMatingType 1) after cMatePickDelay checks, unhappier at first by
-    // cNoMateChange - and has no baby this check
+    // cNoMateChange - and has no baby this check. None of it for one in a show
+    // (class slot 0x22c, 0x421939) or living in a show tank (its habitat a
+    // tank, slot 0x20, with a show, +4: 0x42190b)
     bool lostMate = false;
-    if (!m.baby && !m.dying) {
+    const Fences::Exhibit *in = fences.exhibit(m.exhibit);
+    const bool atShow = m.showTank >= 0 || (in && in->tank && in->show);
+    if (!m.baby && !m.dying && !atShow) {
       lostMate = this->mateLost(m);
       if (!lostMate && m.mate < 0) {
         this->findMate(m);
@@ -5625,7 +5746,7 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     const bool bear =
         t.nameId == Original::Cheat::grizzlyNameId || t.nameId == Original::Cheat::blackBearNameId;
     const bool dolittle = RenameCheats::flags().dolittle && bear;
-    if (!lostMate && !m.female && !m.baby && !m.dying && m.exhibit >= 0 && t.reproductionChance > 0 &&
+    if (!lostMate && !atShow && !m.female && !m.baby && !m.dying && m.exhibit >= 0 && t.reproductionChance > 0 &&
         m.ready >= t.reproductionInterval && (m.happiness >= t.happyReproduceThreshold || dolittle)) {
       Member *mate = this->findMate(m);
       const int roll = mate ? pct(this->rng) : 100;
@@ -5829,6 +5950,46 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
       ZT_STEP("", "\"Not happy\" message", {"happiness", m.happiness}, {"message", s});
     }
   }
+  rampageNow(m);
+}
+
+// The end of every tick (zoo.exe animalUpdate 0x437620 at 0x43777c:
+// animalStartBehaviour 0x437102, with a set running too): rampaging, its
+// bHabitatRampage (0x5da42f) - loose on land bEscapedRampage (0x48e20a, not
+// halfway over a fence, +0x20c) - is started there and then, forced
+// (0x4a7e94 -> 0x43c6c5), whatever it was playing; asleep, sick or about to
+// be, the rampage is dropped (0x4375e2). Not one eaten, crated, an egg,
+// darted, chasing or avoiding (+0x3a4, +0x24c, Tasks 0x74 and 0x75) or busy
+// in a show (0x437402). measured: the Lab's Play original, one zoo of every
+// species: 26 rampages, each begun on the tick itself; ours waited for the
+// set's end, 20 s and more later.
+// ours: one in the middle of a catch or in a shelter is left to it
+void Animals::rampageNow(Member &m) {
+  if (!m.rampaging || m.egg || m.eaten || m.boxed || m.tranquilised || m.dying || m.id == this->carried ||
+      m.claimedBy >= 0 || m.caughtBy >= 0 || m.victim >= 0 || m.showTank >= 0 || m.building >= 0 || m.inside ||
+      m.huntAnimal >= 0 || m.prey >= 0 || m.fleeFrom >= 0 || m.avoidPending >= 0 || m.tagWish)
+    return;
+  const std::string playing = m.stack.empty() ? "" : m.stack.front().first;
+  if (playing == "bsleep" || playing == "bsick" || m.nextSet == "bsleep" || m.nextSet == "bsick") {
+    m.rampaging = false;
+    m.rampageTicks = 0;
+    m.rampageBuilding = -1;
+    return;
+  }
+  const char *rs = m.escaped ? "bescapedrampage" : "bhabitatrampage";
+  if (playing == rs || !this->set(m, rs) || (m.escaped && m.waterMode) ||
+      (m.crossAt >= 0 && static_cast<int>(m.pathAt) >= m.crossAt))
+    return;
+  m.crossAt = -1;
+  m.stack.clear();
+  m.path.clear();
+  m.pathAt = 0;
+  m.stepping = false;
+  m.foodItem = -1;
+  m.drinkX = m.drinkY = -1;
+  m.surfacing = 0;
+  pushSet(m, rs);
+  ZT_STEP("0x437102", "Rampages there and then", {"behaviour", rs}, {"was playing", playing}, {"happiness", m.happiness});
 }
 
 // zoo.exe 0x4219fb: its mate is no more, or is in another exhibit (both

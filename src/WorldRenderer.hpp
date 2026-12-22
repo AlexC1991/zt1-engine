@@ -88,10 +88,20 @@ public:
   // The view a map was saved with (its game block: rotation, scroll), as the
   // original opens it; false where that rotation's origin isn't known
   bool startViewSaved(const WorldMap &map, int rotation, int scrollX, int scrollY, int zoom = 0);
-  // (the saved view put in place, at the first draw: World::draw)
-  void applyPendingView();
+  // (the saved view put in place, at the first draw: World::draw, before
+  // the view's scale is in the camera's zoom)
+  void applyPendingView(float viewScale = 1.0f);
+  // (one of our own zoos: half the view it was saved in, in the map's pixels
+  // - what was at its top left goes back there, as the original's scroll does)
+  void keepTopLeft(float halfW, float halfH) {
+    pendingHalfW = halfW;
+    pendingHalfH = halfH;
+  }
   // (another start or a move before then drops it)
-  void dropPendingView() { pendingScroll = false; }
+  void dropPendingView() {
+    pendingScroll = false;
+    pendingHalfW = pendingHalfH = 0;
+  }
 
   // Tile size configuration (matching original ZT1: 64x32)
   int getTileWidth() const { return tileWidth; }
@@ -178,6 +188,7 @@ private:
   int mapWidthCache = 0;
   bool pendingScroll = false;
   int pendingScrollX = 0, pendingScrollY = 0;
+  float pendingHalfW = 0, pendingHalfH = 0; // (keepTopLeft; 0: none)
   int mapHeightCache = 0;
 
   // Debug flags

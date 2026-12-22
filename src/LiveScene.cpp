@@ -270,6 +270,10 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
       const bool baby = sex == "baby" || sex == "fbaby";
       const int id = type >= 0 ? animals.adopt(type, sex == "f" || sex == "fbaby", x, y, map, fences, sex != "egg") : -1;
       ok = id >= 0;
+      // (no crate here: one put down outside every exhibit is loose, as if
+      // it had just got out)
+      if (Animals::Member *m = ok ? animals.member(id) : nullptr; m && m->exhibit < 0)
+        m->escaped = true;
       if (ok && baby)
         if (Animals::Member *m = animals.member(id)) {
           m->baby = true;
@@ -868,6 +872,8 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
         for (const ZooReader::ZooObject &o : z.getObjects())
           if (o.className == "guests") {
             guests++;
+            if (o.guest.attacked)
+              SDL_Log("[LiveScene] readback guest %u attacked", o.id);
             if (!o.guest.seen.empty() && seen++ == 0)
               for (uint32_t id : o.guest.seen)
                 first += std::to_string(id) + " ";

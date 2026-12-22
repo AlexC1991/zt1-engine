@@ -7,6 +7,7 @@
 #include "Animals.hpp"
 #include "Fences.hpp"
 #include "Guests.hpp"
+#include "Staff.hpp"
 
 class World;
 class ResourceManager;
@@ -60,6 +61,9 @@ public:
     double upkeepNow = 0, upkeepLast = 0, upkeepTotal = 0;
     double openedDay = -1; // the zoo's day the show tank formed (-1: not yet known)
     std::string status;
+    // zoo.exe's show +0x22 (the waiting state's +0x1e): a specialist wanted,
+    // the stands open, from 60 s before the start (showWaitingTick 0x59e773)
+    bool wanted = false;
     bool sent = false;       // transient: 11491 posted for this gathering (zoo.exe 0x5a3de4)
   };
   struct Settings {
@@ -134,9 +138,15 @@ private:
   void linkStands();
   std::vector<Message> messages;
   const Trick *find(const std::string &species, const std::string &key);
-  std::vector<std::pair<Fences::Edge, int>> links(int tank) const;
   std::vector<Trick> resolved(Show &s, std::vector<int> *benefits = nullptr);
-  std::string ready(Show &s) const;
+  std::string ready(Show &s, bool staffed = true) const;
+  bool claimSpecialist(Show &s);
+public:
+  bool wantsSpecialist(int tank) const; // (a show in its last minute, no specialist at it yet)
+  bool takeSpecialist(Staff::Member &m,int tank); // (it conducts the show, from here on ours)
+  std::vector<std::pair<Fences::Edge, int>> links(int tank) const; // (its portals, and the home tank behind each)
+private:
+  void callOff(Show &s, const std::string &why);
   bool planStaging(Show &s);
   bool trainerStep(Show &s, float seconds, bool leaving = false);
   void trainerCue(Show &s, const std::string &behavior);

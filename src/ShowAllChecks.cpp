@@ -288,31 +288,60 @@ int runShowAllChecks(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
     check("Never: no show starts in 200 seconds", !startedNever);
     const char *names[3] = {"Continuous", "Frequent", "Infrequent"};
     for (int freq = 0; freq <= 2; ++freq) {
-      shows.setFrequency(tank, freq);
+      // (Never first: a call made on the last wait stays on as the wait is
+      // changed - 0x4f2947 moves the next start alone)
       settle();
-      // When the show falls due (it stops waiting for the next show) is the
-      // schedule's; a show then starts once a specialist is free - one busy
-      // feeding rightly holds it back (the first run: 82 s after Never)
+      shows.setFrequency(tank, -1);
+      run(2);
+      shows.setFrequency(tank, freq);
+      // zoo.exe 0x59e773: the show calls for its specialist 60 s before its
+      // start, and starts on time with one in the tank; with none it waits a
+      // whole interval again (one busy feeding rightly holds it back)
       int waited = 0, dueAt = -1;
       bool started = false;
       const int interval = shows.settings.interval[freq];
-      std::string statuses, last;
-      for (; waited < interval + 300 && !started; ++waited) {
+      std::string statuses, last, doing;
+      // (up to eight waits: the one specialist hears the call as its stroll
+      // ends and may be too far off by then, so starts are missed - measured,
+      // Play original 12-22: called at 12801, it set off at 12848)
+      for (; waited < interval * 8 && !started; ++waited) {
         run(1);
         hold();
-        started = s->phase != Shows::Phase::Waiting;
-        if (dueAt < 0 && (started || s->status.rfind("Waiting for next show", 0) != 0)) dueAt = waited + 1;
+        started = s->phase == Shows::Phase::Gathering || s->phase == Shows::Phase::Performing;
+        if (dueAt < 0 && (started || s->wanted)) dueAt = waited + 1;
         if (s->status != last) {
           last = s->status;
           statuses += " | " + std::to_string(waited) + "s " + last;
         }
+        // (and what each member of staff is doing)
+        std::string now;
+        for (const Staff::Member &m : world.getStaff().members())
+          now += " [" + m.name + ": job " + std::to_string(static_cast<int>(m.job)) + " tank " + std::to_string(m.visit) + " phase " +
+                 std::to_string(m.phase) + " in " + std::to_string(m.tank) + " " + world.getStaff().dutyText(m) + "]";
+        if (now != doing) {
+          doing = now;
+          statuses += " | " + std::to_string(waited) + "s" + now;
+          for (const Staff::Member &m : world.getStaff().members())
+            if (const auto *pool = f.exhibit(m.visit)) {
+              int heal = 0;
+              for (const auto &x : a.members())
+                heal += x.exhibit == m.visit && a.needsHealing(x);
+              statuses += " (purity " + std::to_string(static_cast<int>(pool->purity)) + ", to heal " + std::to_string(heal) +
+                          ", dung " + std::to_string(world.getItems().ofKind(ZooItems::Kind::Dung, m.visit).size()) + ", food " +
+                          std::to_string(static_cast<int>(world.getItems().foodIn(m.visit))) + ")";
+            }
+        }
       }
       note(std::string(names[freq]) + " waiting:" + statuses);
       for (auto &m : const_cast<std::vector<Animals::Member> &>(a.members())) m.happiness = 100;
-      check(std::string(names[freq]) + ": the next show falls due " + std::to_string(interval) + " seconds after the last (" +
+      const int callAt = interval - static_cast<int>(Original::showCallLead);
+      check(std::string(names[freq]) + ": the specialist is called " + std::to_string(callAt) + " seconds after the last show (" +
                 (dueAt >= 0 ? std::to_string(dueAt) + " s" : "never") + ")",
-            dueAt >= 0 && std::abs(dueAt - interval) <= 6);
-      check(std::string(names[freq]) + ": and a show starts" + (started ? " (" + std::to_string(waited) + " s)" : ""), started);
+            dueAt >= 0 && std::abs(dueAt - callAt) <= 6);
+      const int off = waited % interval;
+      check(std::string(names[freq]) + ": and a show starts a whole number of " + std::to_string(interval) + "-second waits on" +
+                (started ? " (" + std::to_string(waited) + " s)" : ""),
+            started && std::min(off, interval - off) <= 6);
       settle();
     }
   }

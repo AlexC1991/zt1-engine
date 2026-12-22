@@ -111,6 +111,7 @@ enum class LayoutState {
   SCENARIO_SELECT,
   FREEFORM_SELECT,
   CREDITS,
+  NEW_ITEMS, // Get New Zoo Tycoon Items as the original, the "modmenu" switch off
   OPTIONS,
   MOD_MENU, // Get New Zoo Tycoon Items, with the "modmenu" switch on (ModMenu.hpp)
   GAME_LOOP
@@ -579,6 +580,7 @@ static int monthsPlayed() { return g_sim.month() + 1 + (g_sim.year() - 1) * 12; 
 namespace FrameProfile {void start();void begin();void end();void phase(const char *name);}
 #ifdef _WIN32
 namespace D3D11Util {void installTextureMaker(SDL_Renderer *renderer);} // (D3D11Util.hpp)
+namespace GpuSurfacesD3D11 {void warm(SDL_Renderer *renderer);} // (GpuSurfacesD3D11.hpp)
 #endif
 static DevConsole g_console;    // ` or F10: commands to set up test states
 static float g_gameSpeed = 1.0f; // addition: HUD speed control and developer override
@@ -3210,7 +3212,90 @@ static std::string mainMenuWithOptions(ResourceManager *rm) {
   setKey("ZooItems", "target", "0");
   return t;
 }
-static void hookMainMenu(UiLayout *layout, ResourceManager *rm) {
+// Get New Zoo Tycoon Items as the original (the optionswindow and modmenu
+// extras off): ui/update.lyt (35, 384 wide in the middle) over the start-up
+// screen, its lines hidden. measured: the Lab's Play original, 12-23.
+// ours: the two as one layout, update.lyt's elements put 208 along
+static std::string newItemsScreen(ResourceManager *rm) {
+  auto sections = [](const std::string &t) {
+    std::vector<std::string> out;
+    for (size_t at = t.find('['); at != std::string::npos;) {
+      const size_t next = t.find("\n[", at + 1);
+      out.push_back(t.substr(at, next == std::string::npos ? std::string::npos : next + 1 - at));
+      at = next == std::string::npos ? next : next + 1;
+    }
+    return out;
+  };
+  std::string t;
+  for (const std::string &s : sections(rm->getGameText("ui/startup.lyt")))
+    if (s.find("UIButton") == std::string::npos)
+      t += s + "\r\n";
+  for (std::string s : sections(rm->getGameText("ui/update.lyt"))) {
+    if (s.rfind("[LayoutInfo]", 0) == 0)
+      continue;
+    s.insert(1, "Items ");
+    std::istringstream lines(s);
+    for (std::string l; std::getline(lines, l);) {
+      while (!l.empty() && std::isspace(static_cast<unsigned char>(l.back())))
+        l.pop_back();
+      std::string key = l.substr(0, l.find('='));
+      while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())))
+        key.pop_back();
+      const int value = l.find('=') == std::string::npos ? 0 : std::atoi(l.c_str() + l.find('=') + 1);
+      if (key == "x")
+        l = "x = " + std::to_string(value + (800 - 384) / 2) + "\r\nanchor = 7100";
+      else if (key == "layer")
+        l = "layer = " + std::to_string(value + 3);
+      t += l + "\r\n";
+    }
+  }
+  return t;
+}
+static void showVersionLabel(UiLayout *layout, ResourceManager *rm);
+static void openNewItems(UiLayout *layout, ResourceManager *rm) {
+  showVersionLabel(layout, rm);
+  // (its Cancel, Add Zoo Items and meter are for a download going on; at rest
+  // 2111 stands in Cancel's place, "Back" - measured: the Lab's Play original)
+  for (int id : {2109, 2110, 2112})
+    if (UiElement *e = layout->getElementById(id))
+      e->setHidden(true);
+  if (UiElement *back = layout->getElementById(2111))
+    back->setHidden(false);
+  auto say = [layout, rm](int id, uint32_t text) {
+    if (UiListBox *l = dynamic_cast<UiListBox *>(layout->getElementById(id))) {
+      l->clear();
+      l->addItem(rm->getString(text));
+      if (id == 2103) // (what it says is greyed: 128,128,128, measured)
+        l->setItemDisabled(0, true);
+      else // ("No updates found.": in from the side, no box to tick, measured)
+        l->setItemNoBox(0);
+    }
+  };
+  say(2103, 11611); // "Click the 'Check Internet' button to look for updates."
+  if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(2111)))
+    b->onClick = [] { g_queuedActions.push_back(static_cast<int>(UiAction::SCENARIO_BACK_TO_MAIN_MENU)); };
+  // Check Internet (zoo.exe 0x60b7f0): its service is gone, and what it says
+  // now is this, the button greyed
+  if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(2115)))
+    b->onClick = [say, b] {
+      say(2103, 11616); // "Zoo Tycoon is now up to date."
+      say(2106, 11647); // "No updates found."
+      b->setDisabled(true);
+    };
+  // Check Locally (0x60b4d3): a file picked in "Import local Zoo Tycoon
+  // updates..." is added to the game. ours: to the mods folder, and there
+  // without a restart
+  if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(2114)))
+    b->onClick = [layout, rm] {
+      const std::string said = ModMenu::importFile(rm->getString(11644));
+      if (UiListBox *l = dynamic_cast<UiListBox *>(layout->getElementById(2106)); l && !said.empty()) {
+        l->clear();
+        l->addItem(said);
+        l->setItemNoBox(0);
+      }
+    };
+}
+static void showVersionLabel(UiLayout *layout, ResourceManager *rm) {
   // Its Version_Label: string 1526 ("Version Number: %s") with the build's
   // version (zoo.exe startup_Panel_show 0x50f1c8: its own ProductVersion)
   if (UiText *v = dynamic_cast<UiText *>(layout->getElementById(7119))) {
@@ -3222,6 +3307,9 @@ static void hookMainMenu(UiLayout *layout, ResourceManager *rm) {
   } else {
     SDL_Log("[Menu] no version label (7119) in the layout");
   }
+}
+static void hookMainMenu(UiLayout *layout, ResourceManager *rm) {
+  showVersionLabel(layout, rm);
   if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(kMainMenuOptions))) {
     // (string 1540 ends in spaces, so it sat off the centre)
     b->setLabel("Game Options");
@@ -6000,6 +6088,13 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     return 1;
   }
   g_currentMapPath = chosen->path;
+  // ZT_FEATURES_OFF=all or a list of switches: those additions off for this
+  // run - the original's behaviour to compare against (ours: check plumbing)
+  if (const char *off = std::getenv("ZT_FEATURES_OFF"))
+    for (Features::Switch &f : Features::all())
+      if (std::string(off) == "all" || ("," + std::string(off) + ",").find("," + std::string(f.name) + ",") != std::string::npos)
+        if (f.value != &Features::mods)
+          *f.value = false;
   // ZT_FLAT_LAB=1: everything inside the zoo made one level of plain grass,
   // the trees, rocks, paths and water gone (the entrance and the path by it
   // kept) - a flat place to test on
@@ -6134,8 +6229,31 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
   // income and the HUD's counts). Once a game month: the working set, the
   // books, the counts, units that stood still all month and guests that
   // never left, written to <out>/soak.txt. FAIL lines are findings.
+  // ZT_SOAK_LOAD=<zoo>: a saved zoo played instead of the made one, as it
+  // was saved (a player's zoo, a scenario's, an every-item zoo)
+  // ZT_SOAK_DAYS=<days>: only that many game days, and twice a day the
+  // guests' averages (happiness, hunger, thirst, +0x2c0 tired, +0x2c8
+  // bathroom - as zoo.exe's guest holds them) and the thoughts in the zoo's
+  // list by text number, written to <out>/days.txt: what's read from the
+  // running original for the same save
+  // ZT_SOAK_SHOPS=1 (with ZT_SOAK_LOAD): first a street of path laid into
+  // free ground, a stand, shop or attraction of every kind put beside the
+  // paths from there on, and the zoo saved
+  // as <out>/shops.zoo - the same zoo for the running original
   if (const char *soakYears = std::getenv("ZT_SOAK")) {
     std::ofstream log(outDir + "/soak.txt");
+    extern void soakCatchCrashes(const std::string &);
+    soakCatchCrashes(outDir);
+    const char *soakZoo = std::getenv("ZT_SOAK_LOAD");
+    if (soakZoo) {
+      if (!gameLoad(rm, soakZoo)) {
+        log << "FAIL couldn't load " << soakZoo << "\n";
+        return 1;
+      }
+      world = g_world;
+      world->getAnimals().takeMessages();
+      log << "loaded " << soakZoo << "\n";
+    }
     static const bool noKeys[SDL_SCANCODE_COUNT] = {};
     const int years = std::max(1, std::atoi(soakYears));
     const bool night = std::getenv("ZT_SOAK_NIGHT") != nullptr;
@@ -6152,6 +6270,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     Animals &sa = world->getAnimals();
     Staff &ss = world->getStaff();
     WorldMap &smap = world->getMap();
+    if (!soakZoo) {
     sf.setEditing(true); // (fixture construction, outside the zoo's ownership checks)
     for (auto &b : Research::get().branches())
       for (auto &c : b.categories)
@@ -6211,10 +6330,109 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     }
     sf.setEditing(false);
     world->reindex();
+    } else {
+      world->setPaused(false);
+    }
     log << "setup: " << sa.members().size() << " animals, " << ss.members().size() << " staff, "
         << world->getObjects().objects().size() << " objects, day/night " << (night ? "on" : "off") << ", step " << dt
         << " s\n";
     log.flush();
+    if (soakZoo && std::getenv("ZT_SOAK_SHOPS")) {
+      PlacedObjects &objects = world->objectsMutable();
+      WorldMap &map = world->getMap();
+      // (a street into the widest free ground a path leads to: up to 30
+      // tiles, counted by the free tiles within 6 on either side)
+      auto open = [&](int x, int y) {
+        return map.getPathType(x, y) < 0 && world->getFences().insideZoo(x, y) && world->getFences().exhibitAt(x, y) < 0 &&
+               world->objectFit("scenery/building/vendfood.ai", x + 0.5f, y + 0.25f, 0) == Fences::Fit::Ok &&
+               world->objectFit("scenery/building/vendfood.ai", x + 0.5f, y + 0.75f, 0) == Fences::Fit::Ok;
+      };
+      std::vector<char> isOpen(map.getWidth() * map.getHeight());
+      for (int y = 0; y < map.getHeight(); y++)
+        for (int x = 0; x < map.getWidth(); x++)
+          isOpen[y * map.getWidth() + x] = open(x, y);
+      auto free = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < map.getWidth() && y < map.getHeight() && isOpen[y * map.getWidth() + x];
+      };
+      int best = 0, bx = 0, by = 0, bdx = 0, bdy = 0, blen = 0;
+      for (int y = 0; y < map.getHeight(); y++)
+        for (int x = 0; x < map.getWidth(); x++)
+          if (map.getPathType(x, y) >= 0)
+            for (const auto &[dx, dy] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+              int room = 0, len = 0;
+              while (len < 30 && free(x + dx * (len + 1), y + dy * (len + 1))) {
+                len++;
+                for (int side = -6; side <= 6; side++)
+                  room += free(x + dx * len + dy * side, y + dy * len + dx * side);
+              }
+              if (room > best) {
+                best = room;
+                bx = x, by = y, bdx = dx, bdy = dy, blen = len;
+              }
+            }
+      if (best) {
+        const std::string kind = map.getPathTypes()[map.getPathType(bx, by)];
+        for (int k = 1; k <= blen; k++)
+          map.setPath(bx + bdx * k, by + bdy * k, kind);
+        world->reindex();
+      }
+      log << "street from " << bx << "," << by << " way " << bdx << "," << bdy << " long " << blen << ", free ground " << best << "\n";
+      std::vector<std::pair<int, int>> spots;
+      for (int y = 0; y < map.getHeight(); y++)
+        for (int x = 0; x < map.getWidth(); x++)
+          if (map.getPathType(x, y) < 0 && world->getFences().insideZoo(x, y))
+            spots.push_back({x, y});
+      std::sort(spots.begin(), spots.end(), [&](const auto &a, const auto &b) {
+        return std::hypot(a.first - bx, a.second - by) < std::hypot(b.first - bx, b.second - by);
+      });
+      for (const char *name : {"bgrstnd", "drkstnd", "hdogstnd", "icecstnd", "pizzstnd", "restrant", "bathroom", "fbatroom",
+                               "giftshp", "giftcart", "giftstnd", "vendfood", "vendsoda", "bounce", "swing", "dslide", "ringtoss",
+                               "dinoputt", "carousal", "aviary", "insect", "petzoo", "repthous", "eleride", "cinema", "theatre",
+                               "photobth", "popcart", "subshop", "aqrestra"}) {
+        const std::string file = "scenery/building/" + std::string(name) + ".ai";
+        auto [fx, fy] = world->footprint(file);
+        bool done = false;
+        int byPath = 0, freeOfPath = 0, refused[8] = {};
+        for (size_t k = 0; k < spots.size() && !done; k++)
+          for (int facing = 0; facing < 8 && !done; facing += 2) {
+            int w = std::max(1, fx), h = std::max(1, fy);
+            if (facing == 2 || facing == 6)
+              std::swap(w, h);
+            const float x = spots[k].first + w / 4.0f, y = spots[k].second + h / 4.0f;
+            PlacedObjects::Object probe;
+            probe.subClass = "building";
+            probe.typeName = name;
+            probe.ext = ".ai";
+            probe.x = x;
+            probe.y = y;
+            probe.facing = facing;
+            bool clear = false;
+            for (const auto &[dx, dy] : world->getGuests().doorTiles(probe))
+              clear = clear || map.getPathType(dx, dy) >= 0;
+            byPath += clear;
+            for (int ty = spots[k].second; ty < spots[k].second + (h + 1) / 2 && clear; ty++)
+              for (int tx = spots[k].first; tx < spots[k].first + (w + 1) / 2 && clear; tx++)
+                clear = map.getPathType(tx, ty) < 0;
+            if (!clear)
+              continue;
+            freeOfPath++;
+            const Fences::Fit fit = world->objectFit(file, x, y, facing);
+            refused[static_cast<int>(fit) & 7]++;
+            if (fit != Fences::Fit::Ok || !objects.add(file, x, y, facing))
+              continue;
+            done = true;
+            world->reindex();
+          }
+        const PlacedObjects::Object *o = done ? objects.last() : nullptr;
+        log << "shop " << name << (o ? " at " + std::to_string(o->x) + "," + std::to_string(o->y) : std::string(" - no room")) << " (a door by a path " << byPath << ", clear of paths " << freeOfPath << ", fits";
+        for (int n : refused)
+          log << " " << n;
+        log << ")\n";
+      }
+      const bool saved = SaveGame::save(outDir + "/shops.zoo", *world, g_sim, *g_hud, g_currentMapPath);
+      log << "saved " << saved << " " << (saved ? "" : SaveGame::lastError()) << "\n";
+      log.flush();
+    }
     extern double processWorkingSetMb();
     auto workingSet = [] { return processWorkingSetMb(); };
     const int startMonth = g_sim.year() * 12 + g_sim.month();
@@ -6227,12 +6445,357 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     double firstMb = 0, lastMb = 0;
     const Uint64 t0 = SDL_GetPerformanceCounter();
     long steps = 0;
+    const int onlyDays = std::getenv("ZT_SOAK_DAYS") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DAYS"))) : 0;
+    const double firstDay = g_sim.today();
+    std::ofstream dayLog;
+    // (a guest's trip to an attraction: trips.txt)
+    struct Trip {
+      int building;
+      bool in;
+      double since;
+      std::string what;
+    };
+    std::map<int, Trip> trips;
+    std::map<std::string, std::pair<int, double>> tripCount;
+    // (a guest's stay in or on a building, in game minutes: stays.txt)
+    std::map<int, std::pair<std::string, double>> stays;
+    std::map<std::string, std::vector<double>> stayed;
+    // (what guests are at, by week, under the original's task numbers, how
+    // long each lasts, and new wishes for a souvenir: whatdo.txt)
+    std::map<int, std::map<std::string, long>> atWhat;
+    std::map<int, std::pair<std::string, double>> atNow;
+    std::map<std::string, std::vector<double>> atFor;
+    std::map<int, int> wishes;
+    std::map<std::string, int> giftEnds; // (how each trip to a gift shop ended: whatdo.txt)
+    std::map<int, std::pair<int, float>> giftGoing; // (guest -> the shop, how far from it)
+    // (every walk about: when it began, from where, how far walked, what
+    // the guest was at before - strolls.txt)
+    struct Stroll {
+      double from;
+      float x0, y0, x, y, length;
+      std::string after;
+    };
+    // (ZT_SOAK_ANIMALS=1: each new behaviour set of every animal - its kind,
+    // when, which, where, hunger and what it's up to - animsets.txt)
+    const bool logSets = std::getenv("ZT_SOAK_ANIMALS") != nullptr;
+    world->getStaff().logRoutes = std::getenv("ZT_SOAK_ROUTES") != nullptr;
+    std::map<int, std::string> animalSet;
+    std::ofstream setLog;
+    std::map<int, Stroll> strolling;
+    std::ofstream strollLog;
+    std::set<int> wishing;
+    bool wishesSeen = false;
+    std::map<std::string, int> thoughtNumber; // a thought's text, up to its %s -> its number
+    if (onlyDays) {
+      dayLog.open(outDir + "/days.txt");
+      for (int id = 10050; id < 10700; id++) {
+        const std::string s = rm->getString(id);
+        if (!s.empty())
+          thoughtNumber.emplace(s.substr(0, s.find("%s")), id);
+      }
+    }
+    long lastHalf = -1;
     while (g_sim.year() * 12 + g_sim.month() < startMonth + years * 12) {
+      if (onlyDays) {
+        if (g_sim.today() - firstDay >= onlyDays)
+          break;
+        if (const long half = static_cast<long>(g_sim.today() * 2); half != lastHalf) {
+          lastHalf = half;
+          double sum[5] = {};
+          const auto &all = world->getGuests().guests();
+          for (const Guests::Guest &g : all) {
+            const float v[5] = {g.happiness, g.hunger, g.thirst, g.tired, g.bathroom};
+            for (int k = 0; k < 5; k++)
+              sum[k] += v[k];
+          }
+          std::map<int, int> count;
+          std::map<std::string, int> crowdedOf, unplaced;
+          for (const Guests::Thought &th : world->getGuests().thoughtLog) {
+            int id = 0;
+            size_t best = 0;
+            for (const auto &[text, number] : thoughtNumber)
+              if (text.size() > best && th.text.compare(0, text.size(), text) == 0) {
+                best = text.size();
+                id = number;
+              }
+            // ("%s is too crowded.": which building)
+            static const std::string crowded = rm->getString(10243).substr(2);
+            if (th.text.size() > crowded.size() && th.text.compare(th.text.size() - crowded.size(), crowded.size(), crowded) == 0) {
+              id = 10243;
+              crowdedOf[th.text.substr(0, th.text.size() - crowded.size())]++;
+            }
+            if (!id)
+              unplaced[th.text]++;
+            count[id]++;
+          }
+          const double part = g_sim.today() - std::floor(g_sim.today());
+          dayLog << g_sim.month() + 1 << "/" << g_sim.dayOfMonth() << " " << static_cast<int>(part * 24) << "h  cash "
+                 << std::lround(g_sim.cash()) << "  rating " << std::lround(g_sim.rating()) << "  guests " << all.size() << "  average";
+          for (double s : sum)
+            dayLog << " " << std::lround(all.empty() ? 0.0 : s * 10 / all.size()) / 10.0;
+          dayLog << "  thoughts";
+          for (const auto &[id, n] : count)
+            dayLog << " " << id << ":" << n;
+          dayLog << "  crowded";
+          for (const auto &[what, n] : crowdedOf)
+            dayLog << " " << what << ":" << n;
+          if (!unplaced.empty()) {
+            dayLog << "  unplaced";
+            for (const auto &[what, n] : unplaced)
+              dayLog << " [" << what << "]:" << n;
+          }
+          // (the three 5x5 blocks with the most guests, and what those do:
+          // state x how many)
+          std::map<std::pair<int, int>, std::map<int, int>> blocks;
+          for (const Guests::Guest &g : all)
+            blocks[{static_cast<int>(std::floor(g.x)) / 5, static_cast<int>(std::floor(g.y)) / 5}][static_cast<int>(g.state)]++;
+          std::vector<std::pair<int, std::pair<int, int>>> fullest;
+          for (const auto &[at, states] : blocks) {
+            int n = 0;
+            for (const auto &[state, k] : states)
+              n += k;
+            fullest.push_back({n, at});
+          }
+          std::sort(fullest.rbegin(), fullest.rend());
+          dayLog << "  blocks";
+          for (size_t k = 0; k < fullest.size() && k < 3; k++) {
+            dayLog << " " << fullest[k].second.first << "," << fullest[k].second.second << ":" << fullest[k].first << "(";
+            for (const auto &[state, n] : blocks[fullest[k].second])
+              dayLog << state << "x" << n << " ";
+            dayLog << ")";
+          }
+          // (rubbish: piles on the ground, guests holding some, those who
+          // couldn't drop it where they stood)
+          int holding = 0, kept = 0;
+          for (const Guests::Guest &g : all)
+            holding += g.trash ? 1 : 0, kept += g.trash && g.litterKept ? 1 : 0;
+          dayLog << "  litter " << world->getItems().ofKind(ZooItems::Kind::Litter).size() << " held " << holding << " kept " << kept;
+          dayLog << "\n";
+          dayLog.flush();
+          // (the exhibits - joined show tanks marked - with their animals'
+          // hunger, and what each keeper is at: keepers.txt)
+          static std::ofstream keepLog(outDir + "/keepers.txt");
+          keepLog << "== " << g_sim.month() + 1 << "/" << g_sim.dayOfMonth() << " " << static_cast<int>(part * 24) << "h\n";
+          for (const Fences::Exhibit &e : world->getFences().exhibits()) {
+            if (e.pocket)
+              continue;
+            keepLog << "  ex " << e.id << " " << e.name << (e.tank ? " tank" : "") << (e.show ? " SHOW" : "") << " purity "
+                    << std::lround(e.purity) << " food " << std::lround(world->getItems().foodIn(e.id)) << " |";
+            for (const Animals::Member &an : world->getAnimals().members())
+              if (an.exhibit == e.id)
+                keepLog << " " << world->getAnimals().types()[an.type].key << ":" << std::lround(an.hunger);
+            keepLog << "\n";
+          }
+          for (const Staff::Member &k : world->getStaff().members())
+            keepLog << "  staff " << k.id << " " << k.name << " at " << static_cast<int>(k.x) << "," << static_cast<int>(k.y) << " job "
+                    << static_cast<int>(k.job) << " visit " << k.visit << " phase " << k.phase << " tank " << k.tank << " path "
+                    << k.path.size() << " idle " << k.idleLeft << " walks " << k.walksLeft << " \"" << world->getStaff().dutyText(k) << "\"\n";
+          keepLog << world->getShows().describe();
+          keepLog.flush();
+          // (each building guests go in: this month's visitors, all told, and
+          // its takings - zoo.exe's +0x198 and on)
+          static std::ofstream shopLog(outDir + "/buildings.txt");
+          shopLog << "== " << g_sim.month() + 1 << "/" << g_sim.dayOfMonth() << " " << static_cast<int>(part * 24) << "h\n";
+          for (const PlacedObjects::Object &o : world->getObjects().objects())
+            if (o.visitorsTotal || o.visitorsLast || o.income != 0)
+              shopLog << o.typeName << " " << o.x << " " << o.y << " now " << o.visitorsNow << " last " << o.visitorsLast << " total "
+                      << o.visitorsTotal << " income " << o.income << "\n";
+          shopLog.flush();
+          // (every trip to an attraction so far, by building and kind of
+          // guest: set off / got in / gave up, and the days each took)
+          std::ofstream tripLog(outDir + "/trips.txt");
+          for (const auto &[what, n] : tripCount)
+            tripLog << what << " " << n.first << " days " << n.second / std::max(1, n.first) << "\n";
+          std::ofstream whatLog(outDir + "/whatdo.txt");
+          for (auto &[week, what] : atWhat) {
+            long all = 0;
+            for (const auto &[at, n] : what)
+              all += n;
+            if (week == atWhat.begin()->first) {
+              const auto &n = world->getGuests().souvenirLooks;
+              whatLog << "souvenir looks so far (not free, rolled, wished): countdown " << n[0][0] << " " << n[0][1] << " " << n[0][2]
+                      << ", just done " << n[1][0] << " " << n[1][1] << " " << n[1][2] << "; just done: looked at "
+                      << world->getGuests().doneChecked << ", walked on without " << world->getGuests().doneWalkedOn << "\n";
+            }
+            whatLog << "week " << week << " souvenir wishes " << wishes[week];
+            for (const auto &[at, n] : what)
+              whatLog << " | " << at << " " << std::lround(1000.0 * n / std::max(1L, all)) / 10.0;
+            whatLog << "\n";
+          }
+          for (auto &[at, minutes] : atFor) {
+            std::sort(minutes.begin(), minutes.end());
+            whatLog << at << " n " << minutes.size() << " median " << std::lround(minutes[minutes.size() / 2]) << " 10% "
+                    << std::lround(minutes[minutes.size() / 10]) << " 90% " << std::lround(minutes[minutes.size() * 9 / 10]) << "\n";
+          }
+          for (const auto &[how, n] : giftEnds)
+            whatLog << "gift trip " << n << " " << how << "\n";
+          std::ofstream stayLog(outDir + "/stays.txt");
+          for (auto &[what, minutes] : stayed) {
+            std::sort(minutes.begin(), minutes.end());
+            stayLog << what << " n " << minutes.size() << " median " << std::lround(minutes[minutes.size() / 2]) << " range "
+                    << std::lround(minutes.front()) << ".." << std::lround(minutes.back()) << "\n";
+          }
+        }
+        const double now = g_sim.today();
+        const int week = static_cast<int>((now - firstDay) / 7);
+        std::set<int> here;
+        // (and where each is, ten times a second of play: animmoves.txt)
+        if (static double movesAt = -1; logSets && now * 12 - movesAt >= 0.1) {
+          movesAt = now * 12;
+          static std::ofstream moveLog(outDir + "/animmoves.txt");
+          for (const Animals::Member &an : world->getAnimals().members())
+            moveLog << movesAt << " " << an.id << " " << world->getAnimals().types()[static_cast<size_t>(an.type)].key << ":"
+                    << (an.baby ? "y" : an.female ? "f" : "m") << " " << an.x << " " << an.y << " " << std::lround(an.happiness) << "\n";
+        }
+        if (logSets)
+          for (const Animals::Member &an : world->getAnimals().members()) {
+            const std::string set = an.egg                                   ? "bhatch"
+                                    : !an.stack.empty()                       ? an.stack.front().first
+                                    : an.huntAnimal >= 0 || an.prey >= 0      ? "bchaseprey"
+                                    : an.fleeFrom >= 0                        ? "brunfrompredator"
+                                                                              : "";
+            if (std::string &was = animalSet[an.id]; was != set) {
+              was = set;
+              if (!setLog.is_open())
+                setLog.open(outDir + "/animsets.txt");
+              setLog << now * 12 << " " << an.id << " " << world->getAnimals().types()[static_cast<size_t>(an.type)].key << " "
+                     << (an.baby ? "y" : an.female ? "f" : "m") << " " << (set.empty() ? "-" : set) << " " << an.x << " " << an.y << " "
+                     << an.hunger << " " << an.energy << " ex " << an.exhibit << "\n";
+            }
+          }
+        // (each new status line, animation and tile of every staff member: staffsets.txt)
+        if (logSets) {
+          static std::ofstream staffLog(outDir + "/staffsets.txt");
+          static std::map<int, std::string> staffAt;
+          const Staff &crew = world->getStaff();
+          for (const Staff::Member &sm : crew.members()) {
+            std::ostringstream at;
+            at << crew.types()[static_cast<size_t>(sm.type)].key << " " << sm.dutyId << " " << static_cast<int>(sm.job) << " "
+               << (sm.anim.empty() ? "-" : sm.anim) << " " << std::floor(sm.x) << " " << std::floor(sm.y);
+            if (std::string &was = staffAt[sm.id]; was != at.str()) {
+              was = at.str();
+              staffLog << now * 12 << " " << sm.id << " " << was << " " << sm.x << " " << sm.y << "\n";
+            }
+          }
+        }
+        for (const Guests::Guest &g : world->getGuests().guests()) {
+          using GS = Guests::State;
+          const std::string goal = g.need.empty() ? "" : "/" + g.need;
+          const std::string at = g.state == GS::Using                       ? "6a" + goal
+                                 : g.state == GS::Gawking && g.target >= 0  ? "70"
+                                 : g.state == GS::Gawking                   ? "scenery"
+                                 : g.state == GS::Leaving                   ? "71"
+                                 : g.state != GS::Walking                   ? "other"
+                                 : g.building >= 0                          ? "66" + goal
+                                 : g.target >= 0                            ? "to exhibit"
+                                 : g.path.empty()                           ? "stand"
+                                                                            : "1";
+          here.insert(g.id);
+          if (at == "1") {
+            auto now0 = atNow.find(g.id);
+            auto [st, first] = strolling.try_emplace(g.id, Stroll{now, g.x, g.y, g.x, g.y, 0, now0 == atNow.end() ? "new" : now0->second.first});
+            Stroll &s = st->second;
+            s.length += std::hypot(g.x - s.x, g.y - s.y);
+            s.x = g.x;
+            s.y = g.y;
+          } else if (auto st = strolling.find(g.id); st != strolling.end()) {
+            const Stroll &s = st->second;
+            if (!strollLog.is_open())
+              strollLog.open(outDir + "/strolls.txt");
+            strollLog << s.from << " " << (now - s.from) * 12 << " "
+                      << std::max(std::abs(std::floor(s.x) - std::floor(s.x0)), std::abs(std::floor(s.y) - std::floor(s.y0))) << " " << s.length
+                      << " " << world->getGuests().types()[static_cast<size_t>(g.type)].key << " after " << s.after << " then " << at << "\n";
+            strolling.erase(st);
+          }
+          atWhat[week][at]++;
+          auto it = atNow.find(g.id);
+          if (it == atNow.end()) {
+            atNow[g.id] = {at, now};
+          } else if (it->second.first != at) {
+            atFor[it->second.first].push_back((now - it->second.second) * 1440);
+            if (it->second.first == "66/gift") {
+              const std::pair<int, float> going = giftGoing[g.id];
+              const PlacedObjects::Object *shop = world->objectsMutable().byId(going.first);
+              int users = 0;
+              for (const Guests::Guest &o : world->getGuests().guests())
+                users += shop && o.building >= 0 && o.state == GS::Using &&
+                         world->getObjects().objects()[static_cast<size_t>(o.building)].id == shop->id;
+              const char *near = going.second < 3 ? " near" : " far";
+              giftEnds[at == "6a/gift" ? "in " + (shop ? shop->typeName : "?")
+                                       : "not in, now " + at + (g.want.empty() ? "" : " wanting " + g.want) + (g.recheck ? " just done" : "") +
+                                             " thought " + std::to_string(g.lastThought) + " users " + std::to_string(users) + near + " " +
+                                             (shop ? shop->typeName : "?")]++;
+            }
+            it->second = {at, now};
+          }
+          if (at == "66/gift") {
+            const PlacedObjects::Object &shop = world->getObjects().objects()[static_cast<size_t>(g.building)];
+            giftGoing[g.id] = {shop.id, std::max(std::abs(g.x - shop.x), std::abs(g.y - shop.y))};
+          }
+          if (!g.wantsSouvenir)
+            wishing.erase(g.id);
+          else if (wishing.insert(g.id).second && wishesSeen)
+            wishes[week]++;
+        }
+        wishesSeen = true;
+        for (auto it = atNow.begin(); it != atNow.end();)
+          it = here.count(it->first) ? std::next(it) : atNow.erase(it);
+        std::set<int> inside;
+        for (const Guests::Guest &g : world->getGuests().guests()) {
+          if (g.building < 0 || g.state != Guests::State::Using)
+            continue;
+          inside.insert(g.id);
+          if (!stays.count(g.id))
+            stays[g.id] = {world->getObjects().objects()[static_cast<size_t>(g.building)].typeName +
+                               (world->getGuests().types()[static_cast<size_t>(g.type)].child ? " child " : " adult ") + g.need, now};
+        }
+        for (auto it = stays.begin(); it != stays.end();)
+          if (inside.count(it->first)) {
+            ++it;
+          } else {
+            stayed[it->second.first].push_back((now - it->second.second) * 1440);
+            it = stays.erase(it);
+          }
+        std::set<int> going;
+        for (const Guests::Guest &g : world->getGuests().guests()) {
+          if (g.building < 0 || g.need != "fun")
+            continue;
+          going.insert(g.id);
+          auto it = trips.find(g.id);
+          if (it != trips.end() && it->second.building != g.building) {
+            Trip &t = it->second;
+            auto &c = tripCount[t.what + (t.in ? " in" : " gave up")];
+            c.first++, c.second += now - t.since;
+            trips.erase(it), it = trips.end();
+          }
+          if (it == trips.end()) {
+            const std::string what = world->getObjects().objects()[static_cast<size_t>(g.building)].typeName + " " +
+                                     world->getGuests().types()[static_cast<size_t>(g.type)].key;
+            it = trips.emplace(g.id, Trip{g.building, false, now, what}).first;
+            tripCount[what + " set off"].first++;
+          }
+          it->second.in = it->second.in || g.state == Guests::State::Using;
+        }
+        for (auto it = trips.begin(); it != trips.end();) {
+          if (going.count(it->first)) {
+            ++it;
+            continue;
+          }
+          auto &c = tripCount[it->second.what + (it->second.in ? " in" : " gave up")];
+          c.first++, c.second += now - it->second.since;
+          it = trips.erase(it);
+        }
+      }
       g_world->objectsMutable().today = g_sim.today();
       g_world->getFences().today = g_sim.today();
       world->update(noKeys, dt, dt);
       g_sim.update(dt);
       worldInputs(renderer, rm, std::vector<Input>());
+      // (the filters' upkeep, and a new month's bills, as the game loop)
+      if (int upkeep = g_world->getFences().takeUpkeep())
+        g_sim.spend(ZooSim::Upkeep, upkeep);
+      if (g_sim.changed())
+        booksMoved(rm);
       steps++;
       if (g_hud->hasDialog()) {
         // (a message or question the game brought up, answered)
@@ -8065,6 +8628,45 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       note(("  " + line.first + " [" + line.second + "]").c_str());
     return 0;
   }
+  // ZT_BUTTONS=<file>: that saved zoo loaded, every window opened and every
+  // button in it clicked - which change nothing (ButtonWalk.cpp;
+  // <out>/buttons.txt). The settings the clicks write are put back after
+  if (const char *walk = std::getenv("ZT_BUTTONS")) {
+    if (!gameLoad(rm, walk)) {
+      note("button walk: the zoo didn't load FAILED");
+      return 1;
+    }
+    world = g_world;
+    world->edgeScroll = false;
+    auto pixels = [&] {
+      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+      SDL_RenderClear(renderer);
+      world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
+      world->draw(renderer);
+      drawHud(renderer, rm);
+      drawToolCost(renderer, rm);
+      int w = 0, h = 0;
+      SDL_GetCurrentRenderOutputSize(renderer, &w, &h);
+      std::vector<std::uint32_t> px(static_cast<size_t>(w) * h);
+      ZT_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), w * 4);
+      SDL_RenderPresent(renderer);
+      return px;
+    };
+    std::string settings;
+    {
+      std::ifstream in(Paths::configFile(), std::ios::binary);
+      settings.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    extern int runButtonWalk(World &, UiGameScreen &, const std::string &,
+                             const std::function<std::vector<std::uint32_t>()> &,
+                             const std::function<void(const char *)> &);
+    const int result = runButtonWalk(*world, *g_hud, outDir, pixels, capture);
+    if (!settings.empty())
+      std::ofstream(Paths::configFile(), std::ios::binary) << settings;
+    if (timings)
+      std::fclose(timings);
+    return result;
+  }
   // ZT_VIEW_SAVE=<file>: a saved zoo loaded and shown as it was saved (the
   // view it was left at, then the other three turns), its tanks and
   // animals listed, then quit - for looking at a player's save
@@ -8075,6 +8677,38 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     if (!ok)
       return 1;
     world->getAnimals().takeMessages();
+    // ours: ZT_VIEW_WORK=<n>: work for maintenance laid out first: n litter
+    // and n / 4 dung on the paths near each worker, the trash cans full, n / 4
+    // fence pieces worn - the same jobs in both games (#378)
+    if (const char *lots = std::getenv("ZT_VIEW_WORK")) {
+      const int n = std::atoi(lots);
+      auto &fences = world->getFences();
+      const auto &map = world->getMap();
+      std::vector<std::pair<int, int>> spots;
+      for (const Staff::Member &m : world->getStaff().members())
+        if (world->getStaff().types()[m.type].kind == Staff::Kind::Maint)
+          for (int y = static_cast<int>(m.y) - 14; y <= static_cast<int>(m.y) + 14; ++y)
+            for (int x = static_cast<int>(m.x) - 14; x <= static_cast<int>(m.x) + 14; ++x)
+              if (map.isPath(x, y) && fences.insideZoo(x, y) && fences.exhibitAt(x, y) < 0)
+                spots.push_back({x, y});
+      for (int i = 0; i < n + n / 4 && !spots.empty(); ++i) {
+        const auto [x, y] = spots[i * 7919u % spots.size()];
+        if (i < n)
+          world->getItems().add(ZooItems::Kind::Litter, -1, x + 0.25f, y + 0.25f);
+        else
+          world->getItems().addDung(-1, x + 0.75f, y + 0.75f, false, 0);
+      }
+      for (auto &o : const_cast<std::vector<PlacedObjects::Object> &>(world->getObjects().objects()))
+        if (o.trashCan)
+          o.fill = 20;
+      std::vector<Fences::Edge> worn;
+      for (const auto &[edge, piece] : fences.pieces())
+        if (piece.tank < 0 && !piece.gate)
+          worn.push_back(edge);
+      for (int i = 0; i < n / 4 && !worn.empty(); ++i)
+        fences.setLife(worn[i * 7919u % worn.size()], 1);
+      note(("work laid out on " + std::to_string(spots.size()) + " path tiles").c_str());
+    }
     // ours: ZT_VIEW_RESAVE=<file>: the loaded zoo saved again (the original's
     // load of a zoo this engine wrote from one of its own)
     if (const char *again = std::getenv("ZT_VIEW_RESAVE"))
@@ -8151,6 +8785,40 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     for (const Animals::Member &m : world->getAnimals().members())
       SDL_Log("[ViewSave] animal %s at %.1f,%.1f exhibit %d escaped %d", m.name.c_str(), m.x, m.y, m.exhibit,
               static_cast<int>(m.escaped));
+    // (every viewing area: its exhibit, the tiles guests stand on and the
+    // tiles seen from there - to set beside the original's own)
+    std::ofstream areaLog(outDir + "/areas.txt");
+    world->getStaff().viewingAreas().refresh(world->getMap(), world->getFences());
+    for (const ViewingAreas::Area &area : world->getStaff().viewingAreas().areas()) {
+      areaLog << area.exhibit << " view";
+      for (const auto &[x, y] : area.viewing)
+        areaLog << " " << x << "," << y;
+      areaLog << " seen";
+      for (const auto &[x, y] : area.seen)
+        areaLog << " " << x << "," << y;
+      areaLog << "\n";
+    }
+    // (ZT_VIEW_TILES=<x0>,<y0>,<x1>,<y1>: those tiles' heights, own and at
+    // each corner, and the quarters held)
+    if (const char *block = std::getenv("ZT_VIEW_TILES")) {
+      int x0, y0, x1, y1;
+      if (std::sscanf(block, "%d,%d,%d,%d", &x0, &y0, &x1, &y1) == 4)
+        for (int y = y0; y <= y1; y++)
+          for (int x = x0; x <= x1; x++)
+            if (const MapTile *t = world->getMap().getTile(x, y))
+              SDL_Log("[ViewSave] tile %d,%d height %d corners %d %d %d %d quarters %d", x, y, static_cast<int>(t->height),
+                      static_cast<int>(t->cornerHeight[0]), static_cast<int>(t->cornerHeight[1]),
+                      static_cast<int>(t->cornerHeight[2]), static_cast<int>(t->cornerHeight[3]),
+                      world->getIndex().quarterMask(x, y));
+      for (const auto &[e, p] : world->getFences().pieces())
+        if (p.ownerX >= x0 && p.ownerX <= x1 && p.ownerY >= y0 && p.ownerY <= y1)
+          SDL_Log("[ViewSave] fence %d,%d side %d type %s gate %d tank %d", p.ownerX, p.ownerY, p.facing,
+                  world->getFences().types()[static_cast<size_t>(p.type)].name.c_str(), static_cast<int>(p.gate), p.tank);
+      for (const PlacedObjects::Object &o : world->getObjects().objects())
+        if (o.x >= x0 && o.x < x1 + 1 && o.y >= y0 && o.y < y1 + 1)
+          SDL_Log("[ViewSave] object %s %s/%s at %.3f,%.3f facing %d fence %d hidden %d", o.className.c_str(), o.subClass.c_str(),
+                  o.typeName.c_str(), o.x, o.y, o.facing, static_cast<int>(o.fence), static_cast<int>(o.showHidden));
+    }
     capture("save_view");
     // ours: a check. ZT_VIEW_EXHIBIT=<id>[,<zoom>]: the view centred on that
     // exhibit (or tank) in each of the four turns, each drawn with the day
@@ -13268,10 +13936,32 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
               Guests::Guest &gg = const_cast<Guests::Guest &>(g);
               gg.happiness = 90;
               gg.souvenirCheck = std::min(gg.souvenirCheck, 0);
+              // (wanting nothing else: a want keeps it from looking for a
+              // souvenir, and the drink stand's check left them thirsty)
+              gg.thirst = gg.hunger = gg.bathroom = gg.tired = 0;
+              if (gg.want != "gift")
+                gg.want.clear();
+              // (nor going home: with so little to see here they've soon seen
+              // everything - 0x4a6acc - and leave)
+              if (gg.leaving) {
+                gg.leaving = false;
+                gg.state = Guests::State::Walking;
+                gg.path.clear();
+                gg.pathAt = 0;
+              }
             }
           });
           check(("a happy guest buys a souvenir at the gift shop: $" + std::to_string(static_cast<int>(souvenir))).c_str(),
                 gift >= 0 && souvenir >= 18.0);
+          if (gift >= 0 && souvenir < 18.0)
+            for (const Guests::Guest &g : gs.guests())
+              if (g.x > -999)
+                SDL_Log("[Souvenir] guest %d at %.1f,%.1f state %d need '%s' want '%s' building %d path %d/%d ride %d "
+                        "eat %d souvenir %d wants %d leaving %d puking %d check %d thought %d",
+                        g.id, g.x, g.y, static_cast<int>(g.state), g.need.c_str(), g.want.c_str(), g.building,
+                        static_cast<int>(g.pathAt), static_cast<int>(g.path.size()), static_cast<int>(g.ride), g.eatStep,
+                        g.souvenir ? 1 : 0, g.wantsSouvenir ? 1 : 0, g.leaving ? 1 : 0, g.puking ? 1 : 0, g.souvenirCheck,
+                        g.lastThought);
           int ride = placeWithPath("scenery/building/carousal.ai");
           if (ride >= 0)
             world->centreOn(world->objectsMutable().byId(ride)->x, world->objectsMutable().byId(ride)->y);
@@ -15033,7 +15723,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
 // The credits (zoo.exe 0x514b27 creditsLoadPages, 0x41a430 creditsTick,
 // 0x6162c0 creditsShowPage): the pages' layout ids from every
 // ui/credits/credit*.cfg with a version over 0 (credits.cfg, with none, is
-// left out), in file-name order, and the delay; one page shown at a time,
+// left out), the newest pack's first, and the delay; one page shown at a time,
 // the next every delay; after the last the credits close
 // ----------------------------------------------------------------------------
 static std::vector<int> g_creditPages;
@@ -15049,7 +15739,14 @@ static void creditsShowPage(UiLayout *layout, size_t page) {
 static void creditsLoad(UiLayout *layout, ResourceManager *rm) {
   g_creditPages.clear();
   g_creditDelayMs = 8000;
-  for (const std::string &cfg : rm->listResources("ui/credits/credit", ".cfg")) {
+  // measured: the Lab's Play original, 12-23: the Complete Collection's pages
+  // (credit03, ui7.ztd) come first - the archives in zoo.ini's path order, as
+  // it lists any files; ours had the base game's (credit00) first
+  std::vector<std::string> cfgs = rm->listResources("ui/credits/credit", ".cfg");
+  std::stable_sort(cfgs.begin(), cfgs.end(), [rm](const std::string &x, const std::string &y) {
+    return rm->getResourcePriority(x) < rm->getResourcePriority(y);
+  });
+  for (const std::string &cfg : cfgs) {
     IniReader *ini = rm->getIniReader(cfg);
     if (!ini)
       continue;
@@ -15182,6 +15879,7 @@ int main(int argc, char *argv[]) {
   Display::noteRunning(window.renderer); // (what SDL made of the pick: a fallback shows)
 #ifdef _WIN32
   D3D11Util::installTextureMaker(window.renderer); // (ours: new textures made with their pixels)
+  GpuSurfacesD3D11::warm(window.renderer); // (ours: the lighting's shaders compiled before the first zoo needs them)
 #endif
   const Display::Art artAtStart = Display::artAtStart();
   // The Game Options' volumes and scrolling at work (after the window: it
@@ -15327,6 +16025,7 @@ int main(int argc, char *argv[]) {
 
   // The Options window on the main menu (the optionswindow extra)
   resource_manager.provide("ui/startup.lyt", mainMenuWithOptions);
+  resource_manager.provide("ui/zt1items.lyt", newItemsScreen);
   g_menuOptions = new UiOptions(&resource_manager);
   g_cashStrings = &resource_manager;
   IniReader *lyt_reader = resource_manager.getIniReader(
@@ -15656,7 +16355,7 @@ int main(int argc, char *argv[]) {
       layout = new UiLayout(lyt_reader, &resource_manager);
       g_currentState = LayoutState::CREDITS;
       // The pages (zoo.exe 0x514b27 creditsLoadPages): every
-      // ui/credits/credit*.cfg, in file-name order, with a version over 0: its
+      // ui/credits/credit*.cfg, the newest pack's first, with a version over 0: its
       // delay (seconds) and each section's layout id; only the first page shows
       creditsLoad(layout, &resource_manager);
       break;
@@ -15672,12 +16371,16 @@ int main(int argc, char *argv[]) {
       prepareHud(&resource_manager);
       break;
 
-    // Get New Zoo Tycoon Items: the Mod Menu with its switch on (off, as
-    // ours always was: nothing - the original's download service is gone)
+    // Get New Zoo Tycoon Items: the Mod Menu with its switch on; off, the
+    // original's screen
     case UiAction::STARTUP_ZOO_ITEMS:
-      if (!Features::modMenu)
-        break;
       delete layout;
+      if (!Features::modMenu) {
+        layout = new UiLayout(resource_manager.getIniReader("ui/zt1items.lyt"), &resource_manager);
+        openNewItems(layout, &resource_manager);
+        g_currentState = LayoutState::NEW_ITEMS;
+        break;
+      }
       // (on the Tutorial & Scenario screen's layout)
       layout = ModMenu::open(&resource_manager, getLayoutPath(&resource_manager, "scenario.lyt"));
       g_currentState = LayoutState::MOD_MENU;

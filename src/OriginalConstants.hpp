@@ -327,6 +327,9 @@ inline constexpr int thoughtListCap = 1000, guestInfoThoughts = 5;
 // (moveAccumulate's counter, read live) was never under 67, mostly 67-69
 inline constexpr int updateRate = 15;
 inline constexpr int updateMs = (1000 + updateRate - 1) / updateRate; // 67
+// zoo.exe 0x43b2cb (ZTGuest's chooser): a guest just done with something
+// (+0x33e) walks on without its needs looked at one update in this many
+inline constexpr int guestWalkOnOneIn = 15;
 // A unit's position steps: 64 to a tile (its +0x114/+0x118)
 inline constexpr int unitStepsPerTile = 64;
 // zoo.exe 0x435c42 (moveAccumulate): each update a moving unit takes
@@ -541,6 +544,10 @@ inline constexpr int xanaduNameId = 0x13b9, cretaceousCorralNameId = 0x13b6, kat
 inline constexpr int dinoDungNameIdFirst = 0x17ce, dinoDungNameIdLast = 0x17d0;
 inline constexpr int copraliteRockNameId = 0x23f0;
 } // namespace Cheat
+
+// A show wants its specialist, and opens its stands, this many seconds before
+// its start (showWaitingTick 0x59e773 through 0x59ec16: 0x3c at 0x6355bc)
+inline constexpr float showCallLead = 60;
 
 } // namespace Original
 

@@ -1,3 +1,4 @@
+#include <tuple>
 #include "RenameCheats.hpp"
 #include "Research.hpp"
 #include "Ambient.hpp"
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include "Features.hpp"
 #include "OriginalConstants.hpp"
+#include "Pathfinder.hpp"
 #include "SpriteDatabase.hpp"
 #include "Sound.hpp"
 #include <algorithm>
@@ -54,7 +56,7 @@ std::string runCameraRenderChecks(SDL_Renderer *renderer) {
   view.renderTerrain(renderer,map,SpriteDatabase::get());
   std::set<std::pair<int,int>> cover;
   for(int y=26;y<54;++y)for(int x=56;x<84;++x)cover.insert({x,y});
-  bool equal=true,sawPixels=false;int cases=0,replayed=0;
+  bool equal=true,sawPixels=false;int cases=0,replayed=0;std::ostringstream wrong;
   const SDL_Point positions[]={{0,0},{199,0},{199,119},{0,119},{100,60},{70,40},{138,80}};
   for(float zoom:{0.45f,1.0f,1.1f,2.25f})for(int rotation=0;rotation<4;++rotation) {
     camera.zoom=zoom;
@@ -71,7 +73,10 @@ std::string runCameraRenderChecks(SDL_Renderer *renderer) {
           const bool read=ZT_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA8888,pixels.data(),width*4)==0;
           equal &= read;
           if(!bounded) {reference=pixels;sawPixels |= std::any_of(pixels.begin(),pixels.end(),[](Uint32 p){return p!=0x000000ff;});}
-          else equal &= pixels==reference;
+          else if(pixels!=reference) {
+            equal=false;int differ=0;for(size_t i=0;i<pixels.size();++i)differ+=pixels[i]!=reference[i];
+            wrong<<" [bounded differs: zoom "<<zoom<<" turn "<<rotation<<" at "<<p.x<<","<<p.y<<(partial?" part, ":" whole, ")<<differ<<" pixels]";
+          }
         }
         // (the whole ground once more, nothing changed: its kept calls)
         if(!partial) {
@@ -80,7 +85,9 @@ std::string runCameraRenderChecks(SDL_Renderer *renderer) {
           SDL_SetRenderScale(renderer,zoom,zoom);view.renderTerrain(renderer,map,SpriteDatabase::get());
           SDL_FlushRenderer(renderer);
           equal &= ZT_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_RGBA8888,pixels.data(),width*4)==0;
-          const bool same=pixels==reference;equal &= same;replayed+=view.terrainReplays()==before+1;
+          const bool same=pixels==reference;equal &= same;
+          if(!same)wrong<<" [replay differs: zoom "<<zoom<<" turn "<<rotation<<" at "<<p.x<<","<<p.y<<"]";
+          replayed+=view.terrainReplays()==before+1;
         }
         ++cases;
       }
@@ -117,7 +124,7 @@ std::string runCameraRenderChecks(SDL_Renderer *renderer) {
   report<<(equal && sawPixels && cases==224 && replayed==112?"PASS ":"FAIL ")<<cases
         <<" terrain pixel comparisons: four zooms, four rotations, map edges, raised cliffs, deep pits, paths and partial ground redraw; "
         <<replayed<<" of 112 whole-ground draws again from the kept calls, the same pixels; a changed ground drawn afresh"
-        <<(fresh?"":" (FAILED)");
+        <<(fresh?"":" (FAILED)")<<wrong.str();
   SDL_Log("[CameraRender] %s",report.str().c_str());return report.str();
 }
 
@@ -856,6 +863,15 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         const size_t behind=ar?ar->seen.size():0;
         const bool straight=sees(ar,bx,by+4)||sees(ar,bx+7,by+4),corner=sees(ar,bx,by);
         if(tree)objects.remove(static_cast<int>(objects.objects().size())-1);
+        // (an acacia gives no cFootprint: 1 x 1, and in the middle of a tile
+        // it holds the south-east quarter, 0x4f3e7d - so the row straight
+        // behind it is still seen, others are hidden)
+        const bool small=objects.add("scenery/foliage/acacia.ai",bx-0.5f,by+4.5f,0);
+        ar=lone();const size_t bySmall=ar?ar->seen.size():0;const bool rowSeen=sees(ar,bx,by+4)&&sees(ar,bx+7,by+4);
+        if(small)objects.remove(static_cast<int>(objects.objects().size())-1);
+        out<<"SIGHT an acacia there: "<<bySmall<<" seen, straight behind "<<rowSeen<<"\n";
+        check("a tree without a cFootprint hides what's behind its one quarter tile (0x4f3e7d, 0x4f2d44)",
+              small&&bySmall<64&&bySmall>behind&&rowSeen);
         ar=lone();const size_t low=ar?ar->seen.size():0;
         for(int yy=by-3;yy<=by+12;++yy)for(int xx=bx-4;xx<=bx+10;++xx)map.raiseVertex(xx,yy,ground);
         ar=lone();const size_t gone=ar?ar->seen.size():0;
@@ -1585,6 +1601,20 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         fresh();z->rampaging=true;z->energy=float(zt.energyThreshold);a.chooseBehaviour(*z);
         check("rampaging and tired: its rampage set, not a sleep (0x437102)",
               !z->sleeping&&!z->stack.empty()&&z->stack.back().first=="bhabitatrampage");
+        {
+          const int threshold=zt.rampageThreshold,longest=zt.rampageTimeMax;zt.rampageThreshold=100;zt.rampageTimeMax=1000;
+          fresh();z->energy=0;z->rampaging=true;z->stack={{"bparitya",0}};a.tick(*z,map,f);
+          const bool cut=!z->stack.empty()&&z->stack.front().first=="bhabitatrampage";
+          fresh();z->rampaging=true;z->escaped=true;z->stack={{"bescaped",0}};a.tick(*z,map,f);
+          const bool loose=!z->stack.empty()&&z->stack.front().first=="bescapedrampage";
+          fresh();z->rampaging=true;z->sleeping=true;z->stack={{"bsleep",0}};a.tick(*z,map,f);
+          const bool asleep=!z->rampaging&&!z->stack.empty()&&z->stack.front().first=="bsleep";
+          fresh();z->rampaging=true;z->fleeFrom=z->id+1000;z->stack={{"bparitya",0}};a.tick(*z,map,f);
+          const bool fleeing=!z->stack.empty()&&z->stack.front().first!="bhabitatrampage";
+          check("rampaging: its rampage set cuts in on the tick, loose or not - not asleep (the rampage dropped) nor running from another (0x43777c, 0x437102) ["+
+                std::to_string(cut)+std::to_string(loose)+std::to_string(asleep)+std::to_string(fleeing)+"]",cut&&loose&&asleep&&fleeing);
+          zt.rampageThreshold=threshold;zt.rampageTimeMax=longest;z->escaped=false;fresh();
+        }
         fresh();z->energy=float(zt.energyThreshold);a.nextStep(*z,map,f);
         const float asleepAt=z->energy;z->energyCheck=0;a.tick(*z,map,f);
         const bool held=z->sleeping&&z->energy==asleepAt;
@@ -1737,13 +1767,58 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     // the T. rex) man eaten at its fShowPredator
     const auto &lionSet=g.caughtSets["bcaughtbylionm"];
     const auto has=[&](size_t i,const char *what){return i<lionSet.size()&&lionSet[i].find(what)==0;};
+    // Just done with something (+0x33e), one update in 15 walks on without its
+    // needs looked at (0x43b2dc); measured, the Lab's Play original 12-22:
+    // 297 of 772, 38%. 1000 of them here, the needs tick at any moment
+    {
+      decltype(g.list) others;others.swap(g.list);
+      g.admit(0);
+      const Guests::Guest fresh=g.list.back();
+      const long c0=g.doneChecked,w0=g.doneWalkedOn;
+      int walked=0,strolls=0,wanting=0;
+      for(int i=0;i<1000;++i){
+        g.list.assign(1,fresh);
+        auto &one=g.list.front();
+        one.hunger=100;one.hungerCheck=one.thirstCheck=one.bathroomCheck=one.energyCheck=one.trashCheck=one.souvenirCheck=99;
+        one.leaveCheck=one.chaseCheck=one.viewCheck=one.environmentCheck=99;one.leaving=false;one.sawPredator=false;
+        one.path.clear();one.pathAt=0;one.state=Guests::State::Walking;one.recheck=true;one.tickMs=static_cast<float>(i);
+        const int hungryBefore=one.lastThought;
+        const long w=g.doneWalkedOn;
+        g.decide(one);
+        for(int k=0;k<40&&!g.list.empty()&&g.list.front().waitCheck;++k){g.update(0.067f,0,1000);if(g.list.size()>1)g.list.resize(1);}
+        if(g.list.empty())continue;
+        if(g.doneWalkedOn>w){++walked;const auto &q=g.list.front();strolls+=!q.path.empty()&&q.target<0&&q.gawkObject<0;
+          wanting+=q.need=="food"||!q.want.empty()||q.lastThought!=hungryBefore;}
+      }
+      const long looked=g.doneChecked-c0,on=g.doneWalkedOn-w0;
+      out<<"JUSTDONE looked at "<<looked<<", walked on without "<<on<<", of them on a walk about "<<strolls<<", off for food "<<wanting<<"\n";
+      check("just done with something: about 38 in 100 walk on without their needs looked at (0x43b2dc, 1 in 15 an update)",
+            looked+on>=990&&on>=310&&on<=440);
+      check("and those only walk about: no need, no wish, no attraction (0x436109)",walked>0&&wanting==0&&strolls*10>=walked*9);
+      g.list.swap(others);
+    }
+    // A young one's own set (type +0xa4's letter y: 0x50ed8f), for each kind
+    // whose young attack
+    {
+      int young=0,named=0;
+      for(const auto &at:a.types())if(at.eatsPeople&&at.babiesAttack){
+        std::string key=at.file.substr(at.file.find_last_of('/')+1);key=key.substr(0,key.find('.'));
+        g.admit(0);auto &victim=g.list.back();
+        g.caught(victim.id,-1,key,false,"",true);
+        const std::string own=victim.anim;
+        ++young;named+=own==key+"y";
+        out<<"CAUGHTYOUNG "<<key<<" plays "<<own<<"\n";
+        g.list.pop_back();
+      }
+      check("caught by a young one: that kind's own set, bCaughtBy<kind>y (0x50ed8f)",young==10&&named==young);
+    }
     check("#272: guests.ai's bCaughtBylionm read: the mauling with its roar, fHidePredator, getupall, fShowPredator",
           lionSet.size()==4&&has(0,"fplaywithsound(lionm")&&lionSet[0].find("soft_growl")!=std::string::npos&&
           has(1,"fhidepredator")&&has(2,"fplay(getupall)")&&has(3,"fshowpredator"));
     int manT=-1;
     for(size_t i=0;i<g.typeList.size();++i)if(g.typeList[i].key=="man")manT=static_cast<int>(i);
     struct Maul{bool caught=false,shownWhileMauled=false,noMessage=true,hiddenForGetup=false,letGo=false,eaten=false,
-                leaving=false,movedOnto=false;std::string maulAnim;};
+                leaving=false,movedOnto=false;float ranAfter=-1;std::string maulAnim;};
     const auto maul=[&](int type)->Maul{
       Maul r;
       a.clear();g.clear();world.reindex();g.setEntrance(25,26);g.admit(0);
@@ -1772,9 +1847,12 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         r.noMessage=r.noMessage&&a.notices[i].text.find(eatenWords)==std::string::npos;
       // (read the moment its fShowPredator has run: on the flat zoo a guest
       // off for the gate with no way there is gone at its next step)
-      bool sawGetup=false,showRan=false;
+      bool showRan=false;
       const auto keepShow=g.showPredator;
       g.showPredator=[&](int by,int who){
+        // (as getupall starts, the attacker hidden till then)
+        if(const Guests::Guest *q0=g.guest(who))if(const Animals::Member *p0=a.member(by))
+          if(who==manId&&!showRan)r.hiddenForGetup=q0->anim=="getupall"&&q0->animTime<0.1f&&p0->hidden&&p0->mauling==manId;
         keepShow(by,who);
         if(who!=manId||showRan)return;
         showRan=true;
@@ -1786,9 +1864,14 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         g.update(0.05f,0,1000);a.update(0.05f,0,map,f);
         l=a.member(lid);gg=g.guest(manId);
         if(!l)break;
-        if(gg&&gg->state==Guests::State::Caught&&gg->anim=="getupall"&&!sawGetup){sawGetup=true;r.hiddenForGetup=l->hidden&&l->mauling==manId;}
       }
       g.showPredator=keepShow;
+      // (let go with the lion still beside him: how long till he runs)
+      if(!r.eaten)for(int i=0;i<120&&r.ranAfter<0;++i){
+        g.update(0.05f,0,1000);gg=g.guest(manId);
+        if(!gg)break;
+        if(gg->state==Guests::State::Fleeing)r.ranAfter=(i+1)*0.05f;
+      }
       a.clear();g.clear();world.reindex();
       return r;
     };
@@ -1800,6 +1883,9 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     check("#272: a lion's man mauled (lionm, no message), the lion not drawn beside its mauling art, hidden for getupall, shown and let go by fShowPredator; he lives and leaves (0x50e816, 0x50e6fa, 0x431af4)",
           byLion.caught&&byLion.maulAnim=="lionm"&&!byLion.shownWhileMauled&&byLion.noMessage&&byLion.hiddenForGetup&&
           byLion.letGo&&!byLion.eaten&&byLion.leaving);
+    out<<"MAUL let go, he runs after "<<byLion.ranAfter<<" s\n";
+    check("let go beside the lion he runs before he's up (getupall 4.6 s; measured 1.9 and 2.1 s, 0x43abf9)",
+          byLion.ranAfter>=0&&byLion.ranAfter<4.0f);
     check("#272: a T. rex's man (cIsManEater) is eaten at fShowPredator, the T. rex let go (0x50e648)",
           byRex.caught&&byRex.maulAnim=="trexm"&&byRex.hiddenForGetup&&byRex.letGo&&byRex.eaten);
     check("#281: a T. rex's man is put where it stands (cResetPreyPosition), a lion's stays where he was caught (0x4a6043)",
@@ -1862,7 +1948,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
           const float dw=std::hypot(z->x-(wx+0.5f),z->y-(wy+0.5f));
           nearest=std::min(nearest,dw);
           walked=walked||(!z->stack.empty()&&z->stack.back().first=="bfindotherfood"&&z->moveAnim=="walk"&&!z->path.empty());
-          ate=!z->stack.empty()&&z->stack.back().first=="beat"&&dw<1.0f;
+          // (smooth walking off: in the tile beside the water, wherever in it)
+          ate=!z->stack.empty()&&z->stack.back().first=="beat"&&dw<(Features::smoothRoutes?1.0f:1.6f);
         }
         out<<"DRINK water "<<wx<<","<<wy<<" sent "<<sent<<" walked "<<walked<<" nearest "<<nearest<<" ate "<<ate<<"\n";
         check("a zebra sent to drink plays bFindOtherFood to its habitat's water, then bEat there (0x4a0c55, 0x4265a0)",
@@ -2465,14 +2552,133 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
   step(a.list[0],{{"fcaughtprey",{}},{"fcaughtprey",{}},{"fplay",{"stand"}}});
   check("caught-prey removal is queued exactly once",std::count(a.kills.begin(),a.kills.end(),prey.id)==1 && a.list[0].victim<0);
   a.clear();
+  // How the original's units walk (Features::smoothRoutes off): tile by tile
+  // in 8 ways (zoo.exe 0x439cee, 0x43a28c), on its route finder's route
+  // (0x414d3f). measured: the Lab's Play original 12-23
+  {
+    auto walked=[&](std::vector<std::pair<float,float>> route,float x,float y,int way,int margin,bool swims,float &length) {
+      float fx=0,fy=0;size_t at=0;length=0;
+      for(int k=0;k<4000&&at<route.size();k++) {
+        const float ox=x,oy=y;
+        Pathfinder::walkTiles({x,y,fx,fy,way,at},route,route.size(),0.01f,margin,swims);
+        length+=std::hypot(x-ox,y-oy);
+      }
+      return std::make_pair(x,y);
+    };
+    float length=0;
+    // (east along y 44/64, then north: in by the edge, clear of it at 20/64)
+    auto [ex,ey]=walked({{0.5f,5.5f},{1.5f,5.5f},{2.5f,5.5f},{2.5f,4.5f},{2.5f,3.5f}},0.5f,5.0f+44/64.0f,2,20,false,length);
+    auto [wx,wy]=walked({{4.5f,5.5f},{3.5f,5.5f},{2.5f,5.5f},{2.5f,4.5f},{2.5f,3.5f}},4.5f,5.0f+44/64.0f,6,20,false,length);
+    auto [bx,by]=walked({{0.5f,5.5f},{1.5f,5.5f},{2.5f,5.5f},{2.5f,4.5f},{2.5f,3.5f}},0.5f,5.5f,2,5,false,length);
+    out<<"WALK lanes "<<ex*64-128<<" "<<wx*64-128<<" big "<<bx*64-128<<" stops at y "<<ey<<" "<<wy<<" "<<by<<"\n";
+    check("walking, a corner's cut to 20/64 inside the tile (5 for a footprint over 4), and a walk ends just inside its goal tile (0x43a28c, 0x439cee)",
+          std::abs(ex*64-148)<0.1f&&std::abs(wx*64-172)<0.1f&&std::abs(bx*64-133)<0.1f&&ey<4&&ey>3.95f&&wy<4&&wy>3.95f);
+    const std::vector<std::pair<float,float>> across={{0.5f,0.5f},{1.5f,1.5f},{2.5f,2.5f},{3.5f,3.5f},{4.5f,4.5f}};
+    auto steps=[&](bool swims){float x=0.5f,y=0.5f,fx=0,fy=0;int way=-1;size_t at=0;
+      Pathfinder::walkTiles({x,y,fx,fy,way,at},across,across.size(),2.0f,20,swims);return x;};
+    check("walking, a diagonal goes the full step each way, 1.41 times as fast; swimming it's no faster (0x439cee, 0x4973d9)",
+          std::abs(steps(false)-2.5f)<0.01f&&std::abs(steps(true)-(0.5f+2*0.7071f))<0.01f);
+    // The route: over grass straight across; between two path tiles round
+    // the corner that isn't path (13 more); from its first tile, walking
+    // about, the way it faces before a turn
+    std::vector<std::pair<int,int>> route;
+    bool paths=false;
+    Pathfinder::Unit unit;
+    unit.entry=[](int,int){return 1;};
+    unit.step=[](int,int,int,int){return true;};
+    unit.path=[&](int x,int y){return paths&&(y==2||x==4);};
+    Pathfinder::findAsOriginal(10,10,3,2,4,3,unit,route);
+    const size_t grass=route.size();
+    paths=true;
+    Pathfinder::findAsOriginal(10,10,3,2,4,3,unit,route);
+    const size_t corner=route.size();
+    unit.path=[](int,int){return false;};
+    unit.facing=2;
+    Pathfinder::findAsOriginal(10,10,3,3,3,5,unit,route);
+    const bool turned=route.size()>=2&&!(route[1]==std::make_pair(3,4));
+    unit.facing=4;
+    Pathfinder::findAsOriginal(10,10,3,3,3,5,unit,route);
+    const bool on=route.size()==3&&route[1]==std::make_pair(3,4);
+    out<<"ROUTE grass "<<grass<<" path corner "<<corner<<" turned "<<turned<<" straight on "<<on<<"\n";
+    check("the original's route: across a corner over grass, round it where the corner isn't path (0x4145da)",grass==2&&corner==3);
+    check("the original's route: straight on costs less than a turn off its first tile (0x4145da)",on);
+    // Shut in (nothing past x 4): as near as it can get, asked for that, and none once it's there (0x414eed, 0x4a17ea)
+    {
+      Pathfinder::Unit shut;
+      shut.entry=[](int,int){return 1;};
+      shut.step=[](int x,int,int nx,int){return (x<5)==(nx<5);};
+      shut.path=[](int,int){return false;};
+      bool isShort=false;
+      const bool plain=Pathfinder::findAsOriginal(10,10,1,3,8,3,shut,route);
+      const bool went=Pathfinder::findAsOriginal(10,10,1,3,8,3,shut,route,40000,nullptr,&isShort);
+      const auto last=route.empty()?std::make_pair(-1,-1):route.back();
+      bool again=false;
+      const bool there=Pathfinder::findAsOriginal(10,10,4,3,8,3,shut,route,40000,nullptr,&again);
+      out<<"ROUTE shut in: plain "<<plain<<" nearest "<<went<<isShort<<" to "<<last.first<<","<<last.second<<" from there "<<there<<"\n";
+      check("the original's route: no way there, as near as it can get when asked, none once that near (0x414eed)",
+            !plain&&went&&isShort&&last==std::make_pair(4,3)&&!there);
+    }
+    // In a tank, in depth too (0x41511e, 0x4973d9): a dive deeper than the
+    // way is long to and fro, one level a step; the swim over at its level
+    {
+      Pathfinder::Unit fish;
+      fish.entry=[](int,int){return 1;};fish.step=[](int,int,int,int){return true;};fish.path=[](int,int){return false;};
+      fish.swims=true;fish.fromLevel=13;fish.toLevel=4;
+      std::vector<int> levels;
+      Pathfinder::findAsOriginal(10,10,3,3,5,3,fish,route,4000,&levels);
+      bool ones=levels.size()==route.size()&&!levels.empty()&&levels.front()==13&&levels.back()==4;
+      for(size_t k=1;ones&&k<levels.size();k++)
+        ones=levels[k-1]-levels[k]>=0&&levels[k-1]-levels[k]<=1&&route[k]!=route[k-1];
+      auto swim=[&](float z,float &took) {
+        std::vector<std::pair<float,float>> way;
+        for(auto [tx,ty]:route)way.push_back({tx+0.5f,ty+0.5f});
+        float x=route[0].first+0.5f,y=route[0].second+0.5f,fx=0,fy=0;int last=-1;size_t at=0;
+        for(took=0;took<100&&at<way.size();took+=0.01f)
+          Pathfinder::walkTiles({x,y,fx,fy,last,at,&z,&levels},way,way.size(),0.01f,20,true);
+        return std::floor(x)==route.back().first&&std::floor(y)==route.back().second?z:-1.0f;
+      };
+      float dive=0,rise=0;
+      const size_t steps=route.size()-1;
+      const float down=swim(13.5f,dive);
+      fish.fromLevel=13;fish.toLevel=15;
+      Pathfinder::findAsOriginal(10,10,3,3,3,6,fish,route,4000,&levels);
+      const size_t risen=route.size()-1;
+      const float up=swim(13.4f,rise);
+      out<<"ROUTE dive "<<steps<<" steps to "<<down<<" in "<<dive<<", rise "<<risen<<" steps to "<<up<<" in "<<rise<<"\n";
+      check("a tank animal's route goes a level a step, to and fro when the dive's deeper than the way is long (0x41511e)",ones&&steps>=9&&steps<=10&&risen==3);
+      check("a swim's over at its goal's level, not only its tile: at the surface when it's sent there (0x497713)",
+            std::floor(down)==4&&up>=15.0f&&up<15.05f);
+    }
+    // An animal, a guest and a keeper on their way so
+    const bool smooth=Features::smoothRoutes;Features::smoothRoutes=false;
+    Animals::Member goer=actor;goer.id=900003;goer.x=28.5f;goer.y=32.5f;goer.stack.clear();goer.path.clear();goer.rampaging=false;goer.happiness=50;
+    a.list.push_back(goer);
+    Animals::Member &w=a.list.back();w.speed=1.0f;w.moveAnim="walk";
+    const bool routed=a.walkTo(w,31.5f,34.5f,map,f);
+    bool eight=true;
+    float px=w.x,py=w.y;
+    size_t tiles=w.path.size();
+    for(int k=0;k<4000&&w.pathAt<w.path.size();k++) {
+      Pathfinder::walkTiles({w.x,w.y,w.fx,w.fy,w.lastWay,w.pathAt},w.path,w.path.size(),0.005f,20,false);
+      const float dx=std::abs(w.x-px),dy=std::abs(w.y-py);
+      eight=eight&&(dx<0.0005f||dy<0.0005f||std::abs(dx-dy)<0.02f);
+      px=w.x;py=w.y;
+    }
+    out<<"WALK animal routed "<<routed<<" tiles "<<tiles<<" at "<<px<<","<<py<<"\n";
+    check("smooth walking off, an animal goes tile by tile in the 8 ways and stops in its goal's tile (0x439cee)",
+          routed&&w.byTiles&&tiles>=4&&eight&&std::floor(px)==31&&std::floor(py)==34);
+    Features::smoothRoutes=smooth;
+    a.clear();
+  }
   // A reachable target must survive while the animal is far away, then
   // become rubble after the approach, rather than being destroyed remotely.
   const bool targetAdded=objects.add("scenery/building/bgrstnd.ai",32.5f,34.5f,4);
   const int targetId=targetAdded?objects.last()->id:-1;
   actor.x=28.5f;actor.y=34.5f;actor.rampaging=true;actor.health=static_cast<float>(a.typeList[dino].maxHits);
   actor.happiness=-100;actor.pending=0;actor.energy=0;
-  actor.huntAnimal=actor.victim=-1;actor.stack={{"__rampage",0}};actor.stepping=false;
-  a.typeList[dino].sets[0]["__rampage"]={{"ftargetbuilding",{}},{"fplay",{"stand"}}};
+  actor.huntAnimal=actor.victim=-1;actor.stack={{"bhabitatrampage",0}};actor.stepping=false;
+  const auto keepRampage=a.typeList[dino].sets[0]["bhabitatrampage"];
+  a.typeList[dino].sets[0]["bhabitatrampage"]={{"ftargetbuilding",{}},{"fplay",{"stand"}}};
   a.list.push_back(actor);world.reindex();a.nextStep(a.list[0],map,f);
   check("rampaging dinosaur routes before damaging its target",targetAdded && objects.byId(targetId) && !a.list[0].path.empty());
   for(int k=0;k<1200 && objects.byId(targetId);++k)a.update(0.05f,k*0.05,map,f);
@@ -2492,7 +2698,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     // prairie dogs, isn't one)
     const bool burrowAdded=objects.add("scenery/building/burrow1.ai",30.5f,33.5f,0);
     const int burrowId=burrowAdded?objects.last()->id:-1;
-    actor.x=28.5f;actor.y=34.5f;actor.rampaging=true;actor.stack={{"__rampage",0}};actor.stepping=false;
+    actor.x=28.5f;actor.y=34.5f;actor.rampaging=true;actor.stack={{"bhabitatrampage",0}};actor.stepping=false;
     actor.path.clear();actor.pathAt=0;actor.rampageBuilding=-1;
     a.list.push_back(actor);world.reindex();a.nextStep(a.list[0],map,f);
     out<<"RAMPAGE TARGET "<<a.list[0].rampageBuilding<<" (inside "<<inId<<", outside "<<outId<<", burrow "<<burrowId<<")\n";
@@ -2502,7 +2708,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     if(objects.byId(inId))objects.remove(objects.indexOf(inId));
     if(objects.byId(outId))objects.remove(objects.indexOf(outId));
   }
-  a.typeList[dino].sets[0].erase("__rampage");a.clear();world.reindex();
+  a.typeList[dino].sets[0]["bhabitatrampage"]=keepRampage;a.clear();world.reindex();
   Animals::Member egg;egg.type=dino;egg.exhibit=land;egg.x=30.5f;egg.y=32.5f;
   a.becomeEgg(egg);egg.hatchIn=1;egg.health=0;a.eggTick(egg);
   check("unhealthy dinosaur egg waits to hatch",egg.egg && egg.stack.empty() && egg.hatchIn==1);
@@ -3043,11 +3249,11 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       const int places=g.placesToVisit(),leaveDone=g.typeList[guest.type].leaveDone;
       out<<"VISITS places to visit "<<places<<" (cLeaveChanceDone "<<leaveDone<<")\n";
       g.typeList[guest.type].leaveDone=100;
-      guest.visits.clear();guest.visitCount=places-1;guest.lastThought=0;
+      guest.visits.clear();guest.visitCount=places-1;guest.lastThought=0;guest.recheck=false;
       g.decide(guest);
       const bool stays=!guest.leaving&&guest.lastThought!=10238;
       guest.leaving=false;guest.state=Guests::State::Walking;guest.building=-1;guest.path.clear();
-      guest.visits={{1,1},{2,2}};guest.visitCount=places;guest.lastThought=0;
+      guest.visits={{1,1},{2,2}};guest.visitCount=places;guest.lastThought=0;guest.recheck=false;
       g.decide(guest);
       const bool leaves=guest.leaving&&guest.lastThought==10238&&guest.visits.empty()&&guest.visitCount==0;
       g.typeList[guest.type].leaveDone=leaveDone;
@@ -3058,8 +3264,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       // guestPickAttraction 0x4282e1 at 0x42c775: the roll less the
       // exhibits' count indexes the unvisited list), not the nearest - so
       // over many picks the far bounce house is taken as well as the near
-      // one, and a full one drawn is still walked to (room is looked at at
-      // the door, Task66 0x4a830c)
+      // one, and a full one drawn isn't set off to (no slot with room:
+      // 0x42c02b, measured 12-22; it draws again next update)
       std::vector<std::pair<int,int>> laid;
       // (a path along their north doors, the row above them)
       int row=1000;
@@ -3076,6 +3282,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       for(int k=0;k<80;++k) {
         guest.x=25.5f;guest.y=row+0.5f;guest.state=Guests::State::Walking;guest.leaving=false;guest.building=-1;
         guest.path.clear();guest.pathAt=0;guest.visits.clear();guest.visitCount=0;guest.target=-1;guest.gawkObject=-1;guest.need.clear();
+        guest.recheck=false; // (its needs looked at: free to choose)
         g.decide(guest);
         if(guest.need!="fun")continue;
         ++tries;
@@ -3084,8 +3291,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       out<<"FUNPICK near "<<nearPicks<<", far "<<farPicks<<" of "<<tries<<" fun picks (row "<<row<<")\n";
       check("the 'fun' building drawn is walked to, the far one as well as the near (0x4282e1 at 0x42c775)",
             nearPicks>0&&farPicks>0&&nearPicks+farPicks==tries);
-      // (both full: 99 users each would be turned away at the door, but the
-      // pick still sends the guest to the one drawn)
+      // (both full: it doesn't set off, and draws again)
       int fullPicks=0;
       {
         std::vector<Guests::Guest> extra;
@@ -3095,14 +3301,14 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         for(int k=0;k<20;++k) {
           auto &q=g.list.front();
           q.x=25.5f;q.y=row+0.5f;q.state=Guests::State::Walking;q.leaving=false;q.building=-1;
-          q.path.clear();q.pathAt=0;q.visits.clear();q.visitCount=0;q.target=-1;q.gawkObject=-1;q.need.clear();
+          q.path.clear();q.pathAt=0;q.visits.clear();q.visitCount=0;q.target=-1;q.gawkObject=-1;q.need.clear();q.recheck=false;
           g.decide(q);
           fullPicks+=q.need=="fun"&&(q.building==nearId||q.building==farId);
         }
         g.list.resize(1);g.list.front().type=typeWas;
       }
       out<<"FUNPICK full ones still walked to "<<fullPicks<<" of 20\n";
-      check("a full 'fun' building drawn is still walked to - room is looked at the door (0x4a830c)",fullPicks>0);
+      check("a full 'fun' building drawn isn't set off to (0x42c02b -> 0x42ac87)",fullPicks==0);
       // zoo.ini [AI] useAttractionAttractiveness set (#231; zoo.exe 0x42c775
       // -> 0x5cfc48: attractionHighestScore 0x60b086): the one scoring
       // highest, 100 - (1000 - squared distance, at most 990) / 10 - the far
@@ -3120,6 +3326,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         const bool tie=k>=40;
         guest.x=tie?35.5f:25.5f;guest.y=row+0.5f;guest.state=Guests::State::Walking;guest.leaving=false;guest.building=-1;
         guest.path.clear();guest.pathAt=0;guest.visits.clear();guest.visitCount=0;guest.target=-1;guest.gawkObject=-1;guest.need.clear();
+        guest.recheck=false; // (its needs looked at: free to choose)
         g.decide(guest);
         if(guest.need!="fun")continue;
         if(tie){++tieTries;tieFirst+=guest.building==nearId;}
@@ -3147,6 +3354,17 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         sg.attacked=false;sg.leaving=false;sg.state=Guests::State::Walking;sg.path.clear();sg.pathAt=0;
         check("a guest attacked by a predator leaves the zoo, running (0x422498, 0x4a6889)",
               leaves&&runs&&sg.lastThought!=10247);
+        // (afraid, off for the gate: 10247, running; calm at its
+        // cSawAnimalReset, it walks on - 0x4a68e9 by +0x33a)
+        sg.x=25.5f;sg.y=row+0.5f;sg.recheck=false;sg.sawEscape=true;sg.leaving=true;sg.lastThought=0;
+        g.decide(sg);
+        const bool afraidRuns=sg.lastThought==10247&&sg.anim=="run_terror"&&sg.speed==g.typeList[sg.type].runSpeed&&!sg.path.empty();
+        sg.sawResetCheck=0;sg.chaseCheck=1000;
+        g.tick(sg);
+        out<<"AFRAID leaving: runs "<<afraidRuns<<", then calm "<<!sg.sawEscape<<", anim "<<sg.anim<<", speed "<<sg.speed<<"\n";
+        check("leaving afraid it runs, and walks on once calm (0x4a6889 by +0x33a; measured: Lab Play original 12-22)",
+              afraidRuns&&!sg.sawEscape&&sg.state==Guests::State::Leaving&&!sg.path.empty()&&sg.anim=="walk"&&sg.speed<0.3f);
+        sg.sawEscape=false;sg.leaving=false;sg.state=Guests::State::Walking;sg.path.clear();sg.pathAt=0;
       }
       for(auto [x,y]:laid)map.setPath(x,y,"");
     }
@@ -3231,7 +3449,21 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       }
       Features::staffPaths=was;
       out<<"STAFFCOST found "<<found<<", tiles "<<tiles<<", all on the path "<<allPath<<"\n";
-      check("with staff paths off a keeper still takes the path round a bend, costing 1 against 2 (0x423b28)",found&&allPath&&tiles>=14);
+      if(!allPath)if(const Staff::Member *m=st.member(k)) {
+        out<<"STAFFCOST route";
+        for(const auto &t:m->routeTiles)out<<" "<<t.first<<","<<t.second<<(map.isPath(t.first,t.second)?"p":"");
+        out<<" at "<<m->x<<","<<m->y<<" facing "<<m->fx<<","<<m->fy<<"\n";
+      }
+      // (smooth walking off, the original's own route finder cuts across where that's cheaper - a step
+      // is its way out, 1, and the tile's 1 or 2, 1.41 as long on a slant: never dearer than the path's 28)
+      double price=0;
+      if(const Staff::Member *m=st.member(k))for(size_t i=1;i<m->routeTiles.size();++i) {
+        const auto &was=m->routeTiles[i-1],&now=m->routeTiles[i];
+        price+=(map.isPath(now.first,now.second)?2:3)*(was.first!=now.first&&was.second!=now.second?1.41421356:1.0);
+      }
+      out<<"STAFFCOST price "<<price<<"\n";
+      check("with staff paths off a keeper still takes the path round a bend, costing 1 against 2 (0x423b28)",
+            found&&(Features::smoothRoutes?allPath&&tiles>=14:price>0&&price<=28.001));
       for(auto [x,y]:laid)map.setPath(x,y,"");
       world.reindex();
     }
@@ -3345,12 +3577,110 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     }
     g.clear();
   }
+  // Which of two stands a guest picks (findNearestOfKindB 0x4290f3): the
+  // nearer by whole tiles; as near, one at random; one asking cItemExpensive
+  // times its default counts as that many times as far, one at cItemCheap of
+  // it as that much nearer
+  {
+    g.clear();g.setEntrance(25,26);g.admit(0);
+    const size_t n0=objects.objects().size();
+    std::vector<std::pair<int,int>> laid;
+    // (two stands ten tiles apart, open ground before them)
+    int at=0;
+    for(int row=28;row<60&&!at;++row)for(int col=28;col<60&&!at;++col) {
+      bool open=true;
+      for(int y=row-1;y<=row+3;++y)for(int x=col-2;x<=col+13;++x)open=open&&!map.isPath(x,y)&&world.canLayPath(x,y);
+      if(!open)continue;
+      if(objects.add("scenery/building/bgrstnd.ai",col+0.5f,row+0.5f,4)&&objects.add("scenery/building/bgrstnd.ai",col+10.5f,row+0.5f,4)&&
+         objects.objects().size()==n0+2)at=col;
+      else while(objects.objects().size()>n0)objects.remove(static_cast<int>(objects.objects().size())-1);
+    }
+    check("room for two stands on the test map",at>0);
+    if(!g.list.empty()&&at) {
+      world.reindex();
+      int lo=1000,hi=0;
+      for(size_t k=n0;k<n0+2;++k)for(auto [x,y]:g.doorTiles(objects.objects()[k])){lo=std::min(lo,y);hi=std::max(hi,y);}
+      for(int y=lo;y<=hi+1;++y)for(int x=at-2;x<=at+13;++x)if(!map.isPath(x,y)&&world.canLayPath(x,y)){map.setPath(x,y,"path");laid.push_back({x,y});}
+      world.reindex();
+      auto &guest=g.list.front();
+      const Guests::BuildingInfo &bi=g.infoOf(PlacedObjects::fileOf(objects.objects()[n0]));
+      const auto &e=Original::economy();
+      // (how often the first is picked, of a hundred, the guest at x)
+      auto picks=[&](float x,float first,float second) {
+        objects.all()[n0].price=bi.price*first;objects.all()[n0+1].price=bi.price*second;
+        int n=0,none=0;
+        for(int k=0;k<100;++k) {
+          guest.x=x;guest.y=hi+1.5f;guest.state=Guests::State::Walking;guest.building=-1;guest.path.clear();guest.pathAt=0;
+          if(!g.seekBuilding(guest,"food",1000))none++;
+          else n+=guest.building==static_cast<int>(n0);
+        }
+        return none?-none:n;
+      };
+      for(size_t k=n0;k<n0+2;++k) {
+        const auto &o=objects.objects()[k];
+        out<<"NEARSTAND stand at "<<o.x<<","<<o.y<<" sells food "<<bi.satisfies.count("food")<<" room "<<g.roomFor(guest,o,bi)<<" doors";
+        for(auto [x,y]:g.doorTiles(o))out<<" "<<x<<","<<y<<(g.walkable(x,y)?" open":" shut")<<(world.canLayPath(x,y)?"":" no path fits");
+        out<<"\n";
+      }
+      const int alike=picks(at+5.1f,1,1),near=picks(at+4.9f,1,1),dear=picks(at+4.5f,e.itemExpensive,1),cheap=picks(at+6.5f,e.itemCheap,1);
+      out<<"NEARSTAND the first of two picked: as near "<<alike<<", nearer "<<near<<", nearer but dear "<<dear<<", further but cheap "
+         <<cheap<<" of 100 (cItemCheap "<<e.itemCheap<<", cItemExpensive "<<e.itemExpensive<<")\n";
+      check("of two stands as many whole tiles away one at random, else the nearer (0x4290f3)",alike>25&&alike<75&&near==100);
+      check("a dear stand counts as further, a cheap one as nearer (0x429406)",dear==0&&cheap==100);
+      guest.building=-1;guest.path.clear();
+    }
+    for(auto [x,y]:laid)map.setPath(x,y,"");
+    while(objects.objects().size()>n0)objects.remove(static_cast<int>(objects.objects().size())-1);
+    world.reindex();
+    g.clear();
+  }
+  // A walk about's end (Task1::tick -> walkDone 0x4225b5: +0x33e): it stands
+  // till its needs check, a souvenir looked at there and then, not at the next
+  // cBuySouvenirCheck - and only then goes on
+  st.clear();g.clear();
+  {
+    std::vector<std::pair<int,int>> laid;
+    for(int x=30;x<=50;++x)if(!map.isPath(x,30)){map.setPath(x,30,"path");laid.push_back({x,30});}
+    world.reindex();g.setEntrance(25,26);g.admit(0);
+    auto &guest=g.list.front();auto &t=g.typeList[guest.type];
+    const auto was=t.souvenirHigh;t.souvenirHigh=100;
+    guest.x=40.5f;guest.y=30.5f;guest.state=Guests::State::Walking;guest.leaving=false;guest.souvenir=false;guest.wantsSouvenir=false;
+    guest.happiness=100;guest.hunger=guest.thirst=guest.bathroom=guest.tired=0;guest.building=-1;guest.recheck=false;
+    guest.souvenirCheck=guest.hungerCheck=guest.leaveCheck=guest.trashCheck=1000;guest.tickMs=0;
+    guest.path={{40.7f,30.5f}};guest.pathAt=0;guest.animTime=0;guest.playFor=600;
+    float arrived=-1,looked=-1,on=-1;bool stood=true;
+    const long walkedOn=g.doneWalkedOn;
+    const auto fresh=guest;
+    for(int i=1,again=0;i<=60&&on<0;++i) {
+      // (one of the 1 in 15 an update that walk on, their needs not looked at - 0x43b2dc: from the start)
+      if(g.doneWalkedOn!=walkedOn+again&&!g.list.empty()) {
+        if(++again>20)break;
+        g.list.front()=fresh;arrived=looked=on=-1;stood=true;i=1;
+      }
+      g.update(0.05f,0,1000);
+      if(g.list.empty())break;
+      auto &q=g.list.front();const float now=i*0.05f;
+      if(arrived<0){if(q.path.empty())arrived=now;continue;}
+      if(looked<0){if(q.wantsSouvenir)looked=now;else stood=stood&&q.path.empty()&&q.building<0&&q.target<0&&q.gawkObject<0;}
+      if(looked>=0&&(!q.path.empty()||q.anim!="stand"||q.state!=Guests::State::Walking))on=now;
+    }
+    t.souvenirHigh=was;
+    if(looked<0&&!g.list.empty()) {
+      const auto &q=g.list.front();
+      out<<"WALK end now: anim "<<q.anim<<" state "<<static_cast<int>(q.state)<<" path "<<q.path.size()<<" need '"<<q.need<<"' want '"<<q.want
+         <<"' building "<<q.building<<" target "<<q.target<<" gawk "<<q.gawkObject<<" recheck "<<q.recheck<<" eat "<<q.eatStep<<" thought "<<q.lastThought<<"\n";
+    }
+    out<<"WALK end: arrived "<<arrived<<" s, a souvenir looked at "<<looked<<", on to the next "<<on<<", stood till then "<<stood<<"\n";
+    check("a walk about's end: it stands till its needs check, a souvenir looked at then, and only then goes on (0x4225b5, 0x43ab00; measured: Lab Play original 12-22)",
+          arrived>=0&&looked>arrived&&looked-arrived<=1.05f&&stood&&on>=looked&&on-looked<=0.15f);
+    for(auto [x,y]:laid)map.setPath(x,y,"");
+  }
   // A bench (#205; zoo.exe Task68 0x42cd39 -> 0x5ad535): no cHideUser, no
   // cUserStaysOutside - the guest takes the free slot whose entrance is
   // nearest (0x42c02b), sits at its slotpos facing the bench's turn plus the
   // slot's facing (0x42ce0a, 0x5ad288), and plays b<name><goal><slot>:
   // fPlay(benchenergy<slot>), fPlayTime(it, 30) - whole plays to 30 s -
-  // fPlay(idle), then out
+  // fPlay(idle), out as that starts
   st.clear();g.clear();
   {
     const size_t n0=objects.objects().size();
@@ -3378,11 +3708,15 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         guest.dTired=0;guest.lastThought=0;
         const int visitors0=bench.visitorsNow;
         g.useBuilding(guest);
-        // (#224: taken in as its user only at the set's fEnterBuilding, after
-        // the first play - buildingAddUser 0x42ce0a: its visitors counted;
+        // (#224: taken in as its user at the set's fEnterBuilding -
+        // buildingAddUser 0x42ce0a: its visitors counted - which runs as the
+        // first play starts, its line done then (0x440b92; measured, the
+        // Lab's Play original 12-22: a bounce house's and a swing's user
+        // counted 0.11-0.14 s after the guest is on it, of 5.2 and 12.6);
         // what the bench does for it, cEnergyChange, only as it gets up -
         // guestBuy 0x42d858 -> 0x42dd23)
-        const bool notYet=objects.objects()[n0].visitorsNow==visitors0&&guest.dTired==0.0f;
+        const bool takenIn=objects.objects()[n0].visitorsNow==visitors0+1&&guest.dTired==0.0f&&
+                           (bi.usedThought==0||guest.lastThought==bi.usedThought);
         float sx,sy;Guests::buildingPoint(bench,s.sx,s.sy,sx,sy);
         const std::string anim="benchenergy"+std::to_string(slot);
         const float ang=((bench.facing+s.facing)&7)*3.14159265f/4.0f;
@@ -3392,21 +3726,17 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         check("it sits at its slot's spot, facing the bench's way, playing "+anim+" (0x42ce0a, 0x5ad288)",sat&&t.anims.count(anim));
         guest.animTime=guest.playFor;g.update(0.0f,0,1000);
         const bool sitting=guest.state==Guests::State::Using&&guest.anim==anim&&guest.sitStep==2&&guest.playFor>=30.0f-1e-3f;
-        const bool takenIn=objects.objects()[n0].visitorsNow==visitors0+1&&guest.dTired==0.0f&&
-                           (bi.usedThought==0||guest.lastThought==bi.usedThought);
         const float sitFor=guest.playFor;
-        guest.animTime=guest.playFor;g.update(0.0f,0,1000);
-        const bool idle=guest.state==Guests::State::Using&&guest.anim=="idle"&&guest.sitStep==3;
         const float tired0=guest.tired;
         guest.animTime=guest.playFor;g.update(0.0f,0,1000);
         const bool rested=guest.dTired==bi.energy-tired0;
-        out<<"BENCH sat "<<sat<<", sitting "<<sitFor<<" s, idle "<<idle<<", then state "<<static_cast<int>(guest.state)<<"\n";
-        out<<"BENCH visitors at sit-down "<<notYet<<", taken in after the first play "<<takenIn<<", cEnergyChange "<<bi.energy
+        out<<"BENCH sat "<<sat<<", sitting "<<sitFor<<" s, then state "<<static_cast<int>(guest.state)<<"\n";
+        out<<"BENCH taken in as it sits down "<<takenIn<<", cEnergyChange "<<bi.energy
            <<", dTired out "<<guest.dTired<<"\n";
         check("then it sits on for whole plays to 30 s or more (fPlayTime(..., 30), 0x424ee7)",sitting);
-        check("then fPlay(idle), then up and out (fExitBuilding)",idle&&guest.state!=Guests::State::Using&&guest.sitStep<0);
-        check("#224: taken in at fEnterBuilding, after the first play - counted, cUsedThought - not as it sits down (0x42ce0a)",
-              notYet&&takenIn);
+        check("then up and out as its last fPlay(idle) starts (fExitBuilding, 0x440b92)",guest.state!=Guests::State::Using&&guest.sitStep<0);
+        check("#224: taken in at fEnterBuilding, as the first play starts - counted, cUsedThought (0x42ce0a, 0x440b92)",
+              takenIn);
         check("#224: cEnergyChange only as it gets up (guestBuy 0x42d858 -> 0x42dd23)",takenIn&&rested);
         // Food in hand, the goal "eat": the food eaten at fEnterBuilding
         // (0x42ce0a -> 0x42d1e2 -> 0x42d74e -> guestConsumeItem 0x42d380)
@@ -3417,13 +3747,11 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
           guest.state=Guests::State::Walking;guest.building=at;guest.slot=slot;guest.need="eat";guest.sitStep=-1;
           guest.x=ex;guest.y=ey;guest.ride=0;guest.inventory[0]=food->itemId;guest.lastThought=0;guest.dHunger=0;
           g.useBuilding(guest);
-          const bool heldAtSit=guest.anim==eatAnim&&guest.sitStep==0&&guest.inventory[0]==food->itemId&&guest.dHunger==0.0f;
-          guest.animTime=guest.playFor;g.update(0.0f,0,1000);
-          const bool eaten=guest.sitStep==2&&guest.inventory[0]==0&&guest.dHunger==food->itemHunger&&
+          const bool eaten=guest.anim==eatAnim&&guest.sitStep==0&&guest.inventory[0]==0&&guest.dHunger==food->itemHunger&&
                            (food->consumedThought==0||guest.lastThought==food->consumedThought);
-          out<<"BENCH eat: "<<food->item<<" held at sit-down "<<heldAtSit<<", eaten after the first play "<<eaten
+          out<<"BENCH eat: "<<food->item<<" eaten as it sits down "<<eaten
              <<" (hand "<<guest.inventory[0]<<", dHunger "<<guest.dHunger<<", thought "<<guest.lastThought<<")\n";
-          check("#224: the held food eaten at fEnterBuilding, after the first play (0x42ce0a -> 0x42d74e)",heldAtSit&&eaten);
+          check("#224: the held food eaten at fEnterBuilding, as the first play starts (0x42ce0a -> 0x42d74e)",eaten);
           guest.state=Guests::State::Walking;guest.building=-1;guest.need.clear();guest.sitStep=-1;
         } else {
           check("#224: a food and the bencheat set to test with",false);
@@ -3446,14 +3774,14 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
   {
     struct Case { const char *file, *kind; std::vector<std::string> plays; int enterAfter; std::string reversed; };
     const Case cases[]={
-      {"scenery/building/swing.ai","boy",{"swing","swing","idle"},1,"swing"},
-      {"scenery/building/dslide.ai","girl",{"dslide","idle"},1,""},
-      {"scenery/building/bounce.ai","boy",{"bounce","idle"},1,""},
-      {"scenery/building/aqbounce.ai","girl",{"aqbounce","idle"},1,""},
-      {"scenery/building/ringtoss.ai","girl",{"ringwin","ringtoss","idle"},0,""},
-      {"scenery/building/ringtoss.ai","boy",{"ringtoss","ringwin","idle"},0,""},
-      {"scenery/building/dinoputt.ai","man",{"puttentr","puttwin","puttlose","puttexit","idle"},1,""},
-      {"scenery/building/dinoputt.ai","woman",{"puttentr","puttlose","puttwin","puttexit","idle"},1,""},
+      {"scenery/building/swing.ai","boy",{"swing","swing"},0,"swing"},
+      {"scenery/building/dslide.ai","girl",{"dslide"},0,""},
+      {"scenery/building/bounce.ai","boy",{"bounce"},0,""},
+      {"scenery/building/aqbounce.ai","girl",{"aqbounce"},0,""},
+      {"scenery/building/ringtoss.ai","girl",{"ringwin","ringtoss"},0,""},
+      {"scenery/building/ringtoss.ai","boy",{"ringtoss","ringwin"},0,""},
+      {"scenery/building/dinoputt.ai","man",{"puttentr","puttwin","puttlose","puttexit"},0,""},
+      {"scenery/building/dinoputt.ai","woman",{"puttentr","puttlose","puttwin","puttexit"},0,""},
     };
     int ran=0,ok=0;
     for(const Case &c:cases) {
@@ -3533,6 +3861,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
   check("food stand definition available",shop && g.infoOf(PlacedObjects::fileOf(*shop)).satisfies.count("food"));
   if(shop && g.infoOf(PlacedObjects::fileOf(*shop)).satisfies.count("food")) {
     world.reindex();g.setEntrance(25,26);g.admit(0);auto &guest=g.list.front();
+    // (a boy: the bounce house and the snack stand below take only children, their [slot]s' ids)
+    for(size_t i=0;i<g.typeList.size();++i)if(g.typeList[i].key=="boy")guest.type=static_cast<int>(i);
     guest.state=Guests::State::Walking;guest.hunger=90;guest.thirst=guest.tired=guest.bathroom=0;
     guest.guide=123;
     const bool found=g.seekBuilding(guest,"food",1000);
@@ -3572,13 +3902,29 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         const Guests::BuildingInfo &bi=g.infoOf(PlacedObjects::fileOf(stand));
         const float was=stand.price;
         auto reset=[&](int b,const char *need){q.state=Guests::State::Walking;q.building=b;q.need=need;q.ride=0;
+          q.slot=-1;q.recheck=false;q.goingIn=false; // (sent in without seekBuilding, which sets its slot)
           q.dHappy=0;q.lastThought=0;q.thoughtArg.clear();q.hidden=false;};
-        const double before=stand.income;
-        stand.price=bi.price*Original::economy().itemExpensive;reset(at,"food");
+        // (a 'fun' building's price judged at the door - 0x4373eb asks for
+        // 'fun' or 'showtrick' - a stand's inside, 0x42d1e2)
+        bool turned=false,doorVisit=false;
+        const size_t rides=objects.objects().size();
+        if(objects.add("scenery/building/carousal.ai",30.5f,30.5f,4)&&objects.objects().size()>rides) {
+          const int c=static_cast<int>(rides);
+          const Guests::BuildingInfo &cb=g.infoOf(PlacedObjects::fileOf(objects.all()[rides]));
+          objects.all()[rides].price=cb.price*Original::economy().itemExpensive;reset(c,"fun");
+          g.useBuilding(q);
+          turned=cb.commerce&&q.state!=Guests::State::Using&&q.building<0&&q.lastThought==10073&&
+                 q.dHappy==static_cast<float>(t.priceAngry)&&objects.all()[rides].income==0;
+          doorVisit=!q.visits.empty()&&q.visits.back()==std::make_pair(int(std::floor(objects.all()[rides].x)),int(std::floor(objects.all()[rides].y)));
+          objects.remove(c);
+        }
+        for(auto &h:q.inventory)h=0;
+        objects.all()[static_cast<size_t>(at)].price=bi.price*Original::economy().itemExpensive;reset(at,"food");
         g.useBuilding(q);
-        const bool turned=q.state!=Guests::State::Using&&q.building<0&&q.lastThought==10073&&
-                          q.dHappy==static_cast<float>(t.priceAngry)&&objects.all()[static_cast<size_t>(at)].income==before;
-        const bool doorVisit=!q.visits.empty()&&q.visits.back()==std::make_pair(int(std::floor(stand.x)),int(std::floor(stand.y)));
+        const bool dearInside=q.state==Guests::State::Using&&q.lastThought==10073&&q.inventory[0]==0;
+        q.animTime=q.playFor;g.update(0.0f,0,1000);
+        q.eatStep=-1;q.path.clear();q.pathAt=0;
+        const double before=objects.all()[static_cast<size_t>(at)].income;
         objects.all()[static_cast<size_t>(at)].price=bi.price;reset(at,"food");
         g.useBuilding(q);
         const bool inside=q.state==Guests::State::Using;
@@ -3587,8 +3933,9 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         objects.all()[static_cast<size_t>(at)].price=was;
         out<<"PRICE door: turned away "<<turned<<" (thought "<<q.lastThought<<"), at its default in "<<inside
            <<", paid "<<paid<<" of "<<bi.price*bi.priceFactor<<" (cCommerce "<<bi.commerce<<")\n";
-        check("a shop at cItemExpensive x its price or more turns guests away at the door, unpaid (0x42c8af)",turned&&bi.commerce);
-        check("turned away at the door, the shop goes onto its visited list (0x42c8af -> 0x4a840e)",turned&&doorVisit);
+        check("a paid ride at cItemExpensive x its price or more turns guests away at the door, unpaid (0x42c8af)",turned);
+        check("turned away at the door, the ride goes onto its visited list (0x42c8af -> 0x4a840e)",turned&&doorVisit);
+        check("a stand as dear is gone into, its price judged there: 10073 and nothing bought (0x42d1e2)",dearInside);
         check("at its price a guest goes in and pays price x cPriceFactor coming out (guestBuy 0x42d858)",
               inside&&std::abs(paid-bi.price*bi.priceFactor)<1e-3);
         const size_t n=objects.objects().size();
@@ -4073,6 +4420,24 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
               sf && pf && sf->terrainType==17 && pf->terrainType==2);
         check("#251: an exhibit tank starts with walls 5 high, sunk 4 (initialHeight, initialSink)",
               p && p->tank && !p->show && p->wallSub==5 && p->floorHeight==std::clamp(plainGround-4,-12,12));
+        // Its walls are in its own tiles, sunk with it (measured 12-22, the
+        // original's "Turtle Tank"): from a path along any side guests see
+        // over them into the water
+        {
+          ViewingAreas &va=world.getStaff().viewingAreas();
+          const std::array<std::pair<int,int>,4> from{{{tx+7,ty-1},{tx+10,ty+1},{tx+7,ty+4},{tx+5,ty+1}}};
+          std::array<size_t,4> seen{};
+          for(size_t k=0;k<4;++k) {
+            const auto [px,py]=from[k];
+            map.setPath(px,py,"path");va.refresh(map,f);
+            for(int i:va.of(plain))for(const auto &v:va.areas()[static_cast<size_t>(i)].viewing)
+              if(v==std::make_pair(px,py))seen[k]=va.areas()[static_cast<size_t>(i)].seen.size();
+            map.setPath(px,py,"");va.refresh(map,f);
+          }
+          out<<"TANKSIGHT seen from the north "<<seen[0]<<", east "<<seen[1]<<", south "<<seen[2]<<", west "<<seen[3]<<"\n";
+          check("guests see into a sunken tank from every side (0x4f2fa0: its walls count from its floor)",
+                seen[0]>0&&seen[1]>0&&seen[2]>0&&seen[3]>0);
+        }
         // #289, zoo.exe fenceEdgeAllowed 0x4e027a: on a tank's own tiles only
         // a tank wall (+0x193) of the tank's kind (+0x6f against habitat +4)
         // - measured 2026-11-18: an exhibit tank's inner edge takes exhibit
@@ -5071,12 +5436,34 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
            <<" path "<<(m?m->path.size():0)<<" at "<<(m?m->y:0)<<"\n";
         check("maintenance: litter swept before it gets there - the job ends on the way, not at the empty tile (0x52cef4)",
               took&&going&&m&&m->job==Staff::Job::None&&m->path.empty()&&m->y<35);
+        // A job is over as its set's last play begins, that play still seen to its end if it then stands or strolls
+        // (each job's checkArrived: 0x52d018 sweeping; read live 2026-12-23)
+        m=st.member(w);
+        if(m) {
+          const int near=items.add(ZooItems::Kind::Litter,-1,22.5f,34.5f);
+          m->job=Staff::Job::None;m->path.clear();m->pathAt=0;m->x=22.5f;m->y=32.5f;m->invalid.clear();
+          m->anim="idle";m->playsLeft=0;m->idleLeft=0;m->lastPlay=0;
+          world.reindex();
+          const bool tookIt=st.findWork(*m,map,f);
+          float began=-1,over=-1,t=0;int plays=0;
+          for(;t<20&&over<0;t+=0.05f) {
+            st.update(0.05f,map,f);m=st.member(w);if(!m)break;
+            if(began<0&&m->playsLeft>0){began=t;plays=m->playsLeft;}
+            else if(began>=0&&m->playsLeft==0)over=t;
+          }
+          const float left=m?m->lastPlay:0,took2=over-began;
+          out<<"STAFF sweep: took it "<<tookIt<<" plays "<<plays<<", over after "<<took2<<" s, last play "<<left<<" s to go, swept "
+             <<(items.item(near)==nullptr)<<"\n";
+          check("maintenance: the sweeping is over as its last play begins (0x52d018)",
+                tookIt&&plays==2&&left>0&&std::abs(took2-left)<0.35f&&!items.item(near)&&m->job==Staff::Job::None);
+          items.remove(near);
+        }
         // (dung on the grounds the same: keeperDoneZoodoo 0x4a25df)
         m=st.member(w);
         if(m) {
           const int pile=items.add(ZooItems::Kind::Dung,-1,22.5f,38.5f);
           m->job=Staff::Job::None;m->path.clear();m->pathAt=0;m->x=22.5f;m->y=32.5f;m->invalid.clear();
-          m->anim="idle";m->playsLeft=0;m->idleLeft=0;
+          m->anim="idle";m->playsLeft=0;m->idleLeft=0;m->lastPlay=0;
           world.reindex();
           const bool tookDung=st.findWork(*m,map,f);
           st.update(0.1f,map,f);m=st.member(w);
@@ -5622,13 +6009,14 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       out<<"STAFF keeper gate "<<ox<<","<<oy<<" rocks "<<cans.size()<<" blocked "<<world.getIndex().blocked(ox-1,oy)
          <<" went "<<went<<" job "<<(km?static_cast<int>(km->job):-1)<<" says "<<(told.empty()?"(nothing)":told[0].text)<<"\n";
       check("a keeper with no way to its exhibit's gate: \""+name+" is having trouble getting to Parity paddock.\" (11004), "
-            "the look over (0x4e85e8)",
-            ox>=0&&says==0&&!went&&km&&km->job==Staff::Job::None&&told.size()==1&&told[0].kind==2&&
+            "and off as near to it as it can get (0x58bf5e)",
+            ox>=0&&says==0&&went&&km&&km->job==Staff::Job::Visit&&km->access<0&&!km->path.empty()&&told.size()==1&&told[0].kind==2&&
             want.find("%s")!=std::string::npos&&told[0].text.find(name)!=std::string::npos&&
             told[0].text.find("Parity paddock")!=std::string::npos);
       can(ox,oy);
       world.reindex();
       km=st.member(k);
+      if(km){km->job=Staff::Job::None;km->visit=-1;km->phase=0;km->path.clear();km->pathAt=0;}
       const bool went2=km&&st.findWork(*km,map,f);
       const auto told2=st.takeNotices();
       // ... and something on every tile round its fence: "The entrance to %s
@@ -5730,9 +6118,115 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       reset(true);g.tick(guest);
       check("hungry and just done with something: off to food now, countdown held",guest.building>=0&&
             guest.need=="food"&&guest.hungerCheck==25&&!guest.recheck);
+      // (in the middle of a stroll: its goal noted, it walks on; there, the
+      // goal cleared, looked at afresh and off - chooseTask 0x43a6e4)
+      {
+        reset(false);guest.hungerCheck=0;guest.speed=1.0f;guest.anim="walk";
+        guest.path.assign(1,{guest.x+0.3f,guest.y});guest.pathAt=0;
+        g.tick(guest);
+        const bool walksOn=guest.want=="food"&&guest.wantAt>=0&&guest.building<0&&guest.need.empty()&&guest.path.size()==1;
+        const bool said=guest.lastThought==10079;
+        const float waited=guest.hunger+guest.dHunger;guest.hungerCheck=0;g.tick(guest);
+        const bool noMore=guest.hunger+guest.dHunger==waited; // (a tick adds what was to come to its hunger)
+        guest.tickMs=0;for(int k=0;k<40&&!guest.path.empty();++k){guest.tickMs=0;g.update(0.05f,0,1000);}
+        const bool cleared=guest.want.empty()&&guest.building<0&&guest.recheck;
+        guest.hungerCheck=25;g.tick(guest);
+        out<<"MID-STROLL hungry: walks on "<<walksOn<<", said "<<said<<", no more hunger added "<<noMore<<", goal cleared at its end "<<cleared
+           <<", then off to "<<guest.need<<"\n";
+        check("hungry in mid-stroll: it walks on, and goes to eat from the walk's end (0x43a6e4; measured: Lab Play original 12-22)",
+              walksOn&&said&&noMore&&cleared&&guest.building>=0&&guest.need=="food");
+        reset(false);
+      }
       objects.remove(static_cast<int>(objects.objects().size())-1);world.reindex();
     }
     check("food stand for the recheck fixture",shopAdded);
+    // Rubbish dropped (guestDropLitter 0x52da40): one pile to a quarter of a
+    // tile (0x4f402a); a second there stays in the guest's hand (+0x33d)
+    {
+      auto &items=world.getItems();
+      auto &guest=g.list.front();
+      const size_t before=items.ofKind(ZooItems::Kind::Litter).size();
+      guest.state=Guests::State::Walking;guest.x=26.2f;guest.y=27.2f;guest.trash=true;
+      const bool first=g.dropLitter(guest);
+      guest.trash=true;
+      const bool second=g.dropLitter(guest),kept=guest.trash&&guest.litterKept;
+      guest.x=26.7f;
+      const bool beside=g.dropLitter(guest);
+      check("litter: one pile to a quarter of a tile, the next guest there keeps its rubbish, the quarter beside takes it",
+            first&&!second&&kept&&beside&&!guest.trash&&!guest.litterKept&&
+            items.ofKind(ZooItems::Kind::Litter).size()==before+2);
+      for(int id:items.ofKind(ZooItems::Kind::Litter))items.remove(id);
+    }
+    // A bin outside the zoo: none of its exits on zoo land,
+    // no room there (0x42aad5) - neither the nearest nor the one at random
+    // (0x5a033a) is it, and the rubbish is dropped where the guest stands
+    {
+      auto &guest=g.list.front();
+      int bx=-1,by=-1;
+      for(int y=2;y<map.getHeight()-2&&bx<0;++y)for(int x=2;x<map.getWidth()-2&&bx<0;++x)
+        if(!f.insideZoo(x,y)&&!f.insideZoo(x+1,y)&&!f.insideZoo(x-1,y)&&!f.insideZoo(x,y+1)&&
+           !f.insideZoo(x,y-1))bx=x,by=y;
+      if(bx>=0&&objects.add("scenery/other/trshcan.ai",bx+0.5f,by+0.5f,4)) {
+        world.reindex();
+        const int bin=static_cast<int>(objects.objects().size())-1;
+        const bool room=g.hasRoom(guest,bin);
+        objects.remove(bin);world.reindex();
+        check("a bin outside the zoo has no room for a guest's rubbish",!room);
+      } else check("a bin outside the zoo for the fixture",false);
+    }
+    // A swing drawn (guestGoToBuilding 0x43b2f6 -> buildingSlotHasRoom
+    // 0x42ac87): room looked at before setting off - its slots are for boys
+    // and girls; a child finding it full at the end is turned away, its visit
+    // counted at the entrance only (0x5ad86f, 0x4a830c)
+    if(objects.add("scenery/building/swing.ai",24.5f,25.5f,4)) {
+      world.reindex();
+      const size_t listWas=g.list.size();
+      if(listWas<2)g.admit(0); // (two children for it, below)
+      const int swing=static_cast<int>(objects.objects().size())-1;
+      auto &guest=g.list.front();
+      const int was=guest.type;
+      auto as=[&](const char *key){for(size_t k=0;k<g.typeList.size();++k)if(g.typeList[k].key==key)guest.type=static_cast<int>(k);
+        return g.hasRoom(guest,swing);};
+      const bool man=as("man"),woman=as("woman"),boy=as("boy"),girl=as("girl");
+      check("the swing has room for a boy or girl, none for a man or woman",boy&&girl&&!man&&!woman);
+      auto refuse=[&](bool atEntrance){guest.building=swing;guest.need="fun";guest.recheck=false;guest.lastThought=0;
+        const size_t seen=guest.visits.size();g.turnedAway(guest,atEntrance);
+        return std::pair<bool,int>{guest.lastThought==10243&&guest.building<0&&guest.recheck,static_cast<int>(guest.visits.size()-seen)};};
+      guest.visits.clear();
+      const auto shortOf=refuse(false),atDoor=refuse(true);
+      check("full a tile short of it: too crowded, no visit; full at its entrance: too crowded and a visit",
+            shortOf.first&&shortOf.second==0&&atDoor.first&&atDoor.second==1);
+      // Two children off to the one swing: its slot is taken only by the one
+      // on it (0x42ac87), and the second is turned away, not let on without
+      // a slot; the play lasts its set (bswingfun0: two swings of 6.25 s)
+      if(g.list.size()>=2) {
+        auto &other=g.list.back();const int otherWas=other.type;
+        const auto kept=std::make_tuple(other.state,other.building,other.slot,other.need,other.x,other.y);
+        as("girl");other.type=guest.type;as("boy");
+        const bool both=g.slotFree(guest,swing,0)&&g.slotFree(other,swing,0);
+        other.state=Guests::State::Using;other.building=swing;other.slot=0;other.sitStep=-1;
+        const bool busy=!g.slotFree(guest,swing,0)&&!g.hasRoom(guest,swing)&&!g.seekBuilding(guest,"fun",1000,false,swing);
+        std::tie(other.state,other.building,other.slot,other.need,other.x,other.y)=kept;other.type=otherWas;
+        guest.state=Guests::State::Walking;guest.building=swing;guest.slot=0;guest.need="fun";guest.ride=0;
+        guest.x=24.98f;guest.y=26.19f;guest.goingIn=false;
+        const bool in=g.walkIn(guest)&&guest.goingIn&&guest.path.size()==1;
+        const float ex=in?guest.path[0].first:0,ey=in?guest.path[0].second:0;
+        const float walk=in?std::hypot(ex-guest.x,ey-guest.y)/guest.speed:0;
+        check("a swing's slot is free while others only walk to it, taken by the one on it - none sets off then",both&&busy);
+        check("into the swing from the path beside it: onto its tile at the original's pace",in&&
+              std::fabs(ex-24.3125f)<0.01f&&std::fabs(ey-25.984f)<0.01f&&walk>1.0f&&walk<4.0f);
+        guest.path.clear();guest.pathAt=0;
+        g.useBuilding(guest);
+        float stay=0;int lines=0;
+        while(guest.state==Guests::State::Using&&guest.sitStep>=0&&lines++<12){stay+=guest.playFor;guest.sitStep++;if(!g.buildingSetLine(guest))break;}
+        check("a swing's play lasts its two plays, 12.6 s, no idle after (0x440b92; measured: Lab Play original 12-22)",stay>=12.4f&&stay<=12.8f);
+        guest.state=Guests::State::Walking;guest.building=-1;guest.slot=guest.sitStep=-1;guest.need.clear();
+        guest.takenIn=guest.hidden=guest.goingIn=false;guest.path.clear();guest.pathAt=0;
+      } else check("two guests for the busy swing fixture",false);
+      guest.type=was;guest.recheck=false;guest.visits.clear();
+      g.list.resize(listWas);
+      objects.remove(swing);world.reindex();
+    } else check("a swing for the turned away fixture",false);
     // Surroundings: two dung piles in its block (poo.ai cStink 1, -5 for
     // each kind) - 2 of stink, at cStinkThreshold: cSickChange (-40) and
     // "This place really smells bad!" once, until it's out of it
@@ -5926,7 +6420,41 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         check("a predator 6 tiles off: afraid, no longer leaving, cEscapedAnimalChange, \"RUN, %s has escaped!\", fleeing",
               guest.state==Guests::State::Fleeing&&!guest.leaving&&guest.sawEscape&&guest.sawPredator&&
               guest.predator==id&&guest.dHappy==g.typeList[guest.type].escapedChange&&guest.lastThought==10245);
-        check("it runs away from it",!guest.path.empty()&&guest.path.back().first<guest.x+0.5f);
+        // Where to (task 0x75, animalFleeTarget 0x4a639e): of the path tiles
+        // cPredatorRadius + 2 (9) out, the last found leading away; with none
+        // there, a ring nearer. The predator gone, it stops there and then and
+        // makes for the gate (0x4a5471, 0x4a629c)
+        {
+          std::vector<std::pair<int,int>> laid;
+          auto lay=[&](int x,int y){if(!map.isPath(x,y)){map.setPath(x,y,"path");laid.emplace_back(x,y);}};
+          std::vector<std::pair<int,int>> before; // (paths there already: out of the way for this)
+          for(int x=14;x<=36;x++)for(int y=15;y<=37;y++)if(map.isPath(x,y)){before.emplace_back(x,y);map.setPath(x,y,"");}
+          out<<"FLEE paths there before: "<<before.size();
+          for(auto [x,y]:before)out<<" "<<x<<","<<y;
+          out<<"\n";
+          for(int x=16;x<=25;x++)lay(x,26);
+          for(int y=26;y<=35;y++)lay(24,y);
+          auto goal=[&](){return guest.path.empty()?std::pair<int,int>{-1,-1}:std::pair<int,int>{static_cast<int>(std::floor(guest.path.back().first)),static_cast<int>(std::floor(guest.path.back().second))};};
+          at(25.5f);const auto far=goal();
+          map.setPath(24,35,"");at(25.5f);const auto west=goal();
+          map.setPath(16,26,"");at(25.5f);const auto nearer=goal();
+          const bool running=guest.state==Guests::State::Fleeing;
+          guest.building=0;guest.state=Guests::State::Using;guest.chaseCheck=0;guest.sawPredator=false;g.tick(guest);
+          const bool inside=guest.state==Guests::State::Using&&guest.sawPredator;
+          guest.building=-1;at(25.5f);
+          const bool cat0=cat->escaped;cat->escaped=false;cat->x=60.5f;cat->y=60.5f;guest.tickMs=0;g.update(0.02f,0,1000);
+          const bool stops=guest.state==Guests::State::Walking&&guest.path.empty()&&guest.leaving&&!guest.sawPredator;
+          cat->escaped=cat0;cat->x=31.5f;cat->y=26.5f;
+          out<<"FLEE to "<<far.first<<","<<far.second<<" then "<<west.first<<","<<west.second<<" then "<<nearer.first<<","<<nearer.second
+             <<", in a building stays "<<inside<<", predator gone: stops and leaves "<<stops<<"\n";
+          check("fleeing: to the last path tile leading away on the ring 9 out, else a ring nearer (0x4a639e)",
+                running&&far==std::pair<int,int>{24,35}&&west==std::pair<int,int>{16,26}&&nearer==std::pair<int,int>{24,34});
+          check("a guest in a building sees the predator but stays in (0x50d2c4)",inside);
+          check("no predator near any more: it stops at once and leaves the zoo (0x4a5471, 0x4a629c)",stops);
+          for(auto [x,y]:laid)map.setPath(x,y,"");
+          for(auto [x,y]:before)map.setPath(x,y,"path");
+          at(25.5f);
+        }
         // A rampaging animal (ZTAnimal +0x3b0) seen by a guest off to or at a
         // grandstand ends that show (0x50d264, 0x48e054 -> rubbleStopShow 0x6127b8)
         {
@@ -5961,8 +6489,9 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       if(allo>=0&&lion>=0&&keeperType>=0&&maintType>=0) {
         const int id=a.adopt(allo,false,30.5f,32.5f,map,f,true);
         Animals::Member *dino=a.member(id);
+        std::pair<int,int> ranTo{-1,-1};
         auto runs=[&](int type,float x,float y,bool loose,float &endD){
-          endD=0;
+          endD=0;ranTo={-1,-1};
           if(!(dino=a.member(id)))return std::string("?");
           dino->escaped=loose;
           if(loose){dino->x=31.5f;dino->y=26.5f;dino->exhibit=-1;}
@@ -5975,7 +6504,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
           st.update(1.05f,map,f);
           km=st.member(k);
           std::string got=km&&km->job==Staff::Job::Flee?"runs":"stays";
-          if(km&&!km->path.empty()){const auto &e=km->path.back();endD=std::hypot(e.first-dino->x,e.second-dino->y);}
+          if(km&&!km->path.empty()){const auto &e=km->path.back();endD=std::hypot(e.first-dino->x,e.second-dino->y);
+            ranTo={static_cast<int>(std::floor(e.first)),static_cast<int>(std::floor(e.second))};}
           if(km&&km->job==Staff::Job::Flee){
             // its run: the bRunFromPredator anim, at the set's rate
             for(int n=0;n<3;++n)st.update(0.1f,map,f);
@@ -5986,6 +6516,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         };
         float d6=0,d7=0,dm=0,din=0,dl=0;
         const std::string six=runs(keeperType,25.5f,26.5f,true,d6);   // 6 tiles off: 36, under 49
+        const auto keeperTo=ranTo;
         const std::string seven=runs(keeperType,24.5f,26.5f,true,d7); // 7 tiles off: 49, not under it
         const std::string maint=runs(maintType,25.5f,26.5f,true,dm);
         // (in its exhibit, not loose: a keeper inside isn't hunted - 0x42670b)
@@ -6000,6 +6531,23 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
               st.typeList[keeperType].chaseCheck==2&&st.typeList[maintType].fleeAnim=="run"&&st.typeList[maintType].fleeRate==55);
         check("a zookeeper 6 tiles from a loose allosaurus runs from it, farther off (0x440602, 0x4a557f)",
               six=="runs run"&&d6>6.0f);
+        // Where to: the tiles 9 out in the original's order, the last leading
+        // away first (0x4a639e), a keeper's and an animal's alike
+        {
+          const int prey=a.typeOfFile("animals/zebra.ai");
+          std::pair<int,int> to{-1,-1};
+          const int zid=prey>=0?a.adopt(prey,false,30.5f,32.5f,map,f,true):-1;
+          if(auto *z=a.member(zid);z&&a.member(id)){
+            Animals::Member threat=*a.member(id);threat.x=31.5f;threat.y=26.5f;
+            z->escaped=true;z->exhibit=-1;z->x=25.5f;z->y=26.5f;z->path.clear();z->pathAt=0;
+            a.runFrom(*z,threat,map,f);
+            if(!z->path.empty())to={static_cast<int>(std::floor(z->path.back().first)),static_cast<int>(std::floor(z->path.back().second))};
+          }
+          a.remove(zid);
+          out<<"STAFF flee to "<<keeperTo.first<<","<<keeperTo.second<<", a zebra to "<<to.first<<","<<to.second<<"\n";
+          check("fleeing: a keeper and an animal run to the last tile leading away on the ring 9 out (0x4a639e)",
+                keeperTo==std::pair<int,int>{24,35}&&to==std::pair<int,int>{24,35});
+        }
         check("7 tiles off it doesn't see it (squared distance 49, not under cPredatorRadius squared - 0x4369b9)",seven=="stays");
         check("a maintenance worker runs from it too (cPrey 9501)",maint=="runs run"&&dm>6.0f);
         check("not in an exhibit, and not from a lion (no staff in its cPrey - 0x4391a2, 0x42670b)",
@@ -6275,6 +6823,30 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
           for(int k:{k1,k2,k3})st.fire(k);
           items.remove(pile);
         }
+        // (the reasons for a visit are those of the animals it looks after, 0x49d2c1:
+        // a hurt zebra calls a zookeeper, not a marine specialist; dung on its
+        // tiles calls a zookeeper with no animal there too, 0x49d2e4)
+        {
+          std::string calls="?",empty="?";
+          const int trainerKind=st.typeOfFile("staff/trainer.ai");
+          Animals::Member *za=const_cast<Animals::Member *>(a.member(z));
+          if(za&&ex&&in.size()==3&&trainerKind>=0) {
+            const auto wasHealth=za->health;const int wasAnimals=ex->animals;
+            Staff::Member zoo,marine;zoo.type=keeperType;marine.type=trainerKind;
+            za->health=1;st.lastVisit.erase(home);
+            calls=std::string(st.needsVisit(zoo,home,f)?"zookeeper ":"")+(st.needsVisit(marine,home,f)?"specialist":"");
+            za->health=wasHealth;
+            const int pile=items.addDung(home,in[1].first+0.5f,in[1].second+0.5f,false,0);
+            ex->animals=0;
+            const bool with=st.needsVisit(zoo,home,f);
+            items.remove(pile);
+            empty=std::string(with?"yes":"no")+", raked "+(st.needsVisit(zoo,home,f)?"yes":"no");
+            ex->animals=wasAnimals;
+          }
+          out<<"STAFF reasons for a visit: a hurt zebra calls "<<calls<<"; dung with no animal there "<<empty<<"\n";
+          check("an exhibit's animals call only the staff who look after them (0x49d2c1)",calls=="zookeeper ");
+          check("dung in an exhibit with no animals still calls a zookeeper (0x49d2e4)",empty=="yes, raked no");
+        }
         out<<"STAFF #216 chooser: standing in it "<<standing<<", from outside "<<outside<<", one at work there "<<withWorker
            <<", one headed there "<<withHeaded<<", arriving with two at work "<<abort<<", going in: \""<<entering<<"\"\n";
         check("the keeper's pick leaves out the habitat it stands in (0x49d7c7: slot 0x24c)",standing=="doesn't"&&outside=="picks it");
@@ -6295,7 +6867,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         if(in.size()==3&&ex) {
           const bool oldPaths=Features::staffPaths;
           Features::staffPaths=false;
-          int runs=0,routed=0,onRing=0,inside=0,outsideEnds=0,taskOne=0,byGate=0;
+          int runs=0,routed=0,onRing=0,inside=0,outsideEnds=0,taskOne=0,byGate=0,stood=0,stamped=0;
           int minR=99,maxR=0;
           int gox=-9,goy=-9;
           const bool gated=f.pastGateTile(home,gox,goy);
@@ -6305,9 +6877,13 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             if(!km)break;
             km->x=in[0].first+0.5f;km->y=in[0].second+0.5f;km->path.clear();km->pathAt=0;
             runs++;
-            visiting(*km,3);km->jobItem=-1;
+            visiting(*km,3);km->jobItem=-1;km->lastPlay=i%2?1.0f:0.0f;st.lastVisit.erase(home);
             st.visitStep(*km,map,f);
+            stamped+=st.lastVisit.count(home)>0;
             if(km->job==Staff::Job::None&&km->visit==-1&&km->phase!=6&&rm&&st.dutyText(*km)==rm->getString(10304))taskOne++;
+            // (nothing done there: a stand first; every other one with a work's last play to see out: off at once)
+            if(i%2==0){stood+=km->path.empty()&&km->walksLeft==1&&km->idleLeft>1.0f;st.wander(*km,map,f);}
+            km->walksLeft=0;km->idleLeft=0;km->lastPlay=0;
             if(!km->path.empty()&&km->access==home) {
               routed++;
               const int ex0=in[0].first,ey0=in[0].second;
@@ -6334,6 +6910,8 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
              <<", by the gate ("<<gox<<","<<goy<<") "<<byGate<<"; one standing in it idle: "<<idle<<"\n";
           check("its duties done (staffpaths off), the keeper is in task 1 where it stands, \"Monitoring zoo\" (0x49dafe; measured)",
                 runs>0&&taskOne==runs);
+          check("... the habitat stamped visited though there was nothing to do (0x49e95f), and a stand first unless a work's last play is on (measured)",
+                runs==60&&stamped==runs&&stood==runs/2);
           check("from inside the paddock it walks about to a tile by its gate, outside (#288: 0x423a7e in a habitat, habitatFromHere 0x49ebce: "
                 "the tile past the gate 0x411285 and one of the 3 x 3 round it 0x49e9c2)",
                 gated&&routed==runs&&byGate==routed&&inside==0);
@@ -6489,10 +7067,35 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             }
             farGrass=std::to_string(grass)+"/"+std::to_string(ends);
           }
+          // No path tile on the ring: 0x428cc9 gives back the last tile it
+          // looked at, the ring's corner right and down of the unit (half
+          // widths 2..10) - a guest at the end of a path, and the keeper
+          std::string corners="?";bool cornersOk=false;
+          if(bx>=0){
+            int made=0,at=0;
+            map.setPath(bx,by,"path");
+            const size_t before=g.list.size();
+            g.admit(0);
+            for(int i=0;i<20&&g.list.size()>before;i++){
+              Guests::Guest &q=g.list.back();
+              q.x=bx+0.5f;q.y=by+0.5f;q.path.clear();q.pathAt=0;
+              if(!g.walkAbout(q)||q.path.empty())continue;
+              const int dx=static_cast<int>(std::floor(q.path.back().first))-bx,dy=static_cast<int>(std::floor(q.path.back().second))-by;
+              made++;at+=dx>=2&&dx<=10&&dy>=2&&dy<=10;
+            }
+            map.setPath(bx,by,"");
+            g.clear();
+            // (some corners fall off the zoo's land: no walk that time)
+            corners=std::to_string(at)+"/"+std::to_string(made)+" guests";
+            cornersOk=made>=5&&at==made;
+          }
           for(int id:hiddenHabitats)f.exhibit(id)->pocket=false;
           out<<"STAFF #280 at ("<<bx<<","<<by<<"), no path near: guide with no walk about to make "<<boxed<<"; keeper ends on grass "<<farGrass<<"\n";
           check("no walk about to make: it tries again the next update (#280: walkOnWhenRouteDone 0x43dd1d, task 1 again 0x5c1357)",
                 boxed=="tries again next update, then walks");
+          out<<"STAFF no path on the ring, to its corner: "<<corners<<"\n";
+          check("a guest at the end of a path, none on its ring, walks out to the ring's far corner (0x428cc9; measured: Lab Play original 12-22)",
+                cornersOk);
           check("no path on its ring: a keeper's walk about ends on the grass (#280: 0x43d948's ring, 0x423ac2)",
                 farGrass=="20/20");
           // #288: on zoo ground, the walk about's own pick first (0x423a7e):
@@ -7203,6 +7806,26 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         out<<"RENAME DOLITTLE hers '"<<hers<<"' his "<<his<<" set "<<set<<" zebra none "<<zebraNone<<" grizzly cub "<<cub<<" births "<<a.births.size()<<"\n";
         check("\"Dr. Dolittle\" (a man keeper): an unhappy grizzly breeds, its 1-in-100 roll skipped, the flag then cleared; a zebra not; a woman so named nothing (0x63c2e3, 0x5da846, 0x5db99f)",
               herNone&&his=="0x63c2e3"&&set&&zebraNone&&cub);
+        // In a show, or its home a show tank: no mate looked for, no young (0x42190b, 0x421939)
+        {
+          a.typeList[zebra].reproductionChance=100;a.typeList[zebra].happyReproduceThreshold=-100;
+          auto breeds=[&](bool performing,bool showPool){
+            a.births.clear();
+            auto *dad=a.member(zd);auto *e=f.exhibit(pen);
+            if(!dad||!e)return size_t(99);
+            dad->ready=std::max(1,a.typeList[zebra].reproductionInterval);
+            const bool wasTank=e->tank,wasShow=e->show;
+            if(showPool)e->tank=e->show=true;
+            dad->showTank=performing?pen:-1;
+            check20(zd);
+            if((dad=a.member(zd)))dad->showTank=-1;
+            if((e=f.exhibit(pen))){e->tank=wasTank;e->show=wasShow;}
+            return a.births.size();
+          };
+          const size_t plain=breeds(false,false),performing=breeds(true,false),pool=breeds(false,true);
+          out<<"BREEDS at home "<<plain<<", in a show "<<performing<<", living in a show tank "<<pool<<"\n";
+          check("a pair breeds at home, not while in a show nor living in a show tank (0x42190b, 0x421939)",plain==1&&performing==0&&pool==0);
+        }
         a.births.clear();a.typeList[grizzly]=keepG;a.typeList[zebra]=keepZ;
       } else check("Dr. Dolittle fixture: grizzly, zebra, two keepers, a pen",false);
       RenameCheats::setFlags({});a.clear();st.clear();

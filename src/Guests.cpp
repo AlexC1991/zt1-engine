@@ -14,6 +14,7 @@
 #include "PlacedObjects.hpp"
 #include "ZooItems.hpp"
 #include "IniReader.hpp"
+#include "Features.hpp"
 #include "Pathfinder.hpp"
 #include "PalletManager.hpp"
 #include "ResourceManager.hpp"
@@ -605,7 +606,11 @@ bool Guests::walkTo(Guest &g, int tx, int ty, float speed, bool emergency, int i
   // through ZTUnit::pathCost 0x60c9a4, class slot 0x194): open ground as well as the paths, a step off
   // them costing cNonPathCostEmergency. ours: left on open ground after
   // running, back the same way, a step off the paths costing cNonPathCost
-  const bool open = emergency || !walkable(sx, sy) || !walkable(tx, ty);
+  // Leaving (task 0x71: 0x42271a): over open ground too, a step off the
+  // paths costing cNonPathCost, afraid or not - guestLeaveZoo 0x4a6889 has
+  // the route made (0x4221c3) before it sets the emergency cost. Measured,
+  // the Lab's Play original 12-22: 88 made afraid all ran along the paths
+  const bool open = emergency || g.state == State::Leaving || !walkable(sx, sy) || !walkable(tx, ty);
   const float offCost = static_cast<float>(emergency ? this->nonPathCostEmergency : this->nonPathCost);
   // (#288: a guest in an exhibit - ZTGuest's passable 0x428f76 takes its
   // habitat's tiles and zoo ground - walks over it and out by its gate;
@@ -616,6 +621,7 @@ bool Guests::walkTo(Guest &g, int tx, int ty, float speed, bool emergency, int i
   auto step = [&](int x, int y, int nx, int ny) { return canStep(x, y, nx, ny, inside); };
   auto cost = [&](int x, int y) { return walkable(x, y) ? 1.0f : std::max(1.0f, offCost); };
   std::vector<std::pair<int, int>> tiles;
+  g.byTiles = false;
   // (already on the tile: a step to its middle - arrived, as the original's
   // checkArrived finds it there, not a walk that failed)
   if (sx == tx && sy == ty) {
@@ -628,16 +634,34 @@ bool Guests::walkTo(Guest &g, int tx, int ty, float speed, bool emergency, int i
     g.reverse = false;
     return true;
   }
-  if (!Pathfinder::find(this->map->getWidth(), this->map->getHeight(), sx, sy, tx, ty, pass, step, tiles, 20000,
-                        open ? Pathfinder::Cost(cost) : Pathfinder::Cost()))
-    return false;
-  // Along the path, a little to one side (they don't all walk the same line)
-  std::uniform_real_distribution<float> lane(0.3f, 0.7f);
-  std::vector<std::pair<float, float>> points{{g.x, g.y}};
-  for (size_t i = 1; i < tiles.size(); i++)
-    points.push_back({tiles[i].first + lane(this->rng), tiles[i].second + lane(this->rng)});
-  Pathfinder::smooth(points, pass, step);
-  g.path.assign(points.begin() + 1, points.end());
+  if (!Features::smoothRoutes) {
+    // The original's route (zoo.exe 0x414d3f), and it walks its tiles
+    Pathfinder::Unit unit;
+    unit.entry = [&](int x, int y) {
+      return x == sx && y == sy ? 1 : pass(x, y) ? static_cast<int>(cost(x, y)) : 20;
+    };
+    unit.step = step;
+    unit.path = [&](int x, int y) { return walkable(x, y); };
+    if (g.walkingAbout)
+      unit.facing = Pathfinder::wayOf(static_cast<int>(std::lround(g.fx)), static_cast<int>(std::lround(g.fy)));
+    if (!Pathfinder::findAsOriginal(this->map->getWidth(), this->map->getHeight(), sx, sy, tx, ty, unit, tiles))
+      return false;
+    g.path.clear();
+    for (auto [x, y] : tiles)
+      g.path.push_back({x + 0.5f, y + 0.5f});
+    g.byTiles = true;
+  } else {
+    if (!Pathfinder::find(this->map->getWidth(), this->map->getHeight(), sx, sy, tx, ty, pass, step, tiles, 20000,
+                          open ? Pathfinder::Cost(cost) : Pathfinder::Cost()))
+      return false;
+    // Along the path, a little to one side (they don't all walk the same line)
+    std::uniform_real_distribution<float> lane(0.3f, 0.7f);
+    std::vector<std::pair<float, float>> points{{g.x, g.y}};
+    for (size_t i = 1; i < tiles.size(); i++)
+      points.push_back({tiles[i].first + lane(this->rng), tiles[i].second + lane(this->rng)});
+    Pathfinder::smooth(points, pass, step);
+    g.path.assign(points.begin() + 1, points.end());
+  }
   g.pathAt = 0;
   // (walking: its rate set by its tiredness as the move starts - 0x42250a)
   const bool walking = speed == this->typeList[g.type].speed;
@@ -751,6 +775,7 @@ const Guests::BuildingInfo &Guests::infoOf(const std::string &file) const {
       b.hideUser = ai->getInt(ints, "chideuser", 0) != 0;
       b.hideBuilding = ai->getInt(ints, "chidebuilding", 0) != 0;
       b.staysOutside = ai->getInt(ints, "cuserstaysoutside", 0) == 1;
+      b.teleports = ai->getInt(ints, "cuserteleportsinside", 0) == 1;
       {
         const size_t slash = file.find_last_of('/'), dot = file.find_last_of('.');
         const size_t from = slash == std::string::npos ? 0 : slash + 1;
@@ -791,6 +816,8 @@ const Guests::BuildingInfo &Guests::infoOf(const std::string &file) const {
           s.entrances.push_back({e[k], e[k + 1]});
         if (x.size() >= 2)
           s.xx = x[0], s.xy = x[1];
+        for (size_t k = 0; k + 1 < x.size(); k += 2)
+          s.exits.push_back({x[k], x[k + 1]});
         s.exitOnWater = ai->getInt(slot, "exitonwater", 0) != 0;
         s.entranceOnWater = ai->getInt(slot, "entranceonwater", 0) != 0;
         s.isReturn = ai->getInt(slot, "isreturnslot", 0) != 0;
@@ -926,7 +953,12 @@ bool Guests::positionShowSeat(Guest &g,const PlacedObjects::Object &stand,int se
 // (zoo.exe 0x43a819: the unit standing at a building of any need kind - food,
 // drink, restroom, gift, trash, seat - or a grandstand)
 // The nearest building for a need it can walk to (in cSearchRadius tiles;
-// not full): off to its door (a path tile beside it). only: that building
+// not full): off to its door (a path tile beside it). Nearest as in
+// findNearestOfKindB 0x4290f3: the distance between the two tiles (whole
+// tiles), that of a commerce building (its type's +0x23d) times
+// cItemExpensive when it asks that many times its default price or more,
+// times cItemCheap at that much of it or less, rounded down (0x429406); of
+// those as near, one at random. only: that building
 // alone, its room not looked at (zoo.exe guestPickAttraction 0x4282e1 sends
 // the guest to the one drawn, task 0x66; Task66's atTarget 0x4a830c looks
 // for room at the door - ours, useBuilding's look at the entrance)
@@ -939,6 +971,15 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
   int best = -1, bx = -1, by = -1, fullAt = -1, bestSlot = -1;
   float bestD = 1e9f, fullD = 1e9f;
   bool full = false;
+  int alike = 0;
+  // (this one nearer, or as near as the nearest and drawn)
+  auto nearer = [&](float d) {
+    if (d < bestD) {
+      alike = 1;
+      return true;
+    }
+    return d == bestD && std::uniform_int_distribution<int>(0, alike++)(this->rng) == 0;
+  };
   for (size_t i = 0; i < objs.size(); i++) {
     const PlacedObjects::Object &o = objs[i];
     if (o.fence || (only >= 0 && static_cast<int>(i) != only))
@@ -946,21 +987,23 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
     const BuildingInfo &b = infoOf(PlacedObjects::fileOf(o));
     if (!b.satisfies.count(need))
       continue;
-    float d = std::hypot(o.x - g.x, o.y - g.y);
+    float d = std::hypot(std::floor(o.x) - std::floor(g.x), std::floor(o.y) - std::floor(g.y));
+    if (b.commerce) {
+      const float price = priceOf(o, b);
+      if (price >= b.price * Original::economy().itemExpensive)
+        d = std::floor(d * Original::economy().itemExpensive);
+      else if (price <= b.price * Original::economy().itemCheap)
+        d = std::floor(d * Original::economy().itemCheap);
+    }
     if (d > radius && only < 0)
       continue;
-    // (a full trash can: none of its rubbish taken)
-    if (need == "trash" && o.trashCan && o.fill >= 24)
+    // (none of its slots for this guest: no room - 0x42ac87; one drawn
+    // alike, the slot picked by the same test, 0x42c02b)
+    if (!roomFor(g, o, b)) {
+      full = true;
+      if (d < fullD)
+        fullD = d, fullAt = static_cast<int>(i);
       continue;
-    // (a slot with an id list takes only those kinds of guest - the boat and
-    // dolphin shacks' men and women: children have no boat or dolphin art)
-    {
-      bool kindOk = true;
-      for (const BuildingInfo::Slot &s : b.slots)
-        if (!s.isReturn && !s.ids.empty())
-          kindOk = std::find(s.ids.begin(), s.ids.end(), this->typeList[g.type].nameId) != s.ids.end();
-      if (!kindOk)
-        continue;
     }
     // (its users, building +0x18c against cCapacity - buildingSlotHasRoom
     // 0x42ac87 from findNearestOfKindB 0x4290f3: only those taken in
@@ -970,7 +1013,7 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
     // guests walking to it read +0x18c 0, 11-22)
     int users = 0;
     for (const Guest &o2 : this->list)
-      users += o2.building == static_cast<int>(i) && o2.state == State::Using ? 1 : 0;
+      users += o2.building == static_cast<int>(i) && o2.state == State::Using && (o2.sitStep < 0 || o2.takenIn) ? 1 : 0;
     if (users >= b.capacity && only < 0) {
       full = true;
       if (d < fullD)
@@ -1012,10 +1055,7 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
       for (size_t k = 0; k < b.slots.size(); k++) {
         if (buildingSet(g, b, need, static_cast<int>(k)).empty())
           continue;
-        bool taken = false;
-        for (const Guest &o2 : this->list)
-          taken = taken || (&o2 != &g && o2.building == static_cast<int>(i) && o2.slot == static_cast<int>(k));
-        if (taken)
+        if (!slotFree(g, static_cast<int>(i), static_cast<int>(k)))
           continue;
         std::vector<std::pair<int, int>> entrances = b.slots[k].entrances;
         if (entrances.empty())
@@ -1033,17 +1073,18 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
           }
         }
       }
-      if (slotAt >= 0 && d < bestD) {
+      if (slotAt >= 0 && nearer(d)) {
         bestD = d;
         best = static_cast<int>(i);
         bx = sx;
         by = sy;
         bestSlot = slotAt;
       }
-      // (the one a pick drew with every slot taken: walked to all the same,
-      // its room looked at at the door - Task66's atTarget 0x4a830c)
-      if (slotAt >= 0 || only < 0)
-        continue;
+      // (no slot with room: guestGoToBuilding 0x43b2f6 fails there and then,
+      // 0x42bd9b - the guest never sets off without one)
+      if (slotAt < 0)
+        full = true;
+      continue;
     }
     // Its door: the tile at its entrpos (one on a path); a building with no
     // entrpos (a bin), a path tile touching its footprint
@@ -1060,12 +1101,15 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
           doors.push_back({x, y});
     }
     for (const auto &[x, y] : doors)
-      if (walkable(x, y) && d < bestD) {
+      if (walkable(x, y)) {
+        if (!nearer(d))
+          break;
         bestD = d;
         best = static_cast<int>(i);
         bx = x;
         by = y;
         bestSlot = -1;
+        break;
       }
   }
   ZT_STEP("", "Looks for a building for a need", {"need", need}, {"search radius", radius},
@@ -1110,12 +1154,32 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
   g.guide = -1; g.tourHeard = false;
   g.building = best;
   g.slot = bestSlot;
+  g.goingIn = false;
   g.sitStep = -1;
   g.takenIn = false;
   g.need = need;
   g.state = State::Walking;
   g.target = -1;
+  g.want.clear();
+  g.wantAt = -1;
   return true;
+}
+
+// Off to the building its goal was set to in the middle of a task (zoo.exe
+// chooseTask 0x43a6e4 at 0x43b248 -> guestGoToBuilding 0x43b2f6); no room or no
+// way there by now: its needs looked at next tick
+bool Guests::goToWant(Guest &g) {
+  const std::string kind = g.want;
+  const int at = g.wantAt;
+  g.want.clear();
+  g.wantAt = -1;
+  g.recheck = false;
+  if (seekBuilding(g, kind, 1000, false, at))
+    return true;
+  g.state = State::Walking;
+  g.recheck = true;
+  play(g, "stand", 0.0f);
+  return false;
 }
 
 // zoo.exe Task68_EnterBuilding::atTarget 0x42cd39: a building with neither
@@ -1155,6 +1219,13 @@ std::string Guests::buildingSet(const Guest &g, const BuildingInfo &b, const std
 //   (checkArrived 0x42a1db) never ends a visit to such a building itself:
 //   cTimeInside counts only where the building hides its user or keeps it
 //   outside - the set's own plays are the visit's length
+// - a play's line is done as its (last) animation starts, not as it ends
+//   (0x440b92, 0x424ee7: the queue empty, +0x9c == +0x8c): fEnterBuilding
+//   after it runs as it starts, and a last fPlay(idle) before fExitBuilding
+//   takes no time. Measured, the Lab's Play original 12-22: the swing 12.6 s,
+//   both its plays without the idle's 6 or 7.5; the slide 17.0, the bounce
+//   house 5.2, the ring toss 6.9, the dino putt 29.7; its user counted
+//   0.11-0.14 s after it starts
 // An animation the kind hasn't fails the set there (0x440b92, 0x440c82,
 // 0x4383bb, 0x424e7f). ours: then out as at fExitBuilding (the original's
 // guest would stay in Task6a)
@@ -1169,19 +1240,26 @@ bool Guests::buildingSetLine(Guest &g) {
   const std::string name = buildingSet(g, b, g.need, g.slot);
   const std::vector<Move> set = name.empty() ? std::vector<Move>() : behaviour(g, name);
   const Type &t = this->typeList[g.type];
+  auto enter = [&](int line) {
+    if (g.takenIn)
+      return;
+    g.takenIn = true;
+    ZT_STEP("0x5ad3a6", "fEnterBuilding: taken in as the building's user", {"set", name}, {"line", line});
+    addUser(g, bo, b);
+    if (!b.useSound.empty() && this->sounds && this->useSoundStart)
+      this->useSoundStart(g.building); // (0x42ce0a -> 0x42cc1a)
+  };
   for (; g.sitStep >= 0 && g.sitStep < static_cast<int>(set.size()); g.sitStep++) {
     const Move &m = set[static_cast<size_t>(g.sitStep)];
     if (m.fn == "fenterbuilding") {
-      if (!g.takenIn) {
-        g.takenIn = true;
-        ZT_STEP("0x5ad3a6", "fEnterBuilding: taken in as the building's user", {"set", name}, {"line", g.sitStep});
-        addUser(g, bo, b);
-        if (!b.useSound.empty() && this->sounds && this->useSoundStart)
-          this->useSoundStart(g.building); // (0x42ce0a -> 0x42cc1a)
-      }
+      enter(g.sitStep);
       continue;
     }
     if (m.fn == "fexitbuilding")
+      break;
+    // (the line after it, run as this one starts)
+    const std::string next = g.sitStep + 1 < static_cast<int>(set.size()) ? set[static_cast<size_t>(g.sitStep) + 1].fn : "";
+    if (next == "fexitbuilding" && m.fn != "fplaytime")
       break;
     Animation *a = t.anims.count(m.anim) ? this->art(g, m.anim) : nullptr;
     if (!a) {
@@ -1199,6 +1277,8 @@ bool Guests::buildingSetLine(Guest &g) {
     g.reverse = m.fn == "fplayreverse";
     if (!m.sound.empty() && this->sounds && this->soundFile.count(m.sound))
       Sound::get().play(this->soundFile[m.sound], this->soundAtten[m.sound] + 600);
+    if (next == "fenterbuilding")
+      enter(g.sitStep + 1);
     return true;
   }
   g.sitStep = -1;
@@ -1216,6 +1296,96 @@ void Guests::buildingPoint(const PlacedObjects::Object &o, int px, int py, float
   y = o.y + (px * acrossY + py * fwdY) / 64.0f;
 }
 
+// zoo.exe buildingSlotHasRoom 0x42ac87, less its count of users: a slot
+// (not a return one) for this guest -
+// - its id list (0x42ae68: type slot +0x18, [slot] id=) empty or holding the
+//   guest's kind (cNameID): the boat and dolphin shacks' men and women, the
+//   swing's, slide's, bounce houses' and ring toss's boys and girls, the dino
+//   putt's men and women. A man who draws the swing draws again at once
+// - one of its exits on zoo land (0x42aad5 -> 0x42b350 -> 0x42ab29): the
+//   benches outside the gate are nobody's (measured the same day: none sat
+//   there in seven weeks, 11 in ours before). Not looked at here: 0x4404d9,
+//   the exit tile's things letting a guest by
+bool Guests::roomFor(const Guest &g, const PlacedObjects::Object &o, const BuildingInfo &b) const {
+  bool any = false;
+  for (const BuildingInfo::Slot &s : b.slots) {
+    if (s.isReturn)
+      continue;
+    any = true;
+    if (!s.ids.empty() && std::find(s.ids.begin(), s.ids.end(), this->typeList[g.type].nameId) == s.ids.end())
+      continue;
+    if (s.exits.empty() || !this->fences)
+      return true;
+    for (const auto &[px, py] : s.exits) {
+      float x, y;
+      buildingPoint(o, px, py, x, y);
+      if (this->fences->insideZoo(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))))
+        return true;
+    }
+  }
+  return !any;
+}
+
+// One slot's room (buildingSlotHasRoom 0x42ac87: the slot's users, +4, under
+// its capacity, type slot +0x30 - 1 in every slot with a set - and its id
+// list): only those taken in count (buildingAddUser 0x42ce0a adds them), not
+// those on their way - two may walk to one swing, the second turned away
+bool Guests::slotFree(const Guest &g, int building, int slot) const {
+  const BuildingInfo &b = infoOf(PlacedObjects::fileOf(this->objects->objects()[static_cast<size_t>(building)]));
+  if (slot < 0 || slot >= static_cast<int>(b.slots.size()))
+    return false;
+  const std::vector<int> &ids = b.slots[static_cast<size_t>(slot)].ids;
+  if (!ids.empty() && std::find(ids.begin(), ids.end(), this->typeList[g.type].nameId) == ids.end())
+    return false;
+  for (const Guest &o2 : this->list)
+    if (&o2 != &g && o2.building == building && o2.slot == slot && o2.state == State::Using &&
+        (o2.sitStep < 0 || o2.takenIn))
+      return false;
+  return true;
+}
+
+// buildingSlotHasRoom 0x42ac87 whole: its users (+0x18c - ours, the others
+// using it) under cCapacity (+0x16c), and a slot for this guest
+bool Guests::hasRoom(const Guest &g, int building) const {
+  const auto &objs = this->objects->objects();
+  if (building < 0 || building >= static_cast<int>(objs.size()))
+    return false;
+  const PlacedObjects::Object &o = objs[static_cast<size_t>(building)];
+  const BuildingInfo &b = infoOf(PlacedObjects::fileOf(o));
+  int users = 0;
+  for (const Guest &o2 : this->list)
+    users += &o2 != &g && o2.building == building && o2.state == State::Using && (o2.sitStep < 0 || o2.takenIn) ? 1 : 0;
+  // (on its way there: its own slot, no other - class slot 0x2e8, 0x42a5af,
+  // asks 0x42ac87 for the one it set off to, +0x24d)
+  if (g.building == building && g.slot >= 0 && !slotFree(g, building, g.slot))
+    return false;
+  return users < b.capacity && roomFor(g, o, b);
+}
+
+// Filled up while it walked: "%s is too crowded." of it, the task over
+// (class slot 0x178 0x5ad820: +0x33e set, its needs looked at now). Two
+// looks: a tile short of the entrance, where task 0x66's walk ends
+// (Task66's atTarget 0x4a830c; guestGoToBuilding 0x43b2f6 makes it for a
+// building without cHoldsOntoUser, type +0x1a4), and at the entrance
+// (Task67's 0x42c8af -> 0x5ad86f) - there a 'fun' or 'showtrick' building
+// (0x4373eb) goes onto its visited list too (0x4a840e). measured: the Lab's
+// Play original 12-22, play sets that filled up: 6 a tile short, visits +0;
+// 4 at the last step, visits +1
+void Guests::turnedAway(Guest &g, bool atEntrance) {
+  const PlacedObjects::Object &o = this->objects->objects()[static_cast<size_t>(g.building)];
+  const BuildingInfo &b = infoOf(PlacedObjects::fileOf(o));
+  ZT_STEP(atEntrance ? "0x5ad86f" : "0x5ada28", "Full by now: too crowded", {"building", o.typeName});
+  think(g, 10243, buildingName(o));
+  if (atEntrance && (b.satisfies.count("fun") || b.satisfies.count("showtrick")))
+    recordVisit(g, o);
+  g.building = -1;
+  g.slot = -1;
+  g.goingIn = false;
+  g.need.clear();
+  g.recheck = true;
+  play(g, "stand", static_cast<float>(Original::updateMs) / 1000.0f);
+}
+
 std::string Guests::buildingName(const PlacedObjects::Object &o) const {
   std::string name = o.name;
   const int id = infoOf(PlacedObjects::fileOf(o)).nameId;
@@ -1229,6 +1399,118 @@ std::string Guests::buildingName(const PlacedObjects::Object &o) const {
 // for "the type's"
 float Guests::priceOf(const PlacedObjects::Object &o, const BuildingInfo &b) const {
   return o.price >= 0 ? o.price : b.price;
+}
+
+// zoo.exe guestDropLitter 0x52da40: its rubbish on the ground where it
+// stands, the way it faces - not on water (tile +0x83 & 3) or a tank's
+// (+0x85 & 0x20). A pile takes one of its tile's four quarters (+4..+0x10,
+// 0x4f402a: worldAdd 0x410556 -> the object's slot 0x74): one taken - by
+// another pile, dung, food or anything built there - and it isn't dropped,
+// the guest keeps it, +0x33d set (guestFindTrashCan 0x59d5d3 reads it).
+// measured: the Lab's Play original 12-22, 47 piles in 47 quarters, a guest
+// with +0x33d standing in one of them, its rubbish still in its hand
+// ours: +0x33d not saved (set again by its next try)
+bool Guests::dropLitter(Guest &g) {
+  const int x = static_cast<int>(std::floor(g.x)), y = static_cast<int>(std::floor(g.y));
+  const MapTile *t = this->map ? this->map->getTile(x, y) : nullptr;
+  if (!this->items || !t || g.state == State::Water)
+    return false;
+  const int qx = static_cast<int>(std::floor(g.x * 2)), qy = static_cast<int>(std::floor(g.y * 2));
+  bool taken = this->index && (this->index->quarterMask(x, y) >> ((qx & 1) + (qy & 1) * 2) & 1);
+  for (const ZooItems::Item &i : this->items->items())
+    taken = taken || (static_cast<int>(std::floor(i.x * 2)) == qx && static_cast<int>(std::floor(i.y * 2)) == qy);
+  ZT_STEP("0x52da40", "Drops its rubbish", {"x", g.x}, {"y", g.y}, {"room on that quarter", taken ? "no: keeps it" : "yes"});
+  g.litterKept = taken;
+  if (taken)
+    return false;
+  this->items->add(ZooItems::Kind::Litter, -1, g.x, g.y);
+  g.trash = false;
+  return true;
+}
+
+// Task67_GoToBuilding::atTarget (zoo.exe 0x42c8af), at the entrance (not
+// back from a ride, Task66's 0x66): the building looked for again with
+// room (class slot 0x2e8) - none: "%s is too crowded." (10243) of it, and
+// the task over. A cCommerce building (type +0x23d) priced at or over
+// cItemExpensive x its default (economy.cfg; [0x638048]+0x118) when it
+// stands on its entrance (0x4373eb): "The prices at the %s are too high"
+// (10073) of it, cPriceAngry1Change (0x533480), and it doesn't go in or
+// pay - the task over (slot 0x178). Else in (task 0x68). 0x4373eb: a
+// 'fun' or 'showtrick' building; any other judges its price inside
+// (guestJudgePrice 0x42d1e2: addUser). (Before it, a tile short of the
+// entrance, task 0x66's own look: turnedAway's note)
+// Once inside (goingIn: Task68_EnterBuilding::atTarget 0x42cd39) its room is
+// looked at once more, the same way (0x5ad8ea), its price not
+bool Guests::atEntrance(Guest &g) {
+  const PlacedObjects::Object &o = this->objects->objects()[static_cast<size_t>(g.building)];
+  const BuildingInfo &b = infoOf(PlacedObjects::fileOf(o));
+  const float price = priceOf(o, b);
+  const bool full = !hasRoom(g, g.building);
+  const bool atFun = b.satisfies.count("fun") || b.satisfies.count("showtrick");
+  const bool tooDear = !full && !g.goingIn && b.commerce && atFun && b.price * Original::economy().itemExpensive <= price;
+  ZT_STEP("0x42c8af", "At the entrance: room, and the price against cItemExpensive", {"building", o.typeName},
+          {"cCapacity", b.capacity}, {"price", price}, {"default", b.price},
+          {"cItemExpensive", Original::economy().itemExpensive}, {"commerce", b.commerce ? 1 : 0},
+          {"verdict", full ? "full" : tooDear ? "too dear: not in" : "in"});
+  if (full) {
+    turnedAway(g, true);
+    return false;
+  }
+  if (tooDear) {
+    recordVisit(g, o); // (0x5334ea -> 0x4a840e)
+    think(g, 10073, buildingName(o));
+    g.dHappy += static_cast<float>(this->typeList[g.type].priceAngry);
+    g.building = -1;
+    g.need.clear();
+    g.recheck = true; // (slot 0x178)
+    play(g, "stand", static_cast<float>(Original::updateMs) / 1000.0f);
+    return false;
+  }
+  return true;
+}
+
+// Task68_EnterBuilding::whileGoing 0x42a7cf: from the entrance onto the
+// building's own tile facing it (0x42b875), arrived once on it (checkArrived
+// 0x42a789), then taken in; with cUserStaysOutside (type +0x1a6) or
+// cUserTeleportsInside (+0x1a7) it stays where it is (0x4a723c). The way in
+// runs to that tile's edge, 20/64 or 44/64 along it by the way it goes, the
+// guest's units an update taken along the longer way, whole (straight 2 of 64,
+// slanting 1). measured: the Lab's Play original 12-22, ten going in - a
+// bathroom from (-0.5, 1.19) to (-0.19, 0.48) of its middle in 3.1 s, a swing
+// (0.48, -0.81) to (0.19, -0.5) in 1.4 s, a photo booth (-1.5, 0.19) to
+// (-0.5, 0.19) in 2.2 s. ours: from the east, 20/64 as the other three have
+// it (none seen going in that way)
+bool Guests::walkIn(Guest &g) {
+  const PlacedObjects::Object &o = this->objects->objects()[static_cast<size_t>(g.building)];
+  const BuildingInfo &b = infoOf(PlacedObjects::fileOf(o));
+  if (b.staysOutside || b.teleports)
+    return false;
+  float hx = b.fx / 4.0f, hy = b.fy / 4.0f;
+  if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+    std::swap(hx, hy);
+  // the building's tiles, and how far outside them the guest's tile is
+  const int x0 = static_cast<int>(std::floor(o.x - hx)), x1 = static_cast<int>(std::floor(o.x + hx - 0.01f));
+  const int y0 = static_cast<int>(std::floor(o.y - hy)), y1 = static_cast<int>(std::floor(o.y + hy - 0.01f));
+  const int tx = static_cast<int>(std::floor(g.x)), ty = static_cast<int>(std::floor(g.y));
+  const int bx = std::clamp(tx, x0, x1), by = std::clamp(ty, y0, y1);
+  if (std::abs(bx - tx) + std::abs(by - ty) != 1)
+    return false; // (ours: on it already, or not beside it)
+  const float ex = bx + (bx > tx ? 0.0f : bx < tx ? 63.0f : by < ty ? 20.0f : 44.0f) / 64.0f;
+  const float ey = by + (by > ty ? 0.0f : by < ty ? 63.0f : bx > tx ? 44.0f : 20.0f) / 64.0f;
+  const float dx = std::fabs(ex - g.x), dy = std::fabs(ey - g.y), dist = std::hypot(dx, dy), along = std::max(dx, dy);
+  if (dist < 1.0f / 64.0f)
+    return false;
+  const float unitsPerTileSecond = 64.0f * static_cast<float>(Original::updateMs) / 1000.0f;
+  const float units = std::max(1.0f, std::floor(walkSpeed(g) * unitsPerTileSecond * along / dist + 0.01f));
+  g.path.assign(1, {ex, ey});
+  g.byTiles = false;
+  g.pathAt = 0;
+  g.speed = units / unitsPerTileSecond * dist / along;
+  g.anim = "walk";
+  g.goingIn = true;
+  ZT_STEP("0x42a7cf", "Goes inside: onto the building's tile", {"building", o.typeName}, {"to x", ex}, {"to y", ey},
+          {"seconds", dist / g.speed});
+  return true;
 }
 
 // At its door: in for cTimeInside seconds (out of sight if cHideUser),
@@ -1252,56 +1534,18 @@ void Guests::useBuilding(Guest &g) {
     if (!can.trashCan || can.fill <= 24) {
       if (can.trashCan)
         can.fill++;
-    } else if (this->items) {
-      this->items->add(ZooItems::Kind::Litter, -1, g.x, g.y);
+      g.trash = false;
+    } else {
+      dropLitter(g); // (0x59d7dd -> 0x52db44)
     }
-    g.trash = false;
     g.building = -1;
     g.need.clear();
     play(g, "stand", 0.5f);
     return;
   }
-  // Task67_GoToBuilding::atTarget (zoo.exe 0x42c8af), at the entrance (not
-  // back from a ride, Task66's 0x66): the building looked for again with
-  // room (class slot 0x2e8) - none: "%s is too crowded." (10243) of it, and
-  // the task over. A cCommerce building (type +0x23d) priced at or over
-  // cItemExpensive x its default (economy.cfg; [0x638048]+0x118) when it
-  // stands on its entrance (0x4373eb): "The prices at the %s are too high"
-  // (10073) of it, cPriceAngry1Change (0x533480), and it doesn't go in or
-  // pay - the task over (slot 0x178). Else in (task 0x68). (Before it, the
-  // walk there: guestGoToBuilding 0x43b2f6 makes task 0x66 for a building
-  // without cHoldsOntoUser (type +0x1a4: only the grandstands have it), and
-  // Task66's atTarget 0x4a830c looks again for room - none: "%s is too
-  // crowded." of it, facing it, the task over; room: task 0x67 to the
-  // entrance. ours: one walk to the entrance and this one look - the same
-  // look, the same thought)
-  if (g.ride == 0) {
-    int users = 0;
-    for (const Guest &o2 : this->list)
-      users += &o2 != &g && o2.building == g.building && o2.state == State::Using ? 1 : 0;
-    const float price = priceOf(o, b);
-    const bool full = users >= b.capacity;
-    const bool tooDear = !full && b.commerce && b.price * Original::economy().itemExpensive <= price;
-    ZT_STEP("0x42c8af", "At the entrance: room, and the price against cItemExpensive", {"building", o.typeName},
-            {"users", users}, {"cCapacity", b.capacity}, {"price", price}, {"default", b.price},
-            {"cItemExpensive", Original::economy().itemExpensive}, {"commerce", b.commerce ? 1 : 0},
-            {"verdict", full ? "full" : tooDear ? "too dear: not in" : "in"});
-    if (full || tooDear) {
-      // (either way, on its door square (0x4373eb), the building onto its
-      // visited list: 0x4a840e)
-      recordVisit(g, o);
-      if (full) {
-        think(g, 10243, buildingName(o));
-      } else {
-        think(g, 10073, buildingName(o));
-        g.dHappy += static_cast<float>(this->typeList[g.type].priceAngry);
-      }
-      g.building = -1;
-      g.need.clear();
-      play(g, "stand", 0.5f);
-      return;
-    }
-  }
+  if (g.ride == 0 && !atEntrance(g))
+    return;
+  g.goingIn = false;
   g.state = State::Using;
   g.hidden = b.hideUser;
   // (Task68_EnterBuilding: begin 0x42cc04, whileGoing 0x42a7cf walks it in
@@ -1337,13 +1581,19 @@ void Guests::useBuilding(Guest &g) {
     }
   }
   addUser(g, this->objects->all()[g.building], b);
-  play(g, g.need == "energy" ? "stand" : "stand", std::max(0.5f, b.timeInside));
+  // (Task6a's checkArrived 0x42a1db: over once the AI clock, [0x638098]+0xec -
+  // whole mAITicks, a second each - is cTimeInside past what it was at the
+  // start (+0x138): up to a second short of it. measured: the Lab's Play
+  // original 12-22, gift shop 853..963 game minutes of 960, carousel
+  // 1326..1374 of 1440, burger stand 251..357 of 360)
+  const float intoTick = static_cast<float>(this->clock - std::floor(this->clock));
+  play(g, "stand", std::max(static_cast<float>(Original::updateMs) / 1000.0f, b.timeInside - intoTick));
   if (!b.useSound.empty() && this->sounds && this->useSoundStart)
     this->useSoundStart(g.building); // (0x42ce0a -> 0x42cc1a)
 }
 
 // zoo.exe ZTBuilding::buildingAddUser 0x42ce0a, its guest's part: the
-// building's visitors (+0x190 this month, +0x198 in all) counted for a guest
+// building's visitors (+0x190 in all, +0x198 this month) counted for a guest
 // not on its ride (class slot 0x264, 0x43a837: +0x284 set). That guest then
 // gets the type's cUsedThought (type slot 0x54), and: at a building on the
 // "fungift" list (0x41239d with the string 0x63b040 - 0x566f0a: the ring
@@ -1533,6 +1783,11 @@ void Guests::goEat(Guest &g) {
 // ours: on a path, walkable() (a path out of the exhibits); off one,
 // fleeGround() (zoo ground, not blocked, not water); +0x1bc not read
 bool Guests::walkAbout(Guest &g) {
+  struct About {
+    bool &on;
+    explicit About(bool &b) : on(b) { on = true; }
+    ~About() { on = false; }
+  } about(g.walkingAbout); // (zoo.exe 0x43d948 sets +0x20f while it picks)
   if (!this->map || !this->fences)
     return false;
   const int W = this->map->getWidth(), H = this->map->getHeight();
@@ -1597,11 +1852,17 @@ bool Guests::walkAbout(Guest &g) {
           paths.push_back({sx + dx, sy + dy});
     ZT_STEP("0x428cc9", "Walk about: first a path tile on a ring round it", {"half width", px}, {"half height", py},
             {"tiles", static_cast<int>(paths.size())});
-    if (!paths.empty()) {
-      auto [gx, gy] = paths[static_cast<size_t>(rnd(static_cast<int>(paths.size())))];
-      if (walkTo(g, gx, gy, speed))
-        return true;
-    }
+    // No path tile on the ring: 0x428cc9 gives back the last tile it looked
+    // at all the same ([esp+0x14], only written over when it found one), the
+    // ring's far corner (+half width, +half height), or none when that is off
+    // the map - so guests by the end of a path walk out over the grass, down
+    // and right (measured: a zoo with no paths past its gate, 96 of 96 routes
+    // off the paths went to such a corner, Lab Play original 12-22)
+    int gx = sx + px, gy = sy + py;
+    if (!paths.empty())
+      std::tie(gx, gy) = paths[static_cast<size_t>(rnd(static_cast<int>(paths.size())))];
+    if (gx < W && gy < H && walkTo(g, gx, gy, speed))
+      return true;
   }
   std::vector<std::pair<int, int>> ring;
   for (int dx = -rx; dx <= rx; dx++)
@@ -1778,6 +2039,7 @@ bool Guests::waterTo(Guest &g, int tx, int ty, const Move &m) {
   if (points.size() < 2)
     return false;
   g.path.assign(points.begin() + 1, points.end());
+  g.byTiles = false;
   g.pathAt = 0;
   const Type &t = this->typeList[g.type];
   // (its rate by the units' movement rule - zoo.exe 0x435c42)
@@ -2528,6 +2790,7 @@ bool Guests::routeToTour(Guest &g, int tx, int ty) {
     if (static_cast<int>(std::floor(g.x)) != x || static_cast<int>(std::floor(g.y)) != y)
       return false;
     g.path = {{g.x, g.y}};
+    g.byTiles = false;
     g.pathAt = 0;
     g.speed = t.speed;
     return true;
@@ -2558,6 +2821,51 @@ bool Guests::fleeGround(int x, int y) const {
   const MapTile *t = this->map->getTile(x, y);
   return t && t->terrainType != 9 && t->terrainType != 10 &&
          this->fences->tileFit(x, y, *this->map) == Fences::Fit::Ok;
+}
+
+// Away from the predator it saw (zoo.exe task 0x75, Task75_AvoidPredator:
+// chooseTask 0x50d079 clears its goal and gives it cNonPathCostEmergency;
+// whileGoing 0x4a557f, with no way yet, animalFleeTarget 0x4a639e): of the
+// tiles cPredatorRadius + 2 out, in Animals::fleeRing's order, the first it can
+// get to, else a ring nearer, down to 1; none, a walk about (0x4a65ab ->
+// 0x43d948). A tile must be a path (its slot 0x168, 0x428f76, called with 0,
+// its +0x1bc 2 - measured: 112 of 112 looks, the Lab's Play original 12-22);
+// the way there may cross open ground
+void Guests::flee(Guest &g) {
+  const Type &type = this->typeList[g.type];
+  const Animals::Member *near = this->animals->member(g.predator);
+  // Off its tour, out of its errand (and of getting up, just mauled)
+  g.caughtLines.clear();
+  g.caughtLine = 0;
+  g.eatStep = -1;
+  g.guide = -1;
+  g.tourHeard = false;
+  g.building = g.wantAt = -1;
+  g.need.clear();
+  g.want.clear();
+  g.target = -1;
+  g.gawkObject = -1;
+  bool ran = false;
+  if (near) {
+    const int gx = static_cast<int>(std::floor(g.x)), gy = static_cast<int>(std::floor(g.y));
+    const int ax = static_cast<int>(std::floor(near->x)), ay = static_cast<int>(std::floor(near->y));
+    for (int r = this->predatorRadius + 2; r >= 1 && !ran; r--)
+      for (auto [x, y] : Animals::fleeRing(gx, gy, ax, ay, r))
+        if (this->map->getTile(x, y) && walkable(x, y) && this->fences->insideZoo(x, y) &&
+            walkTo(g, x, y, type.runSpeed, true)) {
+          ran = true;
+          break;
+        }
+  }
+  if (!ran && walkAbout(g)) {
+    g.speed = type.runSpeed;
+    g.anim = "run_terror";
+    ran = true;
+  }
+  g.state = State::Fleeing;
+  // ours: nowhere at all to go, it stands there a while and tries again
+  if (!ran)
+    play(g, "jump_terror", 2.0f);
 }
 
 // The predator a guest sees (zoo.exe animalFindPredator 0x4369b9, the
@@ -2788,9 +3096,11 @@ bool Guests::preyPosition(int guest, float &x, float &y) const {
 
 // zoo.exe 0x50ed8f (from animalCaughtTarget 0x4a6043): the guest's
 // attacker (+0x22c) its predator, and its set "bCaughtBy" + the predator's
-// type name and sex letter; none such, bCaughtBylionm (bCaughtBylionf for a
-// female). Its lines then run one by one (caughtNext)
-void Guests::caught(int guest, int animal, const std::string &animalKey, bool female, const std::string &animalName) {
+// type name and its own letter (type +0xa4: m, f, or y a young one's - ten
+// kinds' young attack, cBabiesAttack); none such, bCaughtBylionm
+// (bCaughtBylionf for a female, 0x5d995d). Its lines then run one by one
+// (caughtNext)
+void Guests::caught(int guest, int animal, const std::string &animalKey, bool female, const std::string &animalName, bool young) {
   for (Guest &g : this->list) {
     if (g.id != guest)
       continue;
@@ -2801,10 +3111,9 @@ void Guests::caught(int guest, int animal, const std::string &animalKey, bool fe
     g.pathAt = 0;
     g.building = -1;
     g.attacker = animal;
-    const char sex = female ? 'f' : 'm';
-    auto it = this->caughtSets.find("bcaughtby" + animalKey + sex);
+    auto it = this->caughtSets.find("bcaughtby" + animalKey + (young ? 'y' : female ? 'f' : 'm'));
     if (it == this->caughtSets.end())
-      it = this->caughtSets.find(std::string("bcaughtbylion") + sex);
+      it = this->caughtSets.find(female && !young ? "bcaughtbylionf" : "bcaughtbylionm");
     g.caughtLines = it != this->caughtSets.end() ? it->second : std::vector<std::string>{};
     g.caughtLine = 0;
     think(g, 10246, animalName);
@@ -2814,7 +3123,10 @@ void Guests::caught(int guest, int animal, const std::string &animalKey, bool fe
 }
 
 // The caught guest's set, line by line (zoo.exe behaviourRunnerUpdate
-// 0x435e57: a done line moves on at once, a playing one waits for its end):
+// 0x435e57: a done line moves on at once; a play's is done as its animation
+// starts, 0x4383e3 and 0x440bde: +0x9c == +0x8c, so fShowPredator runs as
+// getupall starts - a man eaten never gets up. ours: not eaten, he's up
+// before he walks on):
 // fPlayWithSound(anim, sound) 0x438399 and fPlay(anim) 0x440b92 play it
 // through; fPlaySetTerrain 0x4314d6 runs its land set (a guest is caught on
 // land); fHidePredator 0x50e879 -> 0x50e816: the attacker (0x412259) hidden
@@ -2823,7 +3135,11 @@ void Guests::caught(int guest, int animal, const std::string &animalKey, bool fe
 // its +0x22c cleared) and +0x20d (frozen) cleared. The set over, it's on its
 // way (leaving: it's been attacked)
 void Guests::caughtNext(Guest &g) {
+  bool playing = false; // (a play started: only fHide/fShowPredator after it)
   while (g.caughtLine < g.caughtLines.size()) {
+    if (playing && g.caughtLines[g.caughtLine].rfind("fhidepredator", 0) != 0 &&
+        g.caughtLines[g.caughtLine].rfind("fshowpredator", 0) != 0)
+      return;
     const std::string line = g.caughtLines[g.caughtLine++];
     const size_t open = line.find('(');
     std::string fn = line.substr(0, open);
@@ -2847,7 +3163,8 @@ void Guests::caughtNext(Guest &g) {
       // (its roar: the cats a soft growl, the bears a roar)
       if (fn == "fplaywithsound" && args.size() > 1 && this->sounds && this->soundFile.count(args[1]))
         Sound::get().play(this->soundFile[args[1]], this->soundAtten[args[1]] + 600);
-      return;
+      playing = true;
+      continue;
     }
     if (fn == "fplaysetterrain" && !args.empty()) {
       auto it = this->caughtSets.find(args[0]);
@@ -2872,6 +3189,8 @@ void Guests::caughtNext(Guest &g) {
       continue;
     }
   }
+  if (playing)
+    return;
   g.caughtLines.clear();
   g.caughtLine = 0;
   if (g.attacker >= 0 && this->showPredator) {
@@ -3050,17 +3369,9 @@ void Guests::decide(Guest &g) {
     g.leaving = true;
   }
   // Eating standing up (Task6d_EatStanding): its bEatStanding set's
-  // fPlay(idle) after the eatstanding play, then done (checkArrived
-  // 0x52d9c4: the set over)
-  if (g.eatStep == 0 && !g.leaving) {
-    g.eatStep = 1;
-    float secs = 1.0f;
-    if (Animation *a = this->art(g, "idle"))
-      if (a->frameTimeMs() > 0 && a->frameCount() > 0)
-        secs = a->frameCount() * a->frameTimeMs() / 1000.0f;
-    play(g, "idle", secs);
-    return;
-  }
+  // eatstanding play over, the set's fPlay(idle) starts and the set is done
+  // with it (0x440b92; checkArrived 0x52d9c4). Measured, the Lab's Play
+  // original 12-22: 2.3 s a man, 2.6 a woman - the play alone (2.1, 2.5)
   // No seat for its food (Task6c_Eat): no walk about made yet - whileGoing
   // 0x52d955 tries again
   if (g.eatStep == kEatWalkAbout && !g.leaving && g.inventory[0]) {
@@ -3069,11 +3380,21 @@ void Guests::decide(Guest &g) {
     return;
   }
   g.eatStep = -1;
+  // A predator seen (+0x24c): away from it before all else (chooseTask at
+  // 0x50d079) - none near by now, the flag cleared (0x58c438)
+  if (g.sawPredator && !g.puking) {
+    g.predator = findPredator(g);
+    if (g.predator >= 0) {
+      flee(g);
+      return;
+    }
+    g.sawPredator = false;
+  }
   // Leaving (Task71: begin 0x4a67eb, whileGoing 0x4233ea -> guestLeaveZoo
   // 0x4a6889): to the gate; afraid (+0x33a), "I'm leaving the zoo.  Animals
-  // are running free!" (10247) and running there (bRunFromPredator, the
-  // emergency off-path cost - "Leaving Zoo - Saw Escaped Animal"); attacked
-  // (+0x33b), running there too, the thought only when afraid (0x4a67eb).
+  // are running free!" (10247) and running there (bRunFromPredator -
+  // "Leaving Zoo - Saw Escaped Animal"; its route by cNonPathCost: walkTo);
+  // attacked (+0x33b), running there too, the thought only when afraid (0x4a67eb).
   // chooseTask makes task 0x71 at priority 1 (0x4a6a37) for a guest that
   // wants to leave (0x43a7e9: +0x339 set, not scared +0x24c / +0x25c, its task
   // not 0x71, 0x75, 0x7f or 0x68-0x6a, not on the water: ours is this branch)
@@ -3085,7 +3406,7 @@ void Guests::decide(Guest &g) {
     if (g.sawEscape)
       think(g, 10247);
     const bool run = g.sawEscape || g.attacked;
-    if (!walkTo(g, this->entranceX, this->entranceY, run ? t.runSpeed : t.speed, run))
+    if (!walkTo(g, this->entranceX, this->entranceY, run ? t.runSpeed : t.speed))
       g.x = -1000; // (nowhere to walk: gone)
     return;
   }
@@ -3099,6 +3420,28 @@ void Guests::decide(Guest &g) {
     if (!g.stinkSick)
       g.recheck = true;
     g.stinkSick = false;
+  }
+  // Done with something (+0x33e): it stands till its needs are looked at
+  // (needsTick 0x43ab00, once a second, clears it) and only then goes on to
+  // the next - a new walk about is refused while it's set (mayWalkOn
+  // 0x422594). Measured, the Lab's Play original 12-22: of 682 tasks ended
+  // every next one but going to eat came once it was clear, in the same
+  // look; 0.34 s after a walk about at the median, 1.02 at most
+  // (its goal set in the middle of the task now done, a meal eaten standing:
+  // off there - measured, the Lab's Play original 12-22: 0x6d, then 0x66)
+  if (!g.want.empty()) {
+    goToWant(g);
+    return;
+  }
+  if (g.recheck) {
+    ZT_STEP("0x422594", "Done with something: waits for its needs check");
+    g.state = State::Walking;
+    g.target = -1;
+    g.gawkObject = -1;
+    g.waitCheck = true;
+    g.waitMs = 0;
+    play(g, "stand", 2.0f * static_cast<float>(kTickMs) / 1000.0f);
+    return;
   }
   // Sick from a smell (zoo.exe chooseTask 0x5b0509: +0x336 set, not in a
   // building): cSickChance in 100, then Task79_GuestSick (begin 0x5b0635:
@@ -3237,8 +3580,19 @@ void Guests::decide(Guest &g) {
                                                 : "Picks an attraction it hasn't been to (the one drawn)",
               {"attraction", o.typeName}, {"index", roll - unseen}, {"attractions left", static_cast<int>(fun.size())},
               {"exhibits unseen", unseen});
-      if (seekBuilding(g, "fun", 1000, true, drawn))
+      if (hasRoom(g, drawn) && seekBuilding(g, "fun", 1000, false, drawn))
         return;
+      // (no slot with room for it - its kind's, or in use - or no way there:
+      // the task is over there and then, nothing said and no visit counted,
+      // +0x33e set, and the next update draws again (chooseTask 0x440eb7:
+      // only a pick that led nowhere, task 0x64, is followed by a walk
+      // about). measured: the Lab's Play original 12-22, turned away from a
+      // busy swing, slide or bounce house at once: visits +0, no 10243)
+      ZT_STEP("0x42c02b", "No room for it there, or no way: draws again", {"attraction", o.typeName});
+      g.recheck = true;
+      g.target = -1;
+      play(g, "stand", static_cast<float>(Original::updateMs) / 1000.0f);
+      return;
     } else if (total > 0 && roll >= unseen + static_cast<int>(fun.size())) {
       int sx = -1, sy = -1;
       const int id = pickScenery(g, sx, sy);
@@ -3330,7 +3684,14 @@ void Guests::playGawk(Guest &g) {
   int total = std::max(1, t.gawkWeights[0] + t.gawkWeights[1] + t.gawkWeights[2]);
   int roll = std::uniform_int_distribution<int>(0, total - 1)(this->rng);
   std::string anim = roll < t.gawkWeights[0] ? "gawk1" : roll < t.gawkWeights[0] + t.gawkWeights[1] ? "camera" : "stand";
-  if (const Fences::Exhibit *ex = this->fences->exhibit(g.target)) {
+  // (Task70_ViewAnimals::begin 0x42e57e: it faces, +0x12c, the way its view
+  // was found, +0x328 - from its tile towards the exhibit, one of the 8 -
+  // for the whole visit. ours: with none kept, the exhibit's middle)
+  if (this->areaInSlot && g.viewWay >= 0) {
+    const float angle = (g.viewWay & 7) * 3.14159265f / 4.0f;
+    g.fx = std::sin(angle);
+    g.fy = -std::cos(angle);
+  } else if (const Fences::Exhibit *ex = this->fences->exhibit(g.target)) {
     float cx = 0, cy = 0;
     for (auto [x, y] : ex->tiles) {
       cx += x + 0.5f;
@@ -3965,6 +4326,13 @@ void Guests::tick(Guest &g) {
       const bool inExhibit = this->fences->exhibitAt(static_cast<int>(std::floor(g.x)), static_cast<int>(std::floor(g.y))) >= 0;
       if (inExhibit ? findPredator(g) < 0 : this->animals->escapedCount() == 0)
         g.sawEscape = false;
+      // (off for the gate running: calm, it walks on - its next set by +0x33a,
+      // 0x4a68e9. Measured, the Lab's Play original 12-22: 0.70 tiles a
+      // second a man or woman, 0.46 a child, 0.23 once calm)
+      if (!g.sawEscape && g.state == State::Leaving && !g.attacked && !g.path.empty()) {
+        g.speed = walkSpeed(g);
+        g.anim = "walk";
+      }
     }
   }
   // A predator near (zoo.exe 0x43abf9, every cChaseCheck; not while
@@ -3976,7 +4344,14 @@ void Guests::tick(Guest &g) {
   // cNonPathCostEmergency, the predator kept at +0x22c)
   if (--g.chaseCheck < 0) {
     g.chaseCheck = type.chaseCheck - 1;
-    if (g.state != State::Fleeing && g.state != State::Caught && g.state != State::Water) {
+    // (mauled, only while its attacker has it: the set is over as its last
+    // line, getting up, starts to play - so a predator near then sends it
+    // running before it's up. measured 12-22, the Lab's Play original: let go
+    // 6.6 s after an Allosaurus caught it, running 1.9 s later of getupall's
+    // 4.6 - 5.6 tiles in the next 8.0 s, its run's 0.70 a second; a lion's 2.1
+    // s later)
+    const bool mauled = g.state == State::Caught && g.attacker >= 0;
+    if (g.state != State::Fleeing && !mauled && g.state != State::Water) {
       const Animals::Member *near = this->animals->member(findPredator(g));
       if (!near) {
         g.sawPredator = false;
@@ -4004,30 +4379,16 @@ void Guests::tick(Guest &g) {
           think(g, kOutOfExhibit);
         else
           think(g, kRun, near->name);
-        // Off its tour, out of its errand
-        g.eatStep = -1;
-        g.guide = -1;
-        g.tourHeard = false;
-        g.building = -1;
-        g.need.clear();
-        g.target = -1;
-        g.gawkObject = -1;
-        g.state = State::Fleeing;
-        // ours: where to - away from it, over the paths or open ground
-        float ax = g.x - near->x, ay = g.y - near->y, ad = std::max(0.01f, std::hypot(ax, ay));
-        bool ran = false;
-        for (int r = 10; r >= 3 && !ran; r -= 2)
-          for (int tries = 0; tries < 6 && !ran; tries++) {
-            int x = gx + static_cast<int>(std::lround(ax / ad * r)) + std::uniform_int_distribution<int>(-2, 2)(this->rng);
-            int y = gy + static_cast<int>(std::lround(ay / ad * r)) + std::uniform_int_distribution<int>(-2, 2)(this->rng);
-            ran = fleeGround(x, y) && walkTo(g, x, y, type.runSpeed, true);
-          }
-        std::string scream = type.kind == Kind::Man ? "man_scream" : type.kind == Kind::Woman ? "woman_scream"
-                             : type.kind == Kind::Boy ? "boy_scream" : "girl_scream";
-        if (this->sounds && this->soundFile.count(scream))
-          Sound::get().play(this->soundFile[scream], this->soundAtten[scream] + 800);
-        if (!ran)
-          play(g, "jump_terror", 2.0f);
+        // (going into a building, in it or coming out - tasks 0x68 to 0x6a -
+        // it runs once it's out: chooseTask 0x43a6e4 at 0x50d2c4; a
+        // grandstand's guests at once. ours: they're the shows', showTank)
+        if (g.state != State::Using && !g.goingIn) {
+          flee(g);
+          std::string scream = type.kind == Kind::Man ? "man_scream" : type.kind == Kind::Woman ? "woman_scream"
+                               : type.kind == Kind::Boy ? "boy_scream" : "girl_scream";
+          if (this->sounds && this->soundFile.count(scream))
+            Sound::get().play(this->soundFile[scream], this->soundAtten[scream] + 800);
+        }
       }
     }
   }
@@ -4063,11 +4424,33 @@ void Guests::tick(Guest &g) {
   // nearest that has room (anywhere: 0xb504; a seat within cSearchRadius);
   // none, "I can't find anything to eat." or, all full, "%s is too crowded."
   // only
+  // In the middle of a task its goal is only noted (+0x24e the kind, +0x244 and
+  // +0x214 where): chooseTask 0x43a6e4 sends it there once the task's done
+  // (0x43b1d8..0x43b248) - a stroll's end clears the goal first, so its needs
+  // are looked at afresh there and a souvenir's roll is made again. Watching
+  // an exhibit or scenery it's off at once. measured: the Lab's Play original
+  // 12-22: 25 of 25 wishes in mid-stroll walked on, none went on them after;
+  // hungry on the way to scenery 8 of 8 walked on (20 to 37 s), there 0.1 s,
+  // then off to eat; looking at scenery 6 of 6 broke it off. ours: on a tour
+  // off at once as before (not measured)
+  const bool midTask = g.state == State::Walking && g.building < 0 && g.guide < 0 && (!g.path.empty() || g.eatStep != -1);
+  auto goFor = [&](const std::string &kind, int radius, bool crowdedThought = true, int only = -1) {
+    if (!midTask)
+      return seekBuilding(g, kind, radius, crowdedThought, only);
+    const Guest was = g;
+    if (!seekBuilding(g, kind, radius, crowdedThought, only))
+      return false;
+    const int at = g.building;
+    g = was;
+    g.want = kind;
+    g.wantAt = at;
+    return true;
+  };
   auto need = [&](int &check, int period, float &delta, float value, int increment, int threshold, int limit,
                   int angry, int wantThought, int noneThought, const char *what) {
     // (off for it already - its goal +0x24e that kind, or "eat" for food:
     // no increment and no anger at its limit; zoo.exe 0x43bb49)
-    const bool goingFor = g.need == what || (std::string(what) == "food" && g.need == "eat");
+    const bool goingFor = g.need == what || g.want == what || (std::string(what) == "food" && g.need == "eat");
     if (!g.recheck) {
       if (--check >= 0)
         return;
@@ -4085,19 +4468,17 @@ void Guests::tick(Guest &g) {
     const int hand = handFor(what);
     if (hand >= 0 && hand <= 1 && g.inventory[hand])
       return;
-    // (not inside a building or at its door - 0x43735c, guestAtBuildingEntrance
-    // 0x4373eb; on its way to one for something else it turns off for this:
-    // guestHungerTick 0x43ad57 asks nothing of its goal, only the water
-    // (0x410fe0), leaving (task 0x71) and a tank tile (slot 0x268); read in
-    // its C, 11-22 (the Lab's Play original: hungry guests over
-    // cHungerThreshold mostly on their way to the hot dog stand's door,
-    // +0x244, its user count +0x18c 0 meanwhile). ours: one already off
-    // for this same need keeps its way rather than starting it again)
-    if (value >= threshold && g.state != State::Using && !goingFor && !g.leaving && g.state != State::Fleeing &&
+    // (not one off to a building already, for whatever it is: 0x43735c looks
+    // at what stands at its goal, +0x244's tile at +0x214 - a food, drink,
+    // restroom, gift, trash, seat or 'eat' building (0x43a819), a 'fun' one
+    // or a show's stand (0x4373eb). Measured, the Lab's Play original 12-22:
+    // 12 of 12 hungry or thirsty guests on their way to an attraction or a
+    // gift shop went on to it as their check came round)
+    if (value >= threshold && g.state != State::Using && g.building < 0 && g.want.empty() && !goingFor && !g.leaving && g.state != State::Fleeing &&
         !g.puking && g.eatStep == -1 && g.state != State::Water) {
       think(g, wantThought);
       const bool seat = std::string(what) == "energy";
-      if (!seekBuilding(g, what, seat ? this->searchRadius : 1000)) {
+      if (!goFor(what, seat ? this->searchRadius : 1000)) {
         if (!this->seekFull && !this->seekNoRoute)
           think(g, noneThought);
         // (no seat: guestFindSeat 0x5adfac sets +0x33e - the checks after
@@ -4115,32 +4496,65 @@ void Guests::tick(Guest &g) {
        type.angryThirst, 10082, kThirstyNoDrink, "drink");
   need(g.energyCheck, type.energyCheck, g.dTired, g.tired, type.energyIncrement, type.energyThreshold, type.maxEnergy,
        type.angryEnergy, kTired, 10093, "energy");
-  // The trash check (zoo.exe 0x43aedc), every cTrashCheck (30) while it isn't
-  // off to a building: cAngryTrashChange (-5) unless it's on its way to a
-  // trash can (+0x24e, its goal, isn't "trash") - every guest, holding
-  // litter or not: unlike its needs, no measure first. Seen live (Play
-  // original): every guest loses 5 each ~2.5 days, oldest lowest. Just done
-  // with something (+0x33e): no countdown and no loss, only the litter
-  if (g.building < 0 && (g.recheck || --g.trashCheck < 0)) {
+  // The trash check (zoo.exe 0x43aedc), every cTrashCheck (30), not in the
+  // water nor leaving (task 0x71): cAngryTrashChange (-5) unless it's on its
+  // way to a trash can (+0x24e, its goal, isn't "trash") - every guest,
+  // holding litter or not, off to a building or not: unlike its needs, no
+  // measure first. Seen live (Play original): every guest loses 5 each ~2.5
+  // days, oldest lowest. Just done with something (+0x33e): no countdown and
+  // no loss, only the litter
+  if (g.state != State::Water && !g.leaving && (g.recheck || --g.trashCheck < 0)) {
     if (!g.recheck) {
       g.trashCheck = type.trashCheck - 1;
-      ZT_STEP("0x43aedc", "Not off to a trash can: unhappier (cAngryTrashChange)", {"dHappy", g.dHappy, g.dHappy + type.angryTrash});
-      g.dHappy += static_cast<float>(type.angryTrash);
+      if ((g.building < 0 || g.need != "trash") && g.want != "trash") {
+        ZT_STEP("0x43aedc", "Not off to a trash can: unhappier (cAngryTrashChange)", {"dHappy", g.dHappy, g.dHappy + type.angryTrash});
+        g.dHappy += static_cast<float>(type.angryTrash);
+      }
     }
     // Rubbish in hand: a bin within cSearchRadius (guestFindTrashCan
-    // 0x59d5d3: the nearest 'trash' building, then guestGoToBuilding; a guest
+    // 0x59d5d3: the nearest 'trash' building, then guestGoToBuilding; that
+    // one full (+0x19c, 0x18 pieces: 0x43b5b1) or no way to it, one of them
+    // all at random, full or not - findNearestOfKind 0x5a033a, each with room
+    // for it (0x429330: a bin outside the zoo has none); a guest
     // finishing a task at a seat or a bin is sent on to the next by 0x5ad820 -
     // its goal's cell tested by 0x618e3d / 0x618eb3, task 0x66 at priority 4 -
     // ours: seekBuilding, not compared), else
     // dropped as litter (guestDropLitter 0x52da40; not on the water - ours:
-    // kept till back on land), the task over (+0x33e set - ours: not, as
-    // the tick clears it below before the next)
-    if (g.trash && g.state != State::Water) {
+    // kept till back on land), the task over (+0x33e set: the souvenir check
+    // after this one looks at once). Not one off to a building already
+    // (0x43735c, as its needs) nor being sick (+0x33f)
+    if (g.trash && g.building < 0 && g.want.empty() && g.state != State::Using && !g.puking) {
       think(g, 10237);
-      if (g.building < 0 && !seekBuilding(g, "trash", this->searchRadius)) {
-        if (this->items)
-          this->items->add(ZooItems::Kind::Litter, -1, g.x, g.y);
-        g.trash = false;
+      const auto &objs = this->objects->objects();
+      bool off = goFor("trash", this->searchRadius, false);
+      if (!off || objs[static_cast<size_t>(midTask ? g.wantAt : g.building)].fill >= 24) {
+        std::vector<int> bins;
+        for (size_t i = 0; i < objs.size(); i++)
+          if (!objs[i].fence && std::hypot(objs[i].x - g.x, objs[i].y - g.y) <= this->searchRadius &&
+              infoOf(PlacedObjects::fileOf(objs[i])).satisfies.count("trash") && hasRoom(g, static_cast<int>(i)))
+            bins.push_back(static_cast<int>(i));
+        const int other = bins.empty() ? -1 : bins[std::uniform_int_distribution<size_t>(0, bins.size() - 1)(this->rng)];
+        // (its last drop failed, +0x33d: the one at random isn't gone to -
+        // full, another try at dropping it here; else as it was, on its way
+        // to the nearest: 0x5e55f6)
+        bool drop = other < 0;
+        if (other >= 0 && g.litterKept) {
+          drop = objs[static_cast<size_t>(other)].fill >= 24;
+        } else if (other >= 0) {
+          g.want.clear();
+          g.wantAt = g.building = -1;
+          if (!midTask)
+            g.path.clear();
+          drop = !goFor("trash", this->searchRadius, false, other);
+        }
+        if (drop) {
+          g.want.clear();
+          g.wantAt = g.building = -1;
+          g.need.clear();
+          g.path.clear();
+          dropLitter(g);
+          g.recheck = true;
+        }
       }
     }
   }
@@ -4154,14 +4568,20 @@ void Guests::tick(Guest &g) {
       g.souvenirCheck = type.souvenirCheck - 1;
     const int h = static_cast<int>(g.happiness);
     const int chance = h >= 71 && h <= 100 ? type.souvenirHigh : h >= 31 && h <= 70 ? type.souvenirMed : 0;
-    if (!g.souvenir && g.building < 0 && !g.leaving && !g.puking && g.state != State::Water) {
+    // (nor off to eat what it's bought: +0x33f, 0x43c02f)
+    long *looks = this->souvenirLooks[g.recheck ? 1 : 0];
+    if (g.souvenir || g.building >= 0 || !g.want.empty() || g.leaving || g.puking || g.eatStep != -1 || g.state == State::Water) {
+      looks[0]++;
+    } else {
+      looks[1]++;
       g.wantsSouvenir = false;
       const int roll = std::uniform_int_distribution<int>(0, 99)(this->rng);
       ZT_STEP("0x43af5b", "Wants a souvenir? (by its happiness)", {"happiness", h}, {"chance", chance}, {"roll", roll});
       if (roll < chance) {
+        looks[2]++;
         g.wantsSouvenir = true;
         think(g, 10090);
-        if (!seekBuilding(g, "gift", 1000) && !this->seekFull && !this->seekNoRoute)
+        if (!goFor("gift", 1000) && !this->seekFull && !this->seekNoRoute)
           think(g, 10091);
       }
     }
@@ -4393,8 +4813,9 @@ void Guests::putDown(int id, float x, float y) {
   g->y = y;
   g->path.clear();
   g->pathAt = 0;
-  g->building = -1;
+  g->building = g->wantAt = -1;
   g->need.clear();
+  g->want.clear();
   g->hidden = false;
   g->slot = g->sitStep = g->eatStep = -1;
   g->ride = 0;
@@ -4597,22 +5018,80 @@ void Guests::update(float seconds, int zooRating, double admission) {
       g.tickMs -= kTickMs;
       tick(g);
     }
+    // Waiting for them, its chooser runs every update (zoo.exe 0x43b29f, once
+    // it has no goal and no food in hand): rand % 15 == 0 clears +0x33e there
+    // and then, sets +0x20e and runs ZTUnit::chooseTask 0x436109 - a walk
+    // about, its needs and a souvenir not looked at, no attraction drawn.
+    // measured: the Lab's Play original 12-22, 297 of 772 just done with
+    // something went straight to a walk about
+    if (g.waitCheck && g.recheck && !g.leaving && !g.sawPredator && g.want.empty() && g.state == State::Walking &&
+        g.path.empty() && g.building < 0) {
+      g.waitMs += seconds * 1000.0f;
+      while (g.waitMs >= Original::updateMs && g.recheck) {
+        g.waitMs -= Original::updateMs;
+        if (std::uniform_int_distribution<int>(0, Original::guestWalkOnOneIn - 1)(this->rng) != 0)
+          continue;
+        ZT_STEP("0x43b2dc", "Just done with something: walks on without its needs looked at (1 in 15)");
+        g.recheck = false;
+        g.waitCheck = false;
+        this->doneWalkedOn++;
+        g.playFor = 0;
+        wander(g);
+      }
+    }
+    // (its needs looked at: on to the next now, unless off for one of them)
+    if (g.waitCheck && !g.recheck) {
+      this->doneChecked++;
+      g.waitCheck = false;
+      if (g.state == State::Walking && g.path.empty() && g.building < 0)
+        g.playFor = 0;
+    }
     if (g.showTank >= 0)
       continue; // Show routes, seating and exit behavior retain the guest.
+    // Running from a predator (Task75's checkArrived 0x4a5471): none near any
+    // more (chaseOver 0x4a5508), it stops there and then and, not on a ride,
+    // makes for the gate (+0x339, 0x4a629c); one near still, a new way as its
+    // last step begins (0x4a54f2)
+    if (g.state == State::Fleeing && g.pathAt < g.path.size()) {
+      if (findPredator(g) < 0) {
+        ZT_STEP("0x4a5471", "No predator near any more: stops running and leaves the zoo");
+        g.path.clear();
+        g.pathAt = 0;
+        g.sawPredator = false;
+        g.predator = -1;
+        g.leaving = g.ride == 0;
+        g.state = State::Walking;
+        play(g, "stand", 0.0f);
+        continue;
+      }
+      if (g.path.size() - g.pathAt <= 1)
+        flee(g);
+    }
     // Walking
     if (g.pathAt < g.path.size()) {
       auto [tx, ty] = g.path[g.pathAt];
       float dx = tx - g.x, dy = ty - g.y, dist = std::hypot(dx, dy);
       float step = g.speed * seconds;
-      if (dist > 0.0001f) {
+      if (!g.byTiles && dist > 0.0001f) {
         g.fx = dx / dist;
         g.fy = dy / dist;
       }
-      if (dist <= step) {
-        g.x = tx;
-        g.y = ty;
-        g.pathAt++;
-      } else {
+      const size_t was = g.pathAt;
+      if (g.byTiles)
+        Pathfinder::walkTiles({g.x, g.y, g.fx, g.fy, g.lastWay, g.pathAt}, g.path, g.path.size(), step, 20, false);
+      if (g.byTiles ? g.pathAt != was : dist <= step) {
+        if (!g.byTiles) {
+          g.x = tx;
+          g.y = ty;
+          g.pathAt++;
+        }
+        // (a tile short of a building's entrance: turnedAway's first look)
+        if (g.building >= 0 && g.state == State::Walking && g.ride == 0 && g.need != "trash" &&
+            !g.goingIn && g.pathAt + 1 == g.path.size() && !hasRoom(g, g.building)) {
+          turnedAway(g, false);
+          continue;
+        }
+      } else if (!g.byTiles) {
         g.x += dx / dist * step;
         g.y += dy / dist * step;
       }
@@ -4638,12 +5117,29 @@ void Guests::update(float seconds, int zooRating, double admission) {
           // the path's end - arrived - and a guest's off-path cost +0x230
           // back to cNonPathCost; ours keeps none on the guest: walkTo
           // takes it per route)
+          if (!g.goingIn && g.ride == 0 && g.need != "trash" &&
+              g.building < static_cast<int>(this->objects->objects().size())) {
+            if (!atEntrance(g) || walkIn(g))
+              continue;
+          }
           useBuilding(g);
         } else if (g.state == State::Walking && g.gawkObject >= 0) {
           // (there: Task81_GawkObject plays its bGawkObject; the task over
           // once the set is - checkArrived 0x44118f - then atTarget
           // 0x441290 stops it and sets +0x33e: below, when the play ends)
+          // Its goal set on the way: off there at once (goFor's note)
           gawkScenery(g);
+          if (!g.want.empty())
+            goToWant(g);
+        } else if (g.state == State::Walking && g.target >= 0 && !g.want.empty()) {
+          // (its goal set on the way: the watch over as it starts, its goal
+          // cleared and its needs looked at next. measured: the Lab's Play
+          // original 12-22, one guest: 0x70 for 0.1 s, then +0x33e)
+          g.target = -1;
+          g.want.clear();
+          g.wantAt = -1;
+          g.recheck = true;
+          play(g, "stand", 0.0f);
         } else if (g.state == State::Walking && g.target >= 0 && this->fences->exhibit(g.target)) {
           // (at its viewing tile - Task65_Guest: whileGoing 0x43aab4 routes
           // it when it has no route, checkArrived 0x43aa96 arrived on the
@@ -4657,10 +5153,18 @@ void Guests::update(float seconds, int zooRating, double admission) {
           // (no seat for its food: on the walk about's tile - Task6c_Eat's
           // checkArrivedOnTile 0x412603 - atTarget 0x52d9b8: task 0x6d)
           eatStanding(g);
+        } else if (g.state == State::Fleeing) {
+          g.state = State::Walking;
+          play(g, "stand", 0.0f);
         } else {
-          if (g.state == State::Fleeing)
-            g.state = State::Walking;
-          play(g, "stand", 1.0f);
+          // (a walk about's end: Task1::tick 0x436244 -> ZTGuest::walkDone
+          // 0x4225b5 sets +0x33e, so its needs and a souvenir are looked at
+          // there and then. Measured, the Lab's Play original 12-22: 369 of
+          // 369; its goal cleared too, goFor's note)
+          g.want.clear();
+          g.wantAt = -1;
+          g.recheck = true;
+          play(g, "stand", 0.0f);
         }
       }
       continue;
@@ -4917,6 +5421,12 @@ int Guests::buildingGone(int index) {
       g.recheck = true;
     } else if (g.building > index) {
       g.building--;
+    }
+    if (g.wantAt == index) {
+      g.want.clear();
+      g.wantAt = -1;
+    } else if (g.wantAt > index) {
+      g.wantAt--;
     }
   }
   return out;

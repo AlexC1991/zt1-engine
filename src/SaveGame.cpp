@@ -37,7 +37,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x5A543153; // "S1TZ"
 constexpr uint32_t kMapMagic = 0x504D3153; // "S1MP": a map design (saveMap)
-constexpr uint32_t kVersion = 31; // 31: the map's entrance tile (the zoo's inside is found from it). // 30: animals' breath and its check's countdown. // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
+constexpr uint32_t kVersion = 32; // 32: the size of the view the camera was in. // 31: the map's entrance tile (the zoo's inside is found from it). // 30: animals' breath and its check's countdown. // 29: the guests' name counter (Guest N). // 28: animals' fence-test countdowns (a hatched dinosaur's never runs out). // 27: what the goals made available or not (the types' flags). // 26: every staff member's work (keepers' visits, chases, tours and their followers, running from a predator, the helicopter's flight, the set it's playing), its look-for-a-hunter countdown, DRT bases' facing. // 25: the rename cheats' names used once only. // 24: maintenance workers' jobs (their work, its target, route and destination). // 23: DRT bases' recoveries. // 22: guests attacked by a predator. // 21: the flyers in flight, their spawn clock and special days' marks; rubble pieces' groups and types. // 20: guests' visited lists as tiles and their visit counts. // 19: each month's guests in the zoo (books row 25). // 18: guests' recent-species lists. // 17: tank filters' built and serviced days and months in operation. // 16: buildings' opening day (openedDay). // 15: animals' mates, mothers and fathers. // 14: file-based guest favourites and recent exhibits. // 12: imported identity, facing, inventory and status/check timers. // 11: retain tranquilized animals across save/load. // 9: filter definition paths persist per placed filter. // (7: before tanks kept the ground they sank from; 1: before visitors and exhibit books; 2: research progress whole; 3: no shared tank walls; 4: tank walls in height units; 5: no view turn; 6: tank walls in half units)
 
 // A little binary writer and reader: numbers as they are, strings with
 // their length, vectors with their count
@@ -1041,7 +1041,11 @@ bool SaveGame::loadOriginalWorld(World &world) {
       }
       if(selected&&std::isfinite(selected->admission))
         show->admission=std::clamp(double(selected->admission),world.shows.settings.admissionMin,world.shows.settings.admissionMax);
+      // Its next start as the file has it: +0x6c on the AI clock's ticks
+      // (zoo.exe 0x4f2947), as the writer below puts it
       show->clock=0;
+      if(show->frequency>=0 && hab.showNext!=0 && hab.showNext!=0xffffffffu)
+        show->clock=float(world.shows.settings.interval[show->frequency]-(int64_t(hab.showNext)-int64_t(z.getAiTicks())));
       // (its books as the original kept them, 0x46d779)
       auto money=[](float v){return std::isfinite(v)?double(v):0.0;};
       if(hab.showUpkeepRead){show->upkeepNow=money(hab.showUpkeep[0]);show->upkeepLast=money(hab.showUpkeep[1]);show->upkeepTotal=money(hab.showUpkeep[2]);}
@@ -2356,6 +2360,13 @@ bool SaveGame::save(const std::string &path, World &world, ZooSim &sim, UiGameSc
       o.raw(static_cast<uint8_t>(entry.second ? 1 : 0));
     }
   }
+  // Version 32: half the view the camera's in, in the map's pixels (what was
+  // at the view's top left goes back there on a load, as in the original)
+  {
+    const float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * world.viewScale;
+    o.raw(cam.screenCenterX / zoom);
+    o.raw(cam.screenCenterY / zoom);
+  }
 
   std::string extension=std::filesystem::path(path).extension().string();
   std::transform(extension.begin(),extension.end(),extension.begin(),::tolower);
@@ -2830,6 +2841,12 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
     }
     if (!i.bad) availabilityKept = true;
   }
+  world.worldRenderer.dropPendingView();
+  if (version >= 32 && !i.bad) {
+    const float halfW = i.raw<float>(), halfH = i.raw<float>();
+    if (!i.bad && halfW > 0 && halfH > 0 && halfW < 100000 && halfH < 100000)
+      world.worldRenderer.keepTopLeft(halfW, halfH);
+  }
   // (the flyers' list and lasts as the original makes them on a load; the
   // lasts saved since version 21 are ours and give way)
   if (!i.bad)
@@ -3186,8 +3203,8 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   const float originY[] = {-float(map.width), -float(map.width+map.height), -float(map.height), 0};
   z.view[0] = scale < 1 ? -2 : scale > 1 ? 2 : 0;
   z.view[1] = (4-turn)&3;
-  z.view[2] = int32_t(std::lround((originX[turn]*32-camera.x)*scale-camera.screenCenterX));
-  z.view[3] = int32_t(std::lround((originY[turn]*16-camera.y)*scale-camera.screenCenterY));
+  z.view[2] = int32_t(std::lround((originX[turn]*32-camera.x)*scale-camera.screenCenterX/world.viewScale));
+  z.view[3] = int32_t(std::lround((originY[turn]*16-camera.y)*scale-camera.screenCenterY/world.viewScale));
   z.startCameraX=std::clamp(world.guests.entranceX>=0?world.guests.entranceX:z.startCameraX,0,map.width-1);
   z.startCameraY=std::clamp(world.guests.entranceY>=0?world.guests.entranceY:z.startCameraY,0,map.height-1);
   for(int y=0;y<map.height;++y)for(int x=0;x<map.width;++x) {
@@ -3406,7 +3423,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       // when it is never held; the original starts the show when the clock reaches it. Written
       // as interval*1000 the first show came 18 hours on and never started (#304)
       const bool never=show&&show->frequency<0;
-      const double wait=show&&show->phase==Shows::Phase::Waiting?std::max(0.0,double(interval)-double(show->clock)):double(interval);
+      const double wait=show?std::max(0.0,double(interval)-double(show->clock)):double(interval);
       const uint32_t nextStart=never?0xffffffffu:z.aiTicks+uint32_t(std::ceil(wait));
       Out record;record.raw(int32_t(never?-1:interval));record.raw(uint32_t(0));
       record.raw(uint32_t(species?1:0));if(species)record.raw(int32_t(species));

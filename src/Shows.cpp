@@ -5,6 +5,7 @@
 #include "LabTrace.hpp"
 #include "Sound.hpp"
 #include "OriginalConstants.hpp"
+#include "Pathfinder.hpp"
 #include "Settings.hpp"
 #include <algorithm>
 #include <climits>
@@ -17,6 +18,8 @@ namespace {
 // zoo.exe 0x471399: a keeper on task 1 (about the zoo, no work), "Monitoring
 // zoo" (10304) - the specialist's line once its show job (0x13) is over
 constexpr int kShowOver = 10304;
+// (tasks 0x65 and 0x7e, on its way to a tank: "Going to %s")
+constexpr int kGoingToShow = 10303;
 std::string lowerShow(std::string s) {
   for (char &c : s) { if (c == '\\') c = '/'; else c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
   return s;
@@ -114,7 +117,10 @@ void Shows::refresh() {
     for(const auto &[edge,home]:ports)homes.emplace(home,edge);
     if(homes.size()!=1)continue;
     for(auto &m:world->animals.list) {
-      if(m.exhibit!=id || m.showTank>=0 || m.boxed || m.egg || m.dying || m.id==world->animals.carried)continue;
+      // (nor a young one, born there while its mother performed - zoo.exe
+      // 0x43103b looks at no show: actorStep sends no young one anywhere, so
+      // it held up every show there till it was grown)
+      if(m.exhibit!=id || m.showTank>=0 || m.boxed || m.baby || m.egg || m.dying || m.id==world->animals.carried)continue;
       Actor actor;actor.id=m.id;actor.home=homes.begin()->first;actor.portal=homes.begin()->second;actor.stage=3;
       s.actors.push_back(actor);m.showTank=id;m.showHome=actor.home;m.showTrick=m.showDone=false;
       m.stack.clear();m.path.clear();m.pathAt=0;m.stepping=false;
@@ -313,7 +319,13 @@ bool Shows::move(int tank,int index,int by) {
   auto *s=show(tank);if(!s || s->phase!=Phase::Waiting || index<0 || index>=static_cast<int>(s->script.size()) || index+by<0 || index+by>=static_cast<int>(s->script.size()))return false;
   std::swap(s->script[index],s->script[index+by]);return true;
 }
-bool Shows::setFrequency(int tank,int f) { auto *s=show(tank);if(!s || f< -1 || f>2)return false;s->frequency=f;refreshIn=0;return true; }
+// zoo.exe 0x4cc86a: another wait than before starts afresh (showSetNextStart
+// 0x4f2947: the next start a whole interval from now)
+bool Shows::setFrequency(int tank,int f) {
+  auto *s=show(tank);if(!s || f< -1 || f>2)return false;
+  if(s->frequency!=f)s->clock=0;
+  s->frequency=f;refreshIn=0;return true;
+}
 // zoo.exe show_AdmissionCost_click 0x61536b (typed) and the arrows,
 // show_UpSpinner_click 0x4758aa (a step added): kept to min/maxShowAdmission
 // and stored as it is (0x46ec56) - not rounded to the step
@@ -341,7 +353,7 @@ std::vector<Shows::Trick> Shows::resolved(Show &s,std::vector<int> *benefits) {
 }
 int Shows::benefit(int tank) { auto *s=show(tank);if(!s)return 0;std::vector<int> b;resolved(*s,&b);int sum=0;for(int n:b)sum+=n;return sum; }
 
-std::string Shows::ready(Show &s) const {
+std::string Shows::ready(Show &s,bool staffed) const {
   if(!world)return "No zoo.";
   const auto *e=world->fences.exhibit(s.tank);
   if(!e || !e->tank || !e->show || world->fences.waterLevel(*e)<=0)return "Show tank has no water.";
@@ -349,6 +361,7 @@ std::string Shows::ready(Show &s) const {
   auto choices=species(s.tank);
   if(s.species.empty() || std::find(choices.begin(),choices.end(),s.species)==choices.end())return "No adult show animal of the selected species in a linked home tank.";
   if(s.script.empty())return "The show script has no tricks.";
+  if(!staffed)return {};
   bool assigned=false;
   for(const auto &m:world->staff.members()) {
     if(world->staff.types()[m.type].kind!=Staff::Kind::Trainer || m.id==world->staff.carried)continue;
@@ -381,14 +394,34 @@ void Shows::post(int id,int kind,int animal,const std::vector<std::string> &valu
   messages.push_back({text,kind,animal});
 }
 
-bool Shows::start(int tank,std::string &why) {
-  refresh();auto *s=show(tank);
-  if(!s){why="Not a show tank.";return false;}
-  if(s->phase!=Phase::Waiting){why="A show is already in progress.";return false;}
-  why=ready(*s);if(!why.empty())return false;
-  auto sequence=resolved(*s);
-  for(const auto &t:sequence)if(!(why=unavailable(tank,s->species,t)).empty())return false;
-  auto ports=links(tank);
+// zoo.exe 0x5a99f1 (showWantsThisStaff, through habitatShowWantsKeeper
+// 0x41680c): the show wants a marine specialist (+0x22, 0x59f94c) and none is
+// at its tank yet (0x59eaad). It's a reason to visit the tank like the others
+// (0x49d3a6 in 0x49d202, Staff::needsVisit), so one comes on its normal round
+bool Shows::wantsSpecialist(int tank) const {
+  auto it=list.find(tank);
+  return it!=list.end() && it->second.phase==Phase::Waiting && it->second.wanted && it->second.trainer<0;
+}
+
+// zoo.exe Task 0x6e's first pick (0x42400a at 0x49eee6 -> 0x5aa1ec): a
+// specialist at its duties in a tank whose show wants it conducts it (job
+// 0x13 at the surface, 0x17 and up to it from under the water)
+// ours: taken over as it reaches the tank's gate, or as it's done under the
+// water; trainerStep has it climb to the platform from where it is
+bool Shows::takeSpecialist(Staff::Member &m,int tank) {
+  if(!wantsSpecialist(tank))return false;
+  show(tank)->trainer=m.id;
+  m.showTank=tank;m.dropX=m.outX;m.dropY=m.outY;
+  m.phase=0;m.tank=tank;m.climbing=false;m.sweeping=false;m.job=Staff::Job::None;m.visit=-1;m.access=-1;
+  m.path.clear();m.pathAt=0;m.idleLeft=0;m.playsLeft=0;
+  return true;
+}
+
+// ours: a show started at once (start), not at its time - the checks and the
+// Lab: a specialist not in the middle of a tank's duties
+// (Staff::betweenDuties) is sent straight to it
+bool Shows::claimSpecialist(Show &s) {
+  const int tank=s.tank;const auto ports=links(tank);
   for(auto &m:world->staff.list) {
     if(world->staff.typeList[m.type].kind!=Staff::Kind::Trainer || m.id==world->staff.carried || m.showTank>=0 || m.water || m.climbing || (m.job==Staff::Job::Visit && !world->staff.betweenDuties(m)))continue;
     const bool assignedShow=std::find(m.exhibits.begin(),m.exhibits.end(),tank)!=m.exhibits.end();
@@ -405,23 +438,56 @@ bool Shows::start(int tank,std::string &why) {
       const auto inside=aInside?a:b;m.inX=inside.first;m.inY=inside.second;
       m.phase=0;m.tank=tank;m.water=0;m.z=0;m.climbing=false;m.job=Staff::Job::None;m.visit=-1;m.access=-1;
       m.idleLeft=0;m.playsLeft=0;
-      s->trainer=m.id;break;
+      m.dutyId=kGoingToShow;
+      if(const auto *pool=world->fences.exhibit(tank))m.dutyArg=pool->name;
+      s.trainer=m.id;break;
     }
-    if(s->trainer>=0)break;
+    if(s.trainer>=0)break;
   }
-  if(s->trainer<0){why="Marine specialists are busy or cannot reach the show platform.";return false;}
-  s->actors.clear();
-  for(auto &m:world->animals.list) {
+  return s.trainer>=0;
+}
+
+// zoo.exe showStopEvent 0x612d20 on a waiting show: event 10007 (the stands
+// close, 0x434cca), then its slot 0x14 (0x5a86a0: the state cleared, 0x5a8b25,
+// and the next start a whole interval on, 0x4f2947). The specialist on its
+// way finishes its way in, and comes out again
+void Shows::callOff(Show &s,const std::string &why) {
+  s.clock=0;s.status=why;
+  if(!s.wanted)return;
+  s.wanted=false;releaseAudience(s,true);notice(s,why);
+  if(s.trainer>=0){s.actors.clear();s.phase=Phase::Returning;s.elapsed=0;}
+}
+
+bool Shows::start(int tank,std::string &why) {
+  refresh();auto *s=show(tank);
+  if(!s){why="Not a show tank.";return false;}
+  if(s->phase!=Phase::Waiting){why="A show is already in progress.";return false;}
+  why=ready(*s);if(!why.empty())return false;
+  auto sequence=resolved(*s);
+  for(const auto &t:sequence)if(!(why=unavailable(tank,s->species,t)).empty())return false;
+  auto ports=links(tank);
+  // zoo.exe 0x5a3de4 (showStartingAnnounce's loop over the show's
+  // animals): each one not already in a show (0x41ebfd on +0x254, slot
+  // 0x22c 0x437402) is sent (0x5a4075) - a sick one too; one held by its
+  // keeper gives up at its task's start with 11005 (actorStep)
+  auto portOf=[&](const Animals::Member &m) {
     const auto &t=world->animals.typeList[m.type];
-    // zoo.exe 0x5a3de4 (showStartingAnnounce's loop over the show's
-    // animals): each one not already in a show (0x41ebfd on +0x254, slot
-    // 0x22c 0x437402) is sent (0x5a4075) - a sick one too; one held by its
-    // keeper gives up at its task's start with 11005 (actorStep)
-    if(t.file!=s->species || m.baby || m.egg || m.boxed || m.dying || m.showTank>=0 || m.id==world->animals.carried)continue;
-    auto p=std::find_if(ports.begin(),ports.end(),[&](const auto &port){
+    if(t.file!=s->species || m.baby || m.egg || m.boxed || m.dying || m.showTank>=0 || m.id==world->animals.carried)return ports.end();
+    return std::find_if(ports.begin(),ports.end(),[&](const auto &port){
       return port.second==m.exhibit || (!t.onlyUnderwater &&
         world->fences.habitatRoot(port.second,world->worldMap)==m.exhibit);
     });
+  };
+  // ours: looked at before a specialist is sent, so a show that can't start
+  // leaves everyone at what they're doing
+  if(std::none_of(world->animals.list.begin(),world->animals.list.end(),[&](const auto &m){return portOf(m)!=ports.end();})) {
+    why="No available adult show animals.";return false;
+  }
+  if(s->trainer<0 && !claimSpecialist(*s)){why="Marine specialists are busy or cannot reach the show platform.";return false;}
+  s->actors.clear();
+  for(auto &m:world->animals.list) {
+    const auto &t=world->animals.typeList[m.type];
+    auto p=portOf(m);
     if(p==ports.end())continue;
     Actor actor;actor.id=m.id;actor.home=p->second;actor.portal=p->first;
     resolved(*s,&actor.benefit);
@@ -430,18 +496,16 @@ bool Shows::start(int tank,std::string &why) {
     m.huntAnimal=m.fleeFrom=m.prey=-1;m.tag=false;m.foodItem=-1;
     m.moveAnim=t.anims[0].count("surfswim")?"surfswim":"swim";m.speed=t.slow;
   }
-  if(s->actors.empty()) {world->staff.member(s->trainer)->showTank=-1;s->trainer=-1;why="No available adult show animals.";return false;}
-  if(!planStaging(*s)) {
-    for(auto &a:s->actors)if(auto *m=world->animals.member(a.id))m->showTank=m->showHome=-1;
-    world->staff.member(s->trainer)->showTank=-1;s->trainer=-1;s->actors.clear();
-    why="The show tank needs more clear space for its performers.";return false;
-  }
-  s->phase=Phase::Gathering;s->elapsed=0;s->clock=0;s->sent=false;
+  planStaging(*s);
+  s->phase=Phase::Gathering;s->elapsed=0;s->sent=false;
   // zoo.exe 0x59e773 (the show's waiting state, at 0x59f21b): a specialist
   // found and animals to send (0x59f07c) - event 10001, then 11490 "A marine
   // specialist will be starting a show shortly in %s." as kind 1
+  // - posted by update, from 60 s before the start; here for a show begun
+  // out of its turn (ours: the checks')
   notice(*s,"A marine specialist will be starting a show shortly.");
-  if(const auto *pool=world->fences.exhibit(tank))post(11490,1,-1,{pool->name});
+  if(!s->wanted)if(const auto *pool=world->fences.exhibit(tank))post(11490,1,-1,{pool->name});
+  s->wanted=false;
   return true;
 }
 
@@ -511,7 +575,13 @@ bool Shows::planStaging(Show &s) {
       float score=std::min(clearance,6.0f)-portalDistance*0.05f;
       if(score>best){best=score;chosen={gx,gy};}
     }
-    if(best<0)return false;
+    // No place that roomy: the tile across the portal, where the original
+    // sends them all (zoo.exe Task85's whileGoing 0x5a3afa: the show gate's
+    // tile in the show tank, no clear space asked for)
+    if(best<0) {
+      auto a=sideOf(actor.portal,false),b=sideOf(actor.portal,true);
+      chosen=tank->tiles.count({static_cast<int>(std::floor(a.first)),static_cast<int>(std::floor(a.second))})?a:b;
+    }
     actor.stageX=chosen.first;actor.stageY=chosen.second;
     used.push_back({m,chosen});
   }
@@ -588,8 +658,11 @@ void Shows::actorStep(Show &s,Actor &a,float seconds) {
   bool firstHome=home->tiles.count({static_cast<int>(std::floor(first.first)),static_cast<int>(std::floor(first.second))})!=0;
   auto hp=firstHome?first:second,sp=firstHome?second:first;
   bool noRoute=false;
+  // (over its goal's tile but still on its way up or down: not there yet,
+  // zoo.exe 0x497713)
+  auto diving=[&]{return m->byTiles&&m->pathAt<m->path.size()&&m->pathLevels.size()==m->path.size();};
   auto walk=[&](std::pair<float,float> target) {
-    if(std::hypot(m->x-target.first,m->y-target.second)<0.12f)return true;
+    if(Pathfinder::arrived(m->x,m->y,target.first,target.second,0.12f)&&!diving())return true;
     if(m->pathAt<m->path.size())return false;
     const auto &type=animals.typeList[m->type];
     m->moveAnim=type.anims[m->female?1:0].count("surfswim")||type.anims[0].count("surfswim")?"surfswim":"swim";
@@ -736,7 +809,7 @@ void Shows::actorStep(Show &s,Actor &a,float seconds) {
     for(const auto &o:world->placedObjects.objects())if(o.nameId==trick.building && fences.exhibitAt(static_cast<int>(std::floor(o.x)),static_cast<int>(std::floor(o.y)))==s.tank){object=&o;break;}
     if(!object){++a.skipped;++s.tricksSkipped;++a.index;return;}
     set="b"+lowerShow(object->typeName)+trick.behavior+"0";
-    if(std::hypot(m->x-object->x,m->y-object->y)>1.1f) {walk({object->x,object->y});return;}
+    if(!Pathfinder::arrived(m->x,m->y,object->x,object->y,1.1f)||diving()) {walk({object->x,object->y});return;}
     if(std::any_of(s.actors.begin(),s.actors.end(),[&](const Actor &other){return other.id!=a.id && other.object==object->id;}))return;
     a.object=object->id;m->building=object->id;
     // The show toys' slot is the toy itself (slotpos 0,0, facing 0;
@@ -831,7 +904,7 @@ void Shows::cancel(int tank,const std::string &why) {
     m->showTank=m->tank=-1;m->water=0;m->z=0;m->climbing=false;m->phase=0;
     m->path.clear();m->pathAt=0;m->anim="idle";m->workCheck=3;m->dutyArg.clear();m->dutyId=kShowOver;
   }
-  releaseAudience(*s,true);s->trainer=-1;s->phase=returning?Phase::Returning:Phase::Waiting;s->clock=0;s->elapsed=0;
+  releaseAudience(*s,true);s->wanted=false;s->trainer=-1;s->phase=returning?Phase::Returning:Phase::Waiting;s->clock=0;s->elapsed=0;
   if(!returning)s->actors.clear();notice(*s,why);
 }
 
@@ -841,12 +914,13 @@ void Shows::cancel(int tank,const std::string &why) {
 // event 10007, which the stands treat as the show's end, 0x5a2abf)
 void Shows::specialistRemoved(int id) {
   for(auto &[tank,s]:list)
-    if(s.trainer==id && s.phase!=Phase::Waiting)cancel(tank,"The show stopped: its specialist was removed.");
+    if(s.trainer==id)cancel(tank,"The show stopped: its specialist was removed.");
 }
 
 void Shows::finish(Show &s) {
   s.lastScore=0;for(const auto &a:s.actors)s.lastScore+=a.score;
   ++s.completed;releaseAudience(s,false);
+  s.clock=0; // (zoo.exe 0x5a86b9: the next start an interval on from the show's end)
   s.phase=Phase::Returning;s.elapsed=0;for(auto &a:s.actors)if(a.stage!=5){a.stage=3;a.elapsed=0;}
   notice(s,"The show has ended.");
   // zoo.exe 0x5a85e9 (the show's performing state, its slot 5): 11492 "The
@@ -860,18 +934,11 @@ void Shows::update(float seconds) {
   for(auto &[id,s]:list) {
     s.elapsed+=seconds;
     audiences(s,seconds);
-    if(s.phase==Phase::Waiting) {
-      if(s.frequency<0){s.status="Shows disabled (Never).";continue;}
-      s.clock+=seconds;if(!poll)continue;
-      std::string why=ready(s);s.status=why.empty()?"Waiting for next show.":why;
-      if(s.clock>=std::max(1,settings.interval[std::clamp(s.frequency,0,2)]))
-        if(!start(id,why) && !why.empty())s.status=why;
-      continue;
-    }
+    if(s.phase==Phase::Returning)s.clock+=seconds;
     if(s.phase==Phase::Returning && s.trainer<0) {
       for(auto &actor:s.actors)actorStep(s,actor,seconds);
       if(std::all_of(s.actors.begin(),s.actors.end(),[](const Actor &a){return a.stage==5;})) {
-        s.actors.clear();s.phase=Phase::Waiting;s.elapsed=s.clock=0;
+        s.actors.clear();s.phase=Phase::Waiting;s.elapsed=0;
         notice(s,"Show animals have returned home.");
       }
       continue;
@@ -894,13 +961,48 @@ void Shows::update(float seconds) {
       trainer->dropX=trainer->outX=safeX;trainer->dropY=trainer->outY=safeY;
       cancel(id,"The show platform moved; the show will restart from its new platform.");continue;
     }
+    // zoo.exe showWaitingTick 0x59e773, a show between two performances,
+    // measured with Play original (12-22, a dolphin show every 90 s: wanted
+    // at 12801, on its way to the tank at 12848, in it at 12852, the dolphin
+    // sent at 12861, over at 12875, the next one due at 12965)
+    if(s.phase==Phase::Waiting) {
+      if(s.frequency<0){callOff(s,"Shows disabled (Never).");continue;}
+      if(s.trainer>=0 && (!trainer || trainer->id==world->staff.carried))s.trainer=-1;
+      const bool inPlace=s.trainer>=0 && trainerStep(s,seconds);
+      const float before=std::max(1,settings.interval[std::clamp(s.frequency,0,2)])-s.clock,left=before-seconds;
+      s.clock+=seconds;
+      if(left<=0) {
+        // Due: with its specialist in the tank (0x59f07c) it starts; without,
+        // or with anything else missing, the next try is an interval on
+        std::string why=ready(s);
+        if(why.empty() && !inPlace)why="No marine specialist was at the show tank in time.";
+        if(!why.empty() || !start(id,why))callOff(s,why);
+        continue;
+      }
+      // Every fifth second of the last 60 (0x59ec16, the 60 at 0x6355bc): the
+      // show wants a specialist and its stands open (0x59f21b: +0x1e, event
+      // 10001); with one in the tank, 11490 "A marine specialist will be
+      // starting a show shortly in %s." as kind 1
+      if(left<=Original::showCallLead && std::floor(left/5)!=std::floor(before/5)) {
+        std::string why=ready(s,false);
+        if(!why.empty()){callOff(s,why);continue;}
+        if(!s.wanted){s.wanted=true;notice(s,"A marine specialist will be starting a show shortly.");}
+        if(inPlace)if(const auto *pool=world->fences.exhibit(id))post(11490,1,-1,{pool->name});
+      }
+      if(s.wanted && s.trainer<0 && poll)
+        s.status="Marine specialists are busy or cannot reach the show platform.";
+      else if(!s.wanted && poll){std::string why=ready(s);s.status=why.empty()?"Waiting for next show.":why;}
+      continue;
+    }
     const auto *tank=world->fences.exhibit(id);
     auto portals=links(id);
     bool assigned=trainer && (trainer->exhibits.empty() || std::find(trainer->exhibits.begin(),trainer->exhibits.end(),id)!=trainer->exhibits.end() ||
       std::any_of(portals.begin(),portals.end(),[&](const auto &p){return std::find(trainer->exhibits.begin(),trainer->exhibits.end(),p.second)!=trainer->exhibits.end();}));
     if(!tank || !tank->filling || world->fences.waterLevel(*tank)<=0 || portals.empty() || !assigned) {cancel(id,"The show was cancelled: linked tanks or specialist assignment unavailable.");continue;}
     if(!trainer || trainer->id==world->staff.carried || !world->fences.exhibit(id)) {cancel(id,"The show was cancelled: specialist or tank unavailable.");continue;}
-    const bool leaving=s.phase==Phase::Returning && std::all_of(s.actors.begin(),s.actors.end(),[](const Actor &a){return a.stage==5;});
+    // (it climbs out as the show ends, the animals still on their way home:
+    // measured, Play original 12-22 - task 0x7f with the dolphin's 0x86)
+    const bool leaving=s.phase==Phase::Returning;
     bool atPlatform=trainerStep(s,seconds,leaving);
     if(s.phase==Phase::Gathering && !atPlatform) {
       if(s.elapsed>180)cancel(id,"The specialist cannot reach the show platform.");
@@ -925,7 +1027,8 @@ void Shows::update(float seconds) {
     else if(s.phase==Phase::Returning && leaving && atPlatform) {
       trainer->showTank=trainer->tank=-1;trainer->water=0;trainer->z=0;trainer->anim="idle";
       trainer->phase=0;trainer->workCheck=3;trainer->idleLeft=1;trainer->dutyArg.clear();trainer->dutyId=kShowOver;
-      s.trainer=-1;s.actors.clear();s.phase=Phase::Waiting;s.clock=0;s.elapsed=0;
+      world->staff.lastVisit[id]=world->staff.clock; // (its duties in the tank over, 0x49ebe7)
+      s.trainer=-1; // (the animals still out go on home without it)
     }
   }
 }
@@ -984,7 +1087,7 @@ void Shows::audiences(Show &s,float seconds) {
 // over or called off; any event once it isn't linked to that show any more)
 bool Shows::standOpen(int object) const {
   const Show *s=show(standShow(object));
-  return s && (s->phase==Phase::Gathering || s->phase==Phase::Performing);
+  return s && (s->wanted || s->phase==Phase::Gathering || s->phase==Phase::Performing);
 }
 
 // zoo.exe 0x440f0c (chooseTask 0x43a6e4 at 0x440eb7, a habitat's first stand of
@@ -1146,7 +1249,8 @@ bool Shows::restore(const std::string &text) {
     if(!in || list.count(s.tank))return false;
     int id=s.tank;list.emplace(id,std::move(s));auto &saved=list.at(id);
     if(saved.phase==Phase::Gathering && !planStaging(saved))return false;
-    if(saved.phase!=Phase::Waiting) {
+    saved.wanted=saved.phase==Phase::Waiting && saved.trainer>=0;
+    if(saved.phase!=Phase::Waiting || saved.wanted) {
       for(auto &a:saved.actors)if(auto *m=world->animals.member(a.id)) {
         if(a.stage==5)continue;
         m->showTank=id;m->showHome=a.home;m->showTrick=m->showDone=false;
@@ -1163,7 +1267,7 @@ bool Shows::restore(const std::string &text) {
           if(std::hypot(outside.first-dropX,outside.second-dropY)>0.1f)continue;
           m->inX=inside.first;m->inY=inside.second;break;
         }
-        if(saved.phase==Phase::Gathering) {
+        if(saved.phase==Phase::Gathering || (saved.wanted && std::hypot(m->x-m->inX,m->y-m->inY)>0.1f)) {
           world->staff.walkTo(m->id,static_cast<int>(std::floor(dropX)),static_cast<int>(std::floor(dropY)),world->worldMap,world->fences);
         } else if(const auto *tank=world->fences.exhibit(id)) {
           m->path.clear();m->pathAt=0;m->phase=2;

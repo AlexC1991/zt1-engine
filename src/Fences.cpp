@@ -355,12 +355,15 @@ bool Fences::showPortal(const Edge &e, int &show, int &home) const {
   const Exhibit *a=this->exhibit(this->exhibitAt(ax,ay));
   const Exhibit *b=this->exhibit(this->exhibitAt(e.x,e.y));
   if(!a || !b || a->id==b->id || !a->tank || !b->tank || a->show==b->show ||
-     !a->filling || !b->filling || waterLevel(*a)<=0 || waterLevel(*b)<=0 ||
-     std::abs(a->wallTop()-b->wallTop())>0.01f)return false;
-  show=a->show?a->id:b->id;home=a->show?b->id:a->id;
-  const auto pair=std::make_pair(show,home);
-  if(reuseFenceWork)if(auto found=sharedPortalCache.find(pair);found!=sharedPortalCache.end())
-    return e==found->second;
+     !a->filling || !b->filling || std::abs(a->wallTop()-b->wallTop())>0.01f)return false;
+  const auto pair=std::make_pair(a->show?a->id:b->id,a->show?b->id:a->id);
+  const auto found=reuseFenceWork?sharedPortalCache.find(pair):sharedPortalCache.end();
+  // (a piece that isn't their portal: no need to add up both tanks' water,
+  // asked of every wall between them each frame)
+  if(found!=sharedPortalCache.end() && !(e==found->second))return false;
+  if(waterLevel(*a)<=0 || waterLevel(*b)<=0)return false;
+  show=pair.first;home=pair.second;
+  if(found!=sharedPortalCache.end())return true;
   std::vector<Edge> shared;
   for(const auto &[edge,piece]:this->edges) {
     int ax=edge.x-(edge.alongX?0:1),ay=edge.y-(edge.alongX?1:0);
@@ -836,14 +839,16 @@ int Fences::exhibitOf(const Edge &e) const {
 // zoo.exe 0x411285 (habitatPastGateTile): the habitat's gate tile (+0x8c)
 // stepped across its gate's side (+0x90, 0x40fa92) when that tile is the
 // habitat's own, else the gate tile itself - the tile outside the gate; no
-// gate, 0. ours: the gate is the land exhibit's gate piece (the original
-// keeps one, set by 0x435a0d); tanks have none here
+// gate, 0. ours: the gate is the exhibit's gate piece (the original keeps
+// one, set by 0x435a0d); a tank's is its platform, not a portal into another
+// tank (measured: 12-23, the scenario 41 zoo - all ten tanks' +0x8c the
+// tile inside the platform, +0x90 its side)
 bool Fences::pastGateTile(int exhibit, int &x, int &y) const {
   const Exhibit *ex = this->exhibit(exhibit);
-  if (!ex || ex->tank)
+  if (!ex)
     return false;
   for (const auto &[e, p] : this->edges) {
-    if (!p.gate || p.tank >= 0)
+    if (!p.gate || (p.tank >= 0) != ex->tank)
       continue;
     const int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
     const bool aIn = this->exhibitAt(ax, ay) == exhibit, bIn = this->exhibitAt(e.x, e.y) == exhibit;
@@ -851,6 +856,8 @@ bool Fences::pastGateTile(int exhibit, int &x, int &y) const {
       continue;
     x = aIn ? e.x : ax;
     y = aIn ? e.y : ay;
+    if (ex->tank && this->exhibitAt(x, y) >= 0)
+      continue;
     return true;
   }
   return false;

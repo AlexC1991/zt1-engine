@@ -275,6 +275,7 @@ public:
     // Animal Information's Move: it follows the cursor until a click puts
     // it down in an exhibit
     void pickUpAnimal(int id);
+    int carriedAnimal() const { return this->animals.carried; }
     // Sold: gone, its exhibit's other animals reacting
     void sellAnimal(int id);
     void centreOnAnimal(int id);

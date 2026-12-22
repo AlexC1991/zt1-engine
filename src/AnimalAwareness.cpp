@@ -1,3 +1,4 @@
+#include "Features.hpp"
 #include "Animals.hpp"
 #include "WorldMap.hpp"
 #include "WorldIndex.hpp"
@@ -77,6 +78,10 @@ void Animals::consumeFood(Member &m) {
 bool Animals::feedingPlace(Member &m, float x, float y,
                            const WorldMap &map, const Fences &fences) {
   const Type &t=typeList[m.type];
+  // (smoothroutes off, as the original: routed to the food's own tile -
+  // Task72_FindKeeperFood; no spot beside it kept free. ours: the spots
+  // below when that tile can't be stood on)
+  if (!Features::smoothRoutes && walkTo(m,x,y,map,fences)) return true;
   float reach=bodyRadius(m)+0.25f;
   // Keep an already reserved feeding place through a marine eating/dive step.
   float d=std::hypot(m.x-x,m.y-y);

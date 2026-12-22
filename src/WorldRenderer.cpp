@@ -268,7 +268,18 @@ bool WorldRenderer::startViewSaved(const WorldMap &map, int rotation, int scroll
   return true;
 }
 
-void WorldRenderer::applyPendingView() {
+// zoo.exe: the scroll (the world's +0x1c, +0x20) is the view's top left in
+// the screen's pixels at its zoom, put back as it was saved whatever the
+// window's size - measured 12-22: one zoo opened at 1904x897, scroll
+// (4160, -2760), the map's top corner at (640, 360). ours: viewScale, the
+// interface's scale the map is drawn at too - the scroll doesn't have it
+void WorldRenderer::applyPendingView(float viewScale) {
+  const float half = 1.0f / (viewScale > 0 ? viewScale : 1.0f);
+  if (pendingHalfW > 0 && pendingHalfH > 0) {
+    camera.x += int(std::lround(pendingHalfW - logicalCenterX() * half));
+    camera.y += int(std::lround(pendingHalfH - logicalCenterY() * half));
+  }
+  pendingHalfW = pendingHalfH = 0;
   if (!pendingScroll) return;
   pendingScroll = false;
   const float W = float(mapWidthCache), H = float(mapHeightCache);
@@ -276,9 +287,9 @@ void WorldRenderer::applyPendingView() {
   const float offsetsY[] = {-W, -W - H, -H, 0};
   const float zoom = camera.zoom > 0 ? camera.zoom : 1.0f;
   camera.x = int(std::lround(offsetsX[viewRotation] * tileWidth * 0.5f -
-                            pendingScrollX / zoom - logicalCenterX()));
+                            pendingScrollX / zoom - logicalCenterX() * half));
   camera.y = int(std::lround(offsetsY[viewRotation] * tileHeight * 0.5f -
-                            pendingScrollY / zoom - logicalCenterY()));
+                            pendingScrollY / zoom - logicalCenterY() * half));
 }
 
 void WorldRenderer::getViewSize(int &viewU, int &viewV) const {
@@ -309,7 +320,7 @@ void WorldRenderer::getViewCentre(float &u, float &v) const {
 }
 
 void WorldRenderer::centreViewOn(float u, float v) {
-  pendingScroll = false;
+  dropPendingView();
   camera.x = static_cast<int>(std::lround(-(u - v) * tileWidth * 0.5f));
   camera.y = static_cast<int>(std::lround(-(u + v) * tileHeight * 0.5f));
 }

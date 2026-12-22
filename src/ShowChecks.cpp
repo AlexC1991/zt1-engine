@@ -1,4 +1,5 @@
 #include "World.hpp"
+#include "Features.hpp"
 #include "Shows.hpp"
 #include "SaveGame.hpp"
 #include "ZooReader.hpp"
@@ -250,6 +251,14 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
   bool started=shows.start(tank,why);report<<"Start reason: "<<why<<"\n";report<<shows.describe();
   std::vector<Shows::Message> barLines=shows.takeMessages();
   for(const auto &[edge,p]:f.pieces())if(p.gate)report<<"Gate "<<edge.x<<","<<edge.y<<" tank="<<p.tank<<" tank2="<<p.tank2<<"\n";
+  {
+    // (a tank's gate tile too: the one outside its platform, where a marine
+    // specialist's walk about may go - 0x411285, 0x423a7e)
+    int gx=-1,gy=-1;const bool gated=f.pastGateTile(tank,gx,gy);
+    const Fences::Exhibit *pool=f.exhibit(tank);
+    check("the tile past a tank's gate is the one outside its platform (0x411285)",gated&&pool&&f.exhibitAt(gx,gy)<0&&
+          (pool->tiles.count({gx-1,gy})||pool->tiles.count({gx+1,gy})||pool->tiles.count({gx,gy-1})||pool->tiles.count({gx,gy+1})));
+  }
   check("show starts",started);
   int completedBefore=shows.show(tank)->completed;
   float pausedClock=shows.show(tank)->elapsed;shows.update(0);check("zero time leaves show paused",shows.show(tank)->elapsed==pausedClock);
@@ -518,7 +527,7 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
               ++trips;
               const float far=std::hypot(am->x-tr->inX,am->y-tr->inY);
               farthest=std::max(farthest,far);
-              byTheSpecialist+=far<=2.0f;
+              byTheSpecialist+=far<=(Features::smoothRoutes?2.0f:2.9f); // (off: wherever in that tile)
             }
             if(!going[ac.id] && ac.food){++wentOff;tiles.insert({int(std::floor(ac.foodX)),int(std::floor(ac.foodY))});spec={int(std::floor(tr->inX)),int(std::floor(tr->inY))};}
             going[ac.id]=ac.food;
@@ -550,7 +559,7 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
     if(auto *hx=f.exhibit(home)){hx->builtAt=gs.clock-20*ZooSim::kSecondsPerDay;hx->viewed=30;}
     uint64_t showBuilt=0,homeBuilt=0,homeViewed=0;
     for(const int frequency:{0,-1}) {
-      shows.setFrequency(tank,frequency);
+      shows.setFrequency(tank,frequency);s->clock=10;
       const auto file=std::filesystem::temp_directory_path()/("zt1-show-next-"+std::to_string(SDL_GetTicks())+".zoo");
       if(SaveGame::save(file.string(),world,sim,hud,mapPath)) {
         std::ifstream in(file,std::ios::binary);std::vector<char> bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
@@ -596,7 +605,13 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
   }
   // Make the specialist idle between isolated cancellation cases.
   if(auto *m=st.member(specialist)){m->water=false;m->climbing=false;m->job=Staff::Job::None;m->x=54.5f;m->y=24.5f;}
-  bool restarted=shows.start(tank,why);check("second show can prepare",restarted);
+  // A young one in the show tank, as one born during a show is: it holds up nothing
+  const int calf=a.adopt(a.typeOfFile("animals/jellyfsh.ai"),false,47.5f,30.5f,map,f,true);
+  if(auto *m=a.member(calf))m->baby=true;
+  check("a young one in the show tank",a.member(calf) && a.member(calf)->baby && a.member(calf)->exhibit==tank);
+  for(const auto &m:a.members())report<<"BEFORE SECOND SHOW animal "<<m.id<<" "<<a.types()[m.type].file<<(m.baby?" baby":"")<<(m.egg?" egg":"")
+      <<" in "<<(m.exhibit==tank?"the show tank":m.exhibit==home?"its home tank":"neither")<<" at "<<m.x<<","<<m.y<<"\n";
+  bool restarted=shows.start(tank,why);report<<"SECOND SHOW: "<<(restarted?"starts":why)<<"\n";check("second show can prepare",restarted);
   if(restarted){f.drainExhibit(tank);run(0.1f);}
   check("draining tank cancels safely",s->phase==Shows::Phase::Waiting && st.member(specialist)->showTank<0);
   check("drained tank refuses next show",!shows.start(tank,why));
@@ -666,14 +681,15 @@ std::string runShowStartChecks(World &world) {
   auto *m=st.member(trainer);
   m->job=Staff::Job::None;m->workCheck=100000;m->idleLeft=100000;m->water=false;m->climbing=false;
   auto *s=shows.show(tank);if(!s)return out.str();
-  shows.setFrequency(tank,0);s->clock=shows.settings.interval[0];
+  shows.setFrequency(tank,0);s->clock=shows.settings.interval[0]-Original::showCallLead;
   // zoo.exe 0x41680c: a show that wants a specialist takes it between two tanks' duties, never one at
   // work in a tank (Staff::betweenDuties) - the busy one here is at its duties in the home tank
   m->job=Staff::Job::Visit;m->tank=home;shows.update(0.1f);
   check("automatic start exposes busy specialist reason",s->phase==Shows::Phase::Waiting && s->status.find("busy")!=std::string::npos);
   m->job=Staff::Job::None;m->tank=-1;m->path.clear();m->pathAt=0;
-  const float disabledClock=s->clock;
+  m->workCheck=0;m->idleLeft=0; // (it comes to the show on its round, as in the original)
   const bool disabled=shows.setFrequency(tank,-1);
+  const float disabledClock=s->clock; // (0x4cc86a: another interval starts afresh)
   shows.update(200);
   check("Never disables scheduled starts without advancing their clock",disabled && s->frequency==-1 && s->phase==Shows::Phase::Waiting && s->clock==disabledClock);
   check("Never schedule survives show-state restore",shows.restore(shows.snapshot()) && shows.show(tank)->frequency==-1);
@@ -685,6 +701,23 @@ std::string runShowStartChecks(World &world) {
     run(1);gathered |= s->phase==Shows::Phase::Gathering;performed |= s->phase==Shows::Phase::Performing;
   }
   check("continuous mode starts with show-tank-only assignment",gathered);
+  // zoo.exe showWaitingTick 0x59e773, measured with Play original (12-22):
+  // the specialist wanted and the stands open 60 s before the start; no
+  // specialist in the tank at the start: no show, the next try an interval on
+  {
+    const float start=static_cast<float>(shows.settings.interval[0]);
+    Shows::Show kept=*s;auto keeper=*st.member(trainer);
+    m=st.member(trainer);m->job=Staff::Job::Visit;m->tank=home;m->showTank=-1; // (busy throughout)
+    s->phase=Shows::Phase::Waiting;s->trainer=-1;s->actors.clear();s->wanted=false;
+    s->clock=start-Original::showCallLead-2;shows.update(1.0f);const bool early=s->wanted;
+    shows.update(1.5f);const bool called=s->wanted && s->phase==Shows::Phase::Waiting;
+    for(int i=0;i<58;++i)shows.update(1.0f);const bool still=s->wanted;
+    shows.update(2.0f);
+    out<<"Called: "<<early<<called<<still<<", at the start wanted "<<s->wanted<<" clock "<<s->clock<<"\n";
+    check("a show wants its specialist from 60 s before the start and, with none in the tank, waits another interval (0x59e773)",
+          !early && called && still && !s->wanted && s->phase==Shows::Phase::Waiting && s->clock==0);
+    *s=kept;*st.member(trainer)=keeper;m=st.member(trainer);
+  }
   check("continuous show reaches performance",performed);
   check("continuous show completes and returns performer home",s->completed>0 && a.member(animal) && a.member(animal)->exhibit==home && !a.member(animal)->boxed);
   out<<shows.describe();
@@ -809,7 +842,7 @@ std::string runShowPolishChecks(World &world,ResourceManager *rm,bool demo) {
   }
   shows.selectSpecies(tank,"animals/orca.ai");
   shows.add(tank,"finswim");shows.add(tank,"ballplay");shows.add(tank,"spit");
-  auto *s=shows.show(tank);shows.setFrequency(tank,0);s->clock=shows.settings.interval[0];
+  auto *s=shows.show(tank);shows.setFrequency(tank,0);s->clock=shows.settings.interval[0]-Original::showCallLead;
   bool climbed=false,descended=false,onDeck=false,seated=false,performed=false,snapshotChecked=false;
   auto fileRoundTrip=[&](const std::string &stage) {
     const auto animalsBefore=a.list.size(),guestsBefore=g.list.size(),staffBefore=st.members().size();
@@ -867,7 +900,7 @@ std::string runShowPolishChecks(World &world,ResourceManager *rm,bool demo) {
       if(trick.visible && trick.kind==0 && shows.unavailable(tank,"animals/dolphin.ai",trick).empty())shows.add(tank,trick.key);
     const int before=s->completed,done=s->tricksDone,skipped=s->tricksSkipped;
     const int expected=static_cast<int>(s->script.size())*2;
-    s->clock=shows.settings.interval[0];bool dolphinPerformed=false;
+    s->clock=shows.settings.interval[0]-Original::showCallLead;bool dolphinPerformed=false;
     savedPhases.clear();
     for(int i=0;i<8000 && (s->completed==before || s->phase!=Shows::Phase::Waiting);++i) {
       for(auto &animal:a.list){animal.happiness=100;animal.pending=0;animal.hunger=0;animal.energy=0;}
@@ -888,7 +921,7 @@ std::string runShowPolishChecks(World &world,ResourceManager *rm,bool demo) {
       for(const auto &trick:shows.tricks(file))
         if(trick.visible && trick.kind==0 && shows.unavailable(tank,file,trick).empty())shows.add(tank,trick.key);
       const int prior=s->completed,priorDone=s->tricksDone,priorSkipped=s->tricksSkipped;
-      const int wanted=static_cast<int>(s->script.size())*2;s->clock=shows.settings.interval[0];
+      const int wanted=static_cast<int>(s->script.size())*2;s->clock=shows.settings.interval[0]-Original::showCallLead;
       bool performing=false;
       for(int i=0;i<12000 && (s->completed==prior || s->phase!=Shows::Phase::Waiting);++i) {
         for(auto &animal:a.list){animal.happiness=100;animal.pending=0;animal.hunger=0;animal.energy=0;}

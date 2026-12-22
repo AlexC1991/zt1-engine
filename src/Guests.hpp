@@ -201,6 +201,12 @@ public:
     State state = State::Walking;
     std::vector<std::pair<float, float>> path;
     size_t pathAt = 0;
+    // (Features::smoothRoutes off: the route's tiles, walked as the original
+    // does - Pathfinder::walkTiles - and the way it last went onto a tile,
+    // +0x1d8; transient)
+    bool byTiles = false;
+    int lastWay = -1;
+    bool walkingAbout = false; // +0x20f: a turn off its first tile costs
     float speed = 0.55f;
     int target = -1;          // the exhibit it's going to or watching
     // Where it has been (zoo.exe +0x260, guestRecordVisit 0x4a840e): the
@@ -244,13 +250,17 @@ public:
     // looked at on the next tick without waiting for their checks (+0x33e)
     int environmentCheck = 0;
     bool recheck = false;
+    // ours: done with something, standing till that look (decide); not saved
+    bool waitCheck = false;
+    float waitMs = 0; // (since its chooser last ran, waiting: walkOnUnchecked)
+    bool litterKept = false; // its rubbish couldn't be dropped where it stood (+0x33d)
     bool smelled = false; // made sick by its block's stink, until out of it (+0x336)
     // A predator seen (zoo.exe +0x24c) and the one it's fleeing (an animal
     // id, +0x22c); ticks to its next calming down (+0x314, cSawAnimalReset)
     bool sawPredator = false;
     bool puking = false; // being sick (Task79: bSick, its puke animation)
     // Eating standing up (Task6d_EatStanding: its bEatStanding set - 0 the
-    // eatstanding play, 1 the idle after; -1 not); kEatWalkAbout: no seat
+    // eatstanding play; -1 not); kEatWalkAbout: no seat
     // for its food, on its walk about first (Task6c_Eat)
     int eatStep = -1;
     // ours: loaded holding food (our saves keep no task: a guest holding
@@ -265,6 +275,13 @@ public:
     int slot = -1;
     int sitStep = -1;
     bool takenIn = false, reverse = false;
+    // Past the entrance, walking onto the building's tile (task 0x68, walkIn;
+    // not saved: loaded at its door, it goes in again)
+    bool goingIn = false;
+    // A goal set in the middle of a task, gone to once it's done (goFor in
+    // Guests::tick): the kind and the building. Not saved
+    std::string want;
+    int wantAt = -1;
     int predator = -1;
     int sawResetCheck = 20;
     bool souvenir = false;    // has one
@@ -367,7 +384,7 @@ public:
   // at the set's fShowPredator)
   int nearestPrey(float x, float y, float radius) const;
   bool preyPosition(int guest, float &x, float &y) const;
-  void caught(int guest, int animal, const std::string &animalKey, bool female, const std::string &animalName);
+  void caught(int guest, int animal, const std::string &animalKey, bool female, const std::string &animalName, bool young = false);
   // Its set's fHidePredator (zoo.exe 0x50e879) and fShowPredator (0x50e764)
   // lines: the attacker hidden; the attacker shown and let go, the guest
   // eaten by a man-eater (World wires them to Animals)
@@ -625,7 +642,7 @@ private:
     // cUserStaysOutside (ZTBuildingType +0x1a6; +0x194 is cHideUser,
     // loadConfig 0x4c1402/0x4c144c) and its type's name (+0xa4, its .ai's:
     // "bench", "picnic" - Task68's behaviour set is named from it)
-    bool staysOutside = false;
+    bool staysOutside = false, teleports = false;
     std::string typeName;
     float adultChange = 0, childChange = 0, hunger = 0, thirst = 0, bathroom = 0, energy = 0;
     // its item's
@@ -667,9 +684,19 @@ private:
       // all its entrpos pairs (the swing's and the bounce house's slot has
       // two, either side; ex, ey is the first)
       std::vector<std::pair<int, int>> entrances;
+      std::vector<std::pair<int, int>> exits; // (every exitpos; xx, xy the first)
     };
     std::vector<Slot> slots;
   };
+  bool hasRoom(const Guest &g, int building) const;
+  bool slotFree(const Guest &g, int building, int slot) const;
+  bool atEntrance(Guest &g);
+  void flee(Guest &g);
+  bool goToWant(Guest &g); // (its goal set in mid-task: off there)
+  bool walkIn(Guest &g);
+  void turnedAway(Guest &g, bool atEntrance);
+  bool dropLitter(Guest &g);
+  bool roomFor(const Guest &g, const PlacedObjects::Object &o, const BuildingInfo &b) const;
   // A move on the water from a behaviour set's line (guests.ai
   // fMoveWithSound(0,0,<anim>,<speed>,<sound>), fPlayTime(<anim>, <s>),
   // fPlay / fPlayWithSound): its animation, speed (a rate, as cSlowRate),
@@ -794,6 +821,11 @@ private:
 public:
   // (checks) an outfit made as a copy and loaded as before: the same art
   std::string outfitCheck() const;
+  // ours: souvenir looks for the soak's report, by what set them off (0 its
+  // countdown, 1 just done with something) and what came of them (0 not free
+  // to, 1 rolled, 2 a wish)
+  long souvenirLooks[2][3] = {};
+  long doneChecked = 0, doneWalkedOn = 0; // just done: its needs looked at / walked on without (0x43b2dc)
 private:
   Animation *selectArrow = nullptr;
   std::mt19937 rng{1977};
