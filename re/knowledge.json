@@ -50185,6 +50185,16 @@
    "by": "Claude",
    "on": "2026-12-23",
    "what": "Named 0x49e950 habitatMarkVisited"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x58cfd6: measured/read 2026-12-23: a path tile (+0x83 & 8) costs 1; a tile with a blocking object 16 (0x5ad9b7); other ground the blocked cost 20 while the guide's own tile is a path, 17 (0x5ed958) when it isn't - so a guide on a path never steps off it. Engine: Staff::findPath, Original::guideOffPathCost"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x43d948: read 2026-12-23: the first pick's search (0x43db4d, 'nearest' asked) gives back no when it only laid the nearest route (+0x88 still set, 0x414f60), so the ring (0x431331) and the four neighbours are tried all the same and their route replaces it; the nearest one stays only with none of them. measured: a guide on a path with its pen's gate on grass strolled to path tiles 7 of 7 times"
   }
  ],
  "notes": {
@@ -52955,8 +52965,8 @@
   },
   "0x43d948": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "Read 2026-11-18 (#280): before the ring, the unit's own pick (class slot 0x1f4: ZTUnit 0x428cc9 a path tile on a ring; staff 0x423a7e; guest 0x42909f; animal 0x43e363) routed to (AI manager slot 0x18) unless it's the unit's own tile; only unrouted, the ring with slot 0x168(tile, 1)"
+   "on": "2026-12-23",
+   "text": "Read 2026-11-18 (#280): before the ring, the unit's own pick (class slot 0x1f4: ZTUnit 0x428cc9 a path tile on a ring; staff 0x423a7e; guest 0x42909f; animal 0x43e363) routed to (AI manager slot 0x18) unless it's the unit's own tile; only unrouted, the ring with slot 0x168(tile, 1). read 2026-12-23: the first pick's search (0x43db4d, 'nearest' asked) gives back no when it only laid the nearest route (+0x88 still set, 0x414f60), so the ring (0x431331) and the four neighbours are tried all the same and their route replaces it; the nearest one stays only with none of them. measured: a guide on a path with its pen's gate on grass strolled to path tiles 7 of 7 times"
   },
   "0x43db4d": {
    "by": "Claude",
@@ -56732,6 +56742,11 @@
    "by": "Claude",
    "on": "2026-11-16",
    "text": "Read 2026-11-16: every cCrowdCheck-ish count (+0x29c from type +0x1fc) on task 0x76/0x77 it gathers followers (0x58d349); the staff tick 0x440602 runs every tick regardless, so guides look for hunters on a tour too (Claude)"
+  },
+  "0x58cfd6": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "measured/read 2026-12-23: a path tile (+0x83 & 8) costs 1; a tile with a blocking object 16 (0x5ad9b7); other ground the blocked cost 20 while the guide's own tile is a path, 17 (0x5ed958) when it isn't - so a guide on a path never steps off it. Engine: Staff::findPath, Original::guideOffPathCost"
   },
   "0x58d0cf": {
    "by": "Claude",

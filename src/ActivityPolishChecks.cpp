@@ -3449,6 +3449,23 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       }
       Features::staffPaths=was;
       out<<"STAFFCOST found "<<found<<", tiles "<<tiles<<", all on the path "<<allPath<<"\n";
+      // A tour guide on a path can't step off it (0x58cfd6): no way to a tile of grass, and its walks
+      // about end on paths. Off the paths, grass costs it 17
+      if(const int tour=st.typeOfFile("staff/tour.ai");tour>=0) {
+        Features::staffPaths=false;
+        const int g1=st.hire(tour,38.5f,30.5f,map,f),g2=st.hire(tour,38.5f,34.5f,map,f);
+        Staff::Member *on=st.member(g1),*off=st.member(g2);
+        const bool grass=on&&st.findPath(*on,40,34,map,f,40.5f,34.5f);
+        const bool along=on&&st.findPath(*on,44,36,map,f,44.5f,36.5f);
+        const bool back=off&&st.findPath(*off,44,36,map,f,44.5f,36.5f);
+        int walks=0,kept=0;
+        for(int i=0;on&&i<40;++i)if(st.walkAbout(*on,map,f)){++walks;bool all=true;for(const auto &t:on->routeTiles)all=all&&map.isPath(t.first,t.second);kept+=all;}
+        Features::staffPaths=was;
+        out<<"GUIDECOST to grass "<<grass<<", along the path "<<along<<", from grass "<<back<<", walks about "<<walks<<", all on paths "<<kept<<"\n";
+        check("with staff paths off, a tour guide on a path keeps to the paths (0x58cfd6)",!grass&&along&&back&&walks>0&&kept==walks);
+        if(on)st.fire(g1);
+        if(off)st.fire(g2);
+      }
       if(!allPath)if(const Staff::Member *m=st.member(k)) {
         out<<"STAFFCOST route";
         for(const auto &t:m->routeTiles)out<<" "<<t.first<<","<<t.second<<(map.isPath(t.first,t.second)?"p":"");
@@ -5538,7 +5555,10 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         km->x=27.5f;km->y=29.5f;
         km->job=Staff::Job::Visit;km->visit=land;km->access=land;km->phase=3;km->inX=27.5f;km->inY=29.5f;
         km->outX=27.5f;km->outY=27.5f;km->invalid.clear();km->unreachable.clear();
+        // (staff paths on for the step: off, its duties end in the same step and both lists are emptied, 0x49ebe7)
+        const bool paths=Features::staffPaths;Features::staffPaths=true;
         st.visitStep(*km,map,f);
+        Features::staffPaths=paths;
         km=st.member(k);
         const auto told=st.takeNotices();
         std::string said;for(const auto &n:told)said+="["+n.text+"]";
@@ -5608,7 +5628,9 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
         km->x=33.5f;km->y=37.5f;km->path.clear();km->pathAt=0;
         km->job=Staff::Job::Visit;km->visit=land;km->access=land;km->phase=1;km->inX=27.5f;km->inY=29.5f;
         km->outX=27.5f;km->outY=27.5f;km->invalid=pre;km->unreachable.clear();
+        const bool paths=Features::staffPaths;Features::staffPaths=true; // (as above)
         st.visitStep(*km,map,f);
+        Features::staffPaths=paths;
       };
       st.takeNotices();
       visit(listed);
@@ -6769,7 +6791,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             raked=std::string(movedOn?"moves on":"stays")+", "+(rakes?"rakes the next":"doesn't rake the next");
             // (raked, nothing left: out, its status line task 1's - measured)
             st.visitStep(*km,map,f);
-            afterText=km->phase==6?st.dutyText(*km):"(phase "+std::to_string(km->phase)+")";
+            afterText=km->phase==6||km->job==Staff::Job::None?st.dutyText(*km):"(phase "+std::to_string(km->phase)+")";
           }
           st.fire(k);
           items.remove(pb);

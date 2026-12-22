@@ -997,7 +997,15 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
   int access = m.access;
   if (access < 0)
     access = fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
-  auto pass = [&](int x, int y) { return walkable(x, y, map, fences, access); };
+  // (staffpaths off, a tour guide's tile cost, ZTTourGuide class slot 0x164, zoo.exe 0x58cfd6: a
+  // path tile 1; other ground blocked while it stands on a path, else Original::guideOffPathCost.
+  // measured: 2026-12-23, a guide by a zebra pen with its gate on grass: every stroll of 6 and its
+  // trip along the pen stayed on the path)
+  const bool guide = !Features::staffPaths && this->typeList[m.type].kind == Kind::Guide;
+  const bool keepsToPath = guide && map.isPath(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
+  auto pass = [&](int x, int y) {
+    return (!keepsToPath || map.isPath(x, y)) && walkable(x, y, map, fences, access);
+  };
   auto step = [&](int x, int y, int nx, int ny) {
     return canStep(x, y, nx, ny, map, fences, access);
   };
@@ -1011,6 +1019,8 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
       return 1.0f; // (+0x2a8 set: a temporary router)
     if (Features::staffPaths)
       return onPathTile(x, y) ? 1.0f : kOffPath;
+    if (guide && !map.isPath(x, y))
+      return static_cast<float>(keepsToPath ? Original::impassableStepCost : Original::guideOffPathCost);
     return map.isPath(x, y) ? 1.0f : 2.0f;
   };
   int sx = static_cast<int>(std::floor(m.x)), sy = static_cast<int>(std::floor(m.y));
@@ -1037,7 +1047,8 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
     }
   } else {
     found = m.byTiles ? Pathfinder::findAsOriginal(map.getWidth(), map.getHeight(), sx, sy, gx, gy, unit, tiles)
-                      : Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, gx, gy, pass, step, tiles, 40000, cost);
+                      : (!keepsToPath || map.isPath(gx, gy)) && // (its goal tile isn't asked of pass)
+                            Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, gx, gy, pass, step, tiles, 40000, cost);
   }
   if (!found) {
     if (this->logRoutes)
@@ -1346,9 +1357,9 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
   // random, and from that tile to a path tile on a ring; a guide assigned
   // to one the same with its gate.)
   // ours: the step cost's refusal is walkable() with its access
+  int gx = -1, gy = -1;
+  bool picked = false;
   {
-    int gx = -1, gy = -1;
-    bool picked = false;
     if (in) {
       int ox, oy;
       if (fences.pastGateTile(here, ox, oy)) {
@@ -1414,8 +1425,13 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
     // (this one as near as it can get - 0x43db4d's search is asked for that,
     // the ring's and the neighbours' aren't. measured: 2026-12-23, a keeper
     // shut in the scenario 41 zoo's T. rex pen strolls to and fro inside its
-    // gate)
-    if (picked && !(gx == sx && gy == sy) && findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f, Reach::Nearest))
+    // gate. The search says no all the same with only the nearest laid - +0x88
+    // still set, 0x414f60 - so on zoo ground the ring and the neighbours come
+    // first and the nearest stays only with none of them: a guide on a path,
+    // its gate on grass, strolls to a path tile, 7 of 7 measured. In a pen
+    // the ring has no tile to give, 0x423ac2 passing only zoo ground)
+    picked = picked && !(gx == sx && gy == sy);
+    if (picked && findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f, in ? Reach::Nearest : Reach::Goal))
       return true;
   }
   const bool pathOnly = map.isPath(sx, sy) && this->typeList[m.type].kind == Kind::Guide;
@@ -1442,7 +1458,7 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
         findPath(m, nx, ny, map, fences, nx + 0.5f, ny + 0.5f))
       return true;
   }
-  return false;
+  return picked && !in && findPath(m, gx, gy, map, fences, gx + 0.5f, gy + 0.5f, Reach::Nearest);
 }
 
 // A walk about's habitat from zoo ground: the staff class's slot 0x328.

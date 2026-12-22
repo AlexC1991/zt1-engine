@@ -378,6 +378,8 @@ inline constexpr int maxDistToGoToShow = 150;
 // its data: staffStepCost 0x41456c caps at it; gateCrossCheck 0x46676a calls
 // a pair at it - 1 or more code 4)
 inline constexpr int impassableStepCost = 20;
+// zoo.exe 0x5ed958: ground that isn't path, to a tour guide off the paths
+inline constexpr int guideOffPathCost = impassableStepCost - 3;
 inline constexpr int aiWalkBase = 1;
 inline constexpr int aiWalkRandom = 5;
 inline constexpr int aiWalkRandomStaff = 9;
