@@ -188,13 +188,17 @@ Mods use the game's own kind of files. A mod is a folder in `mods/` with a `mod.
 - the game's files;
 - our engine's code, with a build button;
 - a test zoo where you can step through the engine's logic live;
-- the original game running alongside, for recording what it does.
+- the original game, on its own for recording what it does, or side by side with ours on the same zoo.
 
 Its **Explore** view answers "where is X in the original, and do we have it yet?". See [lab-app/README.md](lab-app/README.md).
 
 <img src="docs/screenshots/lab_test_zoo.jpg" alt="The ZT1 Lab's Test Zoo: a custom animal in its exhibit, with the Inspector showing its needs live" width="720">
 
 *The Test Zoo: the engine running inside the Lab, here with a custom animal, its needs shown live in the Inspector.*
+
+<img src="docs/screenshots/lab_side_by_side.jpg" alt="The ZT1 Lab's Play Game view: this engine on the left and the original Zoo Tycoon on the right, playing the same zoo" width="720">
+
+*Side by side: this engine (left) and the original (right) playing the same saved zoo at the same time. Both keep running whichever one you use. You need your own copy of Zoo Tycoon for this.*
 
 **Use it with your own AI agent.** The Lab comes with an [MCP](https://modelcontextprotocol.io) server (`lab-app/mcp/server.js`), so any agent that speaks MCP can drive the Lab: Claude Code, Codex, Cursor, VS Code / Copilot, Gemini CLI, and others. That covers searching the original's functions, reading their code, editing and building the engine, placing things in the test zoo and reading what happened.
 - It runs on your own PC only (it talks to the Lab on 127.0.0.1).
