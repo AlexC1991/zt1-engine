@@ -399,7 +399,42 @@ function restartHost() {
 }
 
 // ------------------------------------------------------------------ Play
-const play = { proc: null };
+// Two games can run in it at once, side by side: our engine and the
+// original, each its own program with its own place in the view (area, what
+// it was last told), its own lines and its own pictures. play.proc and
+// play.kind are the one started last of those running, for the callers that
+// only ask about "the game"
+const games = { engine: { kind: 'engine', proc: null }, original: { kind: 'original', proc: null } };
+const play = {
+  last: 'engine',
+  get game() {
+    return games[this.last].proc ? games[this.last] : Object.values(games).find((g) => g.proc) || null;
+  },
+  get proc() {
+    return this.game ? this.game.proc : null;
+  },
+  get kind() {
+    return this.game ? this.game.kind : null;
+  },
+};
+// The games a line, a picture or a stop is for: 'engine', 'original', 'both',
+// or neither said - the one started last
+function gamesFor(which) {
+  if (which === 'both') return Object.values(games).filter((g) => g.proc);
+  const g = games[which] || play.game;
+  return g && g.proc ? [g] : [];
+}
+// Side by side, our engine runs on while the Play view is hidden: the
+// original does (its hook), and they'd drift apart
+// (held: a zoo opened in both - ours waits at its first moment until the
+// original's runs too, src/Embed.hpp)
+function pairRun() {
+  playWrite(play.held ? 'run hold' : games.original.proc ? 'run on' : 'run auto', 'engine');
+}
+ipcMain.handle('play:hold', (_e, on) => {
+  play.held = !!on;
+  pairRun();
+});
 let labFileDialogs = 0, restorePlayInputPending = false;
 
 // Windows disables the top-level owner of a game's native modal dialog.
@@ -418,10 +453,14 @@ function restorePlayInput() {
   restorePlayInputPending = false;
 }
 function finishPlay(proc, kind, result) {
-  if (play.proc !== proc) return;
-  play.proc = null;
-  if (play.switchDone) play.switchDone({ ok: true });
-  play.testMod = null;
+  if (games[kind].proc !== proc) return;
+  games[kind].proc = null;
+  if (kind === 'engine') {
+    if (play.switchDone) play.switchDone({ ok: true });
+    play.testMod = null;
+    play.held = false;
+    if (play.answered) play.answered(null);
+  } else pairRun();
   restorePlayInputPending = true;
   restorePlayInput();
   send('play:exit', { kind, ...result });
@@ -438,9 +477,10 @@ async function labOpenFileDialog(options) {
   }
 }
 
-ipcMain.handle('play:start', (_e, testFolder) => {
+// (noFilms: straight to its menu, to open a saved zoo in it)
+ipcMain.handle('play:start', (_e, testFolder, noFilms) => {
   if (updateHandoffActive) return {error:'The updater is starting.'};
-  if (play.proc) return { error: 'Stop the running game before starting another Play session.' };
+  if (games.engine.proc) return { error: 'Our engine is already running in Play: stop it first.' };
   let testMod = null, profile = null;
   try {
     testMod = testFolder ? modForTest(testFolder) : null;
@@ -450,13 +490,13 @@ ipcMain.handle('play:start', (_e, testFolder) => {
   if (!exe) { if (profile) profile.dispose(); return { error: roots.looked('the engine') }; }
   const handle = win.getNativeWindowHandle();
   const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0) : BigInt(handle.readUInt32LE(0));
-  const proc = cp.spawn(exe, ['--embed', hwnd.toString()], { cwd: roots.engineDir || RELEASE, stdio: ['pipe', 'pipe', 'pipe'], env: modProfiles.engineEnvironment(profile) });
+  const proc = cp.spawn(exe, ['--embed', hwnd.toString(), ...(noFilms ? ['--no-films'] : [])], { cwd: roots.engineDir || RELEASE, stdio: ['pipe', 'pipe', 'pipe'], env: modProfiles.engineEnvironment(profile) });
   if (profile) {
     proc.once('exit', () => profile.dispose());
     proc.once('error', () => profile.dispose());
   }
-  play.proc = proc;
-  play.kind = 'engine';
+  games.engine.proc = proc;
+  play.last = 'engine';
   play.testMod = testMod;
   proc.stdin.on('error', () => {}); // (gone mid-write: EPIPE - its exit's noticed on its own)
   // (what the game says: re/private/play.log)
@@ -467,15 +507,19 @@ ipcMain.handle('play:start', (_e, testFolder) => {
   // (its window made: put it over the Play view now - the page's timers
   // after starting could all pass before a slow start made it)
   watchEngineOutput(proc, {
-    isCurrent: () => play.proc === proc,
+    isCurrent: () => games.engine.proc === proc,
     onReady: () => {
       // A pre-start placement may have been sent before the child existed.
       // The same rectangle must be sent again after the readiness handshake.
-      play.placed = null;
-      placeGame();
+      games.engine.placed = null;
+      placeGame(games.engine);
+      pairRun();
+      games.engine.ready = true;
     },
+    onAnswer: (line) => { if (play.answered) play.answered(line); },
     onSwitch: result => { if (play.switchDone) play.switchDone(result); },
   });
+  games.engine.ready = false;
   proc.on('exit', (code) => finishPlay(proc, 'engine', { code }));
   proc.on('error', (error) => finishPlay(proc, 'engine', { error: error.message }));
   return { ok: true, testMod };
@@ -513,21 +557,21 @@ function psRun(script) {
   return { ok: r.status === 0, out: ((r.stdout || '') + (r.stderr || '')).trim() };
 }
 // The Play view in screen pixels (null when it isn't up)
-function playRect() {
-  if (!play.area || !win) return null;
+function playRect(g) {
+  if (!g || !g.area || !win) return null;
   const c = win.getContentBounds();
   return screen.dipToScreenRect(win, {
-    x: Math.round(c.x + play.area.x),
-    y: Math.round(c.y + play.area.y),
-    width: Math.round(play.area.w),
-    height: Math.round(play.area.h),
+    x: Math.round(c.x + g.area.x),
+    y: Math.round(c.y + g.area.y),
+    width: Math.round(g.area.w),
+    height: Math.round(g.area.h),
   });
 }
 // (opts.lastfile: a saved zoo the main menu's Continue Saved Game opens -
 // the hook answers zoo.ini's [user] lastfile with it, writing nothing)
 ipcMain.handle('play:original', (_e, opts = {}) => {
   if (updateHandoffActive) return {error:'The updater is starting.'};
-  if (play.proc) return play.kind === 'original' ? { ok: true } : { error: 'Our engine is running in Play: stop it first.' };
+  if (games.original.proc) return { ok: true };
   // (a zoo that isn't there: said now - the original only says it can't
   // open it after its films, on its menu)
   if (opts && typeof opts.lastfile === 'string' && opts.lastfile && !fs.existsSync(path.resolve(opts.lastfile)))
@@ -550,12 +594,13 @@ ipcMain.handle('play:original', (_e, opts = {}) => {
   const hwnd = handle.length >= 8 ? handle.readBigUInt64LE(0) : BigInt(handle.readUInt32LE(0));
   const args = ['--zoo', c.exe, '--embed', hwnd.toString(), '--log', path.join(PRIVATE, 'original-hook.log')];
   // (drawn at the Play view's size, at least the 800x600 it was made for)
-  const r = playRect();
+  const r = playRect(games.original);
   if (r) args.push('--size', `${Math.max(800, r.width)}x${Math.max(600, r.height)}`);
   if (opts && typeof opts.lastfile === 'string' && opts.lastfile) args.push('--lastfile', path.resolve(opts.lastfile));
   const proc = cp.spawn(launcher, args, { cwd: path.dirname(launcher), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  play.proc = proc;
-  play.kind = 'original';
+  games.original.proc = proc;
+  play.last = 'original';
+  pairRun();
   proc.stdin.on('error', () => {}); // (gone mid-write: EPIPE - its exit's noticed on its own)
   fs.mkdirSync(PRIVATE, { recursive: true });
   const log = fs.createWriteStream(path.join(PRIVATE, 'original.log'));
@@ -586,15 +631,15 @@ ipcMain.handle('play:original', (_e, opts = {}) => {
   });
   proc.stderr.pipe(log);
   proc.on('exit', (code) => {
-    if (play.proc !== proc) return;
+    if (games.original.proc !== proc) return;
     rec.active = rec.learning = false;
     finishPlay(proc, 'original', { code });
   });
   proc.on('error', (error) => finishPlay(proc, 'original', { error: error.message }));
   return { ok: true };
 });
-function playWrite(line) {
-  if (play.proc && play.proc.stdin.writable) play.proc.stdin.write(line + '\n');
+function playWrite(line, which) {
+  for (const g of gamesFor(which)) if (g.proc.stdin.writable) g.proc.stdin.write(line + '\n');
 }
 // The Play area (page pixels in the window's content) to device pixels in
 // the window's client area: the game's window - a child of this one - is
@@ -603,52 +648,82 @@ function playWrite(line) {
 // behind each, trailed a fast drag); a resize, a layout change or another
 // monitor's scaling does. Only what changed is sent, and while the game's
 // still to read what was sent before, only the latest waits
-function playClientRect() {
-  const r = playRect();
+function playClientRect(g) {
+  const r = playRect(g);
   if (!r) return null;
   const o = screen.dipToScreenRect(win, win.getContentBounds());
   return { x: r.x - o.x, y: r.y - o.y, width: r.width, height: r.height };
 }
-function placeGame() {
-  if (!play.proc || !win) return;
-  if (!play.visible || !play.area || win.isMinimized()) play.placeNext = 'hide';
+function placeGame(g) {
+  if (!g.proc || !win) return;
+  if (!g.area || !(g.area.w > 0) || win.isMinimized()) g.placeNext = 'hide';
   else {
-    const r = playClientRect();
-    play.placeNext = `place ${r.x} ${r.y} ${r.width} ${r.height}`;
+    const r = playClientRect(g);
+    g.placeNext = `place ${r.x} ${r.y} ${r.width} ${r.height}`;
   }
-  placeNow();
+  placeNow(g);
 }
-function placeNow() {
-  const s = play.proc && play.proc.stdin;
-  if (play.placedFor !== play.proc) {
-    play.placedFor = play.proc;
-    play.placed = null;
+function placeGames() {
+  Object.values(games).forEach(placeGame);
+}
+function placeNow(g) {
+  const s = g.proc && g.proc.stdin;
+  if (g.placedFor !== g.proc) {
+    g.placedFor = g.proc;
+    g.placed = null;
   }
-  if (!s || !s.writable || !play.placeNext) return;
-  if (play.placeNext === play.placed) return void (play.placeNext = null);
+  if (!s || !s.writable || !g.placeNext) return;
+  if (g.placeNext === g.placed) return void (g.placeNext = null);
   if (s.writableNeedDrain) {
-    if (play.placeDrain !== s) {
-      play.placeDrain = s;
+    if (g.placeDrain !== s) {
+      g.placeDrain = s;
       s.once('drain', () => {
-        if (play.placeDrain === s) play.placeDrain = null;
-        placeNow();
+        if (g.placeDrain === s) g.placeDrain = null;
+        placeNow(g);
       });
     }
     return;
   }
-  play.placed = play.placeNext;
-  play.placeNext = null;
-  playWrite(play.placed);
+  g.placed = g.placeNext;
+  g.placeNext = null;
+  playWrite(g.placed, g.kind);
 }
-ipcMain.on('play:area', (_e, area) => {
-  play.area = area;
-  play.visible = !!area && area.w > 0;
-  placeGame();
+// (areas: { engine, original }, each its place in the page or nothing)
+ipcMain.on('play:area', (_e, areas) => {
+  for (const g of Object.values(games)) g.area = (areas && areas[g.kind]) || null;
+  placeGames();
 });
-ipcMain.on('play:cmd', (_e, line) => playWrite(line));
+ipcMain.on('play:cmd', (_e, line, which) => playWrite(line, which));
+// A line to our engine that it answers ("open <file.zoo>", "state"): its
+// [Embed] line, or an error. One at a time
+let engineAsking = Promise.resolve();
+ipcMain.handle('play:ask', (_e, line, ms = 120000) => {
+  if (/^open /.test(line)) {
+    const zoo = path.resolve(line.slice(5).trim());
+    if (!fs.existsSync(zoo)) return { error: `There's no saved zoo at ${zoo}.` };
+    line = 'open ' + zoo;
+  }
+  const ask = engineAsking.then(async () => {
+    // (started, it can still be on its way up)
+    for (let i = 0; i < 300 && games.engine.proc && !games.engine.ready; i++) await new Promise((r) => setTimeout(r, 100));
+    if (!games.engine.proc) return { error: 'Our engine isn’t running in Play.' };
+    const got = await new Promise((resolve) => {
+      const timer = setTimeout(() => play.answered && play.answered(null), ms);
+      play.answered = (answer) => {
+        clearTimeout(timer);
+        play.answered = null;
+        resolve(answer);
+      };
+      playWrite(line, 'engine');
+    });
+    return got ? { line: got } : { error: 'Our engine didn’t answer.' };
+  });
+  engineAsking = ask.catch(() => {});
+  return ask;
+});
 // (what's running in Play: the page asks when it's loaded - a reload while
 // a game runs keeps it)
-ipcMain.handle('play:state', () => ({ running: !!play.proc, kind: play.proc ? play.kind : null, testMod: play.testMod || null }));
+ipcMain.handle('play:state', () => ({ engine: !!games.engine.proc, original: !!games.original.proc, testMod: play.testMod || null }));
 // An opt-in Lab check of the real parent window. Always restore the user's
 // bounds and maximized state, including when a resize or capture fails.
 ipcMain.handle('play:windowCheck', async () => {
@@ -656,18 +731,20 @@ ipcMain.handle('play:windowCheck', async () => {
   const bounds = win.getNormalBounds(), maximized = win.isMaximized();
   const results = [];
   const settle = () => new Promise(resolve => setTimeout(resolve, 600));
+  const each = (of) => Object.fromEntries(gamesFor('both').map((g) => [g.kind, of(g)]));
+  const placements = () => each((g) => g.placed), areas = () => each(playClientRect);
   try {
     win.minimize(); await settle();
-    results.push({ action: 'minimize', minimized: win.isMinimized(), placement: play.placed });
+    results.push({ action: 'minimize', minimized: win.isMinimized(), placement: placements() });
     win.restore(); if (win.isMaximized()) win.unmaximize(); await settle();
     win.setBounds({ ...bounds, width: 1100, height: 760 }); await settle();
-    results.push({ action: 'resize', bounds: win.getBounds(), placement: play.placed, area: playClientRect() });
+    results.push({ action: 'resize', bounds: win.getBounds(), placement: placements(), area: areas() });
   } finally {
     win.restore(); if (win.isMaximized()) win.unmaximize();
     win.setBounds(bounds); if (maximized) win.maximize();
-    placeGame(); await settle();
+    placeGames(); await settle();
   }
-  results.push({ action: 'restore', maximized: win.isMaximized(), bounds: win.getNormalBounds(), placement: play.placed, area: playClientRect() });
+  results.push({ action: 'restore', maximized: win.isMaximized(), bounds: win.getNormalBounds(), placement: placements(), area: areas() });
   return { results, restored: win.isMaximized() === maximized && JSON.stringify(win.getNormalBounds()) === JSON.stringify(bounds) };
 });
 // A picture of the original game in Play (its hook's "shot": what it draws,
@@ -681,7 +758,7 @@ async function gameSize() {
   try {
     fs.unlinkSync(bmp);
   } catch {}
-  playWrite('shot ' + bmp);
+  playWrite('shot ' + bmp, 'original');
   for (let i = 0; i < 40 && !fs.existsSync(bmp); i++) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 150));
   try {
@@ -697,13 +774,13 @@ ipcMain.handle('orig:pauseGame', async (_e, pause) => {
   if (!size) return { error: 'Couldn’t see the game’s window.' };
   if (pause && rec.watching) clearInterval(rec.watchTimer);
   const done = hookWait('done click', 5000);
-  playWrite(`click 186 ${size.h - 18}`);
+  playWrite(`click 186 ${size.h - 18}`, 'original');
   await done;
   if (!pause && rec.watching) {
     clearInterval(rec.watchTimer);
     rec.watchTimer = setInterval(() => {
       if (!rec.watching || !originalUp()) return clearInterval(rec.watchTimer);
-      playWrite('rearm');
+      playWrite('rearm', 'original');
     }, 1000);
   }
   rec.frozen = !!pause;
@@ -719,13 +796,15 @@ ipcMain.handle('orig:nameFn', (_e, address, name, summary, confidence, cls, by) 
   return r.status === 0 ? { ok: true } : { error: ((r.stdout || '') + (r.stderr || '')).trim() };
 });
 // (our engine answers the same line, src/Embed.hpp: a picture of either game)
-ipcMain.handle('play:shot', async (_e, file) => {
-  if (!play.proc) return { error: 'Nothing is running in Play.' };
-  const bmp = path.join(PRIVATE, `${play.kind}-shot.bmp`);
+ipcMain.handle('play:shot', async (_e, file, which) => {
+  const [g] = gamesFor(which);
+  if (!g) return { error: which ? `${which === 'original' ? 'The original' : 'Our engine'} isn’t running in Play.` : 'Nothing is running in Play.' };
+  const kind = g.kind;
+  const bmp = path.join(PRIVATE, `${kind}-shot.bmp`);
   try {
     fs.unlinkSync(bmp);
   } catch {}
-  playWrite('shot ' + bmp);
+  playWrite('shot ' + bmp, kind);
   for (let i = 0; i < 40 && !fs.existsSync(bmp); i++) await new Promise((r) => setTimeout(r, 100));
   await new Promise((r) => setTimeout(r, 150));
   let b;
@@ -745,22 +824,25 @@ ipcMain.handle('play:shot', async (_e, file) => {
       px[d + 2] = b[s + 2];
       px[d + 3] = 255;
     }
-  const out = file || path.join(PRIVATE, `${play.kind}-shot.png`);
+  const out = file || path.join(PRIVATE, `${kind}-shot.png`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, nativeImage.createFromBitmap(px, { width: w, height: h }).toPNG());
   return { file: out, width: w, height: h };
 });
-ipcMain.handle('play:stop', () => {
-  const p = play.proc;
-  if (p && p.stdin.writable) p.stdin.write('quit\n');
+// (which: one of them; both when it isn't said)
+ipcMain.handle('play:stop', (_e, which) => {
+  for (const g of gamesFor(which || 'both')) stopGame(g.proc);
+  return true;
+});
+function stopGame(p) {
+  if (p.stdin.writable) p.stdin.write('quit\n');
   // (the original, in a zoo, asks whether to quit rather than closing: what's
   // still running 4 s on is ended, the game with its launcher)
-  if (p && p.pid)
+  if (p.pid)
     setTimeout(() => {
       if (p.exitCode === null && p.signalCode === null) cp.spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true });
     }, 4000);
-  return true;
-});
+}
 
 // --------------------------------------------------- the original's recorder
 // Which of zoo.exe's functions run while something's done in the original
@@ -880,18 +962,18 @@ async function recArm(leaveOut) {
   rec.hits = [];
   rec.seen = new Set();
   const answer = hookWait('armed ');
-  playWrite('arm ' + file);
+  playWrite('arm ' + file, 'original');
   const line = await answer;
   return line ? { armed: +line.split(' ')[1] } : { error: 'The game didn’t answer (is it still starting?).' };
 }
 async function recDisarm() {
   const answer = hookWait('disarmed', 5000);
-  playWrite('disarm');
+  playWrite('disarm', 'original');
   await answer;
   await new Promise((r) => setTimeout(r, 250)); // (its last hits)
 }
 function originalUp() {
-  return !!(play.proc && play.kind === 'original');
+  return !!games.original.proc;
 }
 ipcMain.handle('orig:recStatus', () => {
   recSets();
@@ -954,7 +1036,7 @@ ipcMain.handle('orig:watch', async (_e, on) => {
   rec.watchT0 = Date.now();
   rec.watchTimer = setInterval(() => {
     if (!rec.watching || !originalUp()) return clearInterval(rec.watchTimer);
-    playWrite('rearm');
+    playWrite('rearm', 'original');
   }, 1000);
   return { watching: true, armed: r.armed };
 });
@@ -1384,7 +1466,7 @@ ipcMain.handle('orig:ask', (_e, line, prefix) => {
   const ask = origAsking.then(async () => {
     if (!originalUp()) return { error: 'Start the original first (Play original).' };
     const answer = hookWait(prefix, 60000);
-    playWrite(line);
+    playWrite(line, 'original');
     const got = await answer;
     return got ? { line: got } : { error: 'The game didn’t answer.' };
   });
@@ -1402,7 +1484,7 @@ ipcMain.handle('orig:find', async (_e, line) => {
   if (!originalUp()) return { error: 'Start the original first (Play original).' };
   await zooFunctions();
   const answer = hookWait('found ', 120000);
-  playWrite(line);
+  playWrite(line, 'original');
   const got = await answer;
   if (!got) return { error: 'The game didn’t answer.' };
   const [, n, ...addrs] = got.split(' ');
@@ -2725,7 +2807,7 @@ ipcMain.handle('gamemods:enable', (_e, folder, on) => {
     const loadMods = on ? true : cfg.loadMods !== false;
     if (loadMods === cfg.loadMods && set.size === cfg.enabled.length && cfg.enabled.every(name => set.has(name))) return { ok: true, enabled: [...set] };
     let applied = null;
-    if (play.proc && play.kind === 'engine' && !play.testMod) applied = new Promise(resolve => {
+    if (games.engine.proc && !play.testMod) applied = new Promise(resolve => {
       const timer = setTimeout(() => { play.switchDone = null; resolve({ error: 'The game is still applying the mod change.' }); }, 15000);
       play.switchDone = result => { clearTimeout(timer); play.switchDone = null; resolve(result); };
     });
@@ -3972,9 +4054,9 @@ function createWindow() {
   win.on('closed', () => (win = null));
   // (the game's window follows this one: as a child, by itself when it
   // moves - but a move to a monitor scaled otherwise changes its pixels)
-  for (const ev of ['moved', 'resize', 'resized', 'maximize', 'unmaximize', 'restore', 'minimize']) win.on(ev, placeGame);
+  for (const ev of ['moved', 'resize', 'resized', 'maximize', 'unmaximize', 'restore', 'minimize']) win.on(ev, placeGames);
   // (a monitor's scaling changed, or one came or went: its screen pixels)
-  for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, placeGame);
+  for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, placeGames);
   // (the page's errors: in this process's output, in .cache/lab-page.log, and
   // in the Lab's Log - a page that breaks says why somewhere you can read)
   const pageLog = path.join(PRIVATE, 'lab-page.log');
@@ -4031,10 +4113,10 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => {
   if (host.sock) host.sock.write('{"cmd":"quit"}\n');
-  if (play.proc && play.proc.stdin.writable) play.proc.stdin.write('quit\n');
+  playWrite('quit', 'both');
   setTimeout(() => {
     if (host.proc) host.proc.kill();
-    if (play.proc) play.proc.kill();
+    for (const g of gamesFor('both')) g.proc.kill();
     app.quit();
   }, 600);
 });

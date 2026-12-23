@@ -22,6 +22,12 @@
 //                      the original's hook answers, so the Lab's Play
 //                      picture works for both games)
 //   volume <0-100>   (its own volume, src/SessionVolume.hpp)
+//   open <file.zoo>   (that saved zoo loaded, from the menu or a game: the
+//                      Lab opening one zoo in both games. The player's
+//                      lastfile is left as it was)
+//   run auto | on | hold   (auto: still while hidden; on: running even then,
+//                      as the original does beside it; hold: still)
+//   state   (its date and money, a [Embed] state line)
 #include <SDL3/SDL.h>
 
 #include <string>
@@ -35,8 +41,13 @@ bool active();
 // Asked to quit (the Lab app closing the game)
 bool quitAsked();
 // Embedded and not on show (the Lab on another view, or minimised): the
-// game holds still - no updates, no sound - until it's shown again
+// game holds still - no updates, no sound - until it's shown again (unless
+// told otherwise: run on, run hold)
 bool hidden();
+// Asked for its date and money (state): true once, then cleared
+bool stateAsked();
+// A saved zoo to load (open <file>): the path once, then ""
+std::string openAsked();
 // Real keys plus keys held by the Lab's input commands. Synthetic SDL events
 // do not update SDL_GetKeyboardState; this does not change the user's keyboard.
 const bool *keyboardState();

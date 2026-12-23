@@ -11,7 +11,7 @@ const REC = { status: null, timer: null };
 // being recorded and how much has run so far
 function recBar() {
   const st = REC.status;
-  if (!S.play.running || S.play.kind !== 'original') return '';
+  if (!S.play.original) return '';
   if (st && (st.active || st.learning))
     return `<span class="rec-live" title="Each function of zoo.exe that's run (the first time) since it started">● ${esc(st.learning ? 'Learning idle' : st.label)} · ${st.count}</span>${
       st.active ? `<div class="btn" data-act="recStop" title="Stop, and see what ran">Stop recording</div>` : ''
@@ -136,7 +136,7 @@ Object.assign(ACTIONS, {
     const label = (i < 0 ? arg : arg.slice(0, i)).trim();
     const r = await ACTIONS.recStart(label);
     if (!r || r.error) return r || { error: 'not started' };
-    if (i >= 0) await ACTIONS.playSteps(arg.slice(i + 1));
+    if (i >= 0) await ACTIONS.playSteps(arg.slice(i + 1), 'original');
     return { recording: label, armed: r.armed };
   },
   recKeep: async () => {
@@ -248,8 +248,8 @@ function renderSteps() {
   const chip = (k, label) => `<span class="chip clickable${STEPS.filter === k ? ' on' : ''}" data-act="stepsFilter" data-arg="${k}">${label}</span>`;
   const head = STEPS.replay
     ? `<b>Steps of a recording</b><span class="muted">${esc(STEPS.replay.label)}</span><span class="clickable blue" data-act="stepsLive">back to live</span>`
-    : `<b>The original's steps</b><span class="muted">${STEPS.paused ? '❚❚ paused - the log holds still' : d && d.watching ? '● live - what the game is running now, each at most once a second' : d && d.active ? '● recording: ' + esc(d.label) : S.play.running && S.play.kind === 'original' ? 'starting…' : 'Start Play original: what it runs shows here, live'}</span>`;
-  const live = !STEPS.replay && S.play.running && S.play.kind === 'original';
+    : `<b>The original's steps</b><span class="muted">${STEPS.paused ? '❚❚ paused - the log holds still' : d && d.watching ? '● live - what the game is running now, each at most once a second' : d && d.active ? '● recording: ' + esc(d.label) : S.play.original ? 'starting…' : 'Start Play original: what it runs shows here, live'}</span>`;
+  const live = !STEPS.replay && S.play.original;
   const pause = live ? `<span class="btn small${STEPS.paused ? ' primary' : ''}" data-act="stepsPause" title="${STEPS.paused ? 'Unpause the game; the log goes on' : 'Pause the game (its own pause button) and hold the log still, to go through it'}">${STEPS.paused ? '▶ Resume' : '❚❚ Pause game and log'}</span>` : '';
   el.innerHTML = `<div class="ps-head">${head}<span style="flex:1"></span>${pause}<span class="clickable muted" data-act="stepsToggle">close</span></div><div class="ps-head">${chip('all', `All ${lines.length}`)}${chip('unknown', `Unknown ${unk}`)}${chip('known', `Known ${lines.length - unk - gen}`)}${STEPS.replay ? '' : `<span class="chip clickable${STEPS.everyCall ? ' on' : ''}" data-act="stepsEvery" title="Every call in order, not each function once">Every call</span>`}<span class="chip clickable${STEPS.general ? ' on' : ''}" data-act="stepsGeneral" title="Code that runs for nearly everything recorded (input, drawing, sound): hidden unless you want it">General code ${gen}</span></div><div class="ps-list" id="ps-list">${
     shown.map(stepsLine).join('') || '<div class="muted" style="padding:10px">Nothing yet. Each function the game runs (the first time, while recording) shows here: known ones in words, unknown ones with a guess from what ran around them. Learn idle first, so what always runs is left out.</div>'
@@ -272,7 +272,7 @@ async function stepsPoll() {
     return;
   }
   // (open, the original running, nothing recorded: watch it live)
-  if (S.play.running && S.play.kind === 'original' && !(REC.status && (REC.status.active || REC.status.learning))) await lab.origWatch(true);
+  if (S.play.original && !(REC.status && (REC.status.active || REC.status.learning))) await lab.origWatch(true);
   STEPS.data = await lab.origSteps(0);
   if (S.tab === 'play') renderSteps();
   STEPS.timer = setTimeout(stepsPoll, STEPS.data.active ? 1000 : 2000);

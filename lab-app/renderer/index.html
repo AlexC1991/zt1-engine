@@ -65,7 +65,12 @@
   <section class="view" id="v-play">
     <div class="playbar" id="playbar"></div>
     <div class="play-row">
-      <div class="playarea" id="playarea"><div class="playhint" id="playhint"></div></div>
+      <div class="playarea" id="playarea">
+        <div class="playhint" id="playhint"></div>
+        <!-- (each game's own half while both run; the whole view for one) -->
+        <div class="playpane hidden" id="pane-engine"><div class="pane-cap"></div><div class="pane-game"></div></div>
+        <div class="playpane hidden" id="pane-original"><div class="pane-cap"></div><div class="pane-game"></div></div>
+      </div>
       <aside class="card play-steps hidden" id="play-steps"></aside>
     </div>
   </section>

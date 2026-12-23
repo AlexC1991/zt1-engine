@@ -44,7 +44,14 @@ const S = {
   fview: { filter: 'All', q: '', limit: 300 },
   editor: { stem: null, file: 'cpp', text: '', saved: '' },
   builds: {}, // stem -> {state: building|ok|failed, problems, at}
-  play: { running: false, starting: false },
+  // (our engine and the original: either, or both side by side. running: any;
+  // kind: the one started last of those running)
+  play: {
+    engine: false, original: false, last: 'engine', starting: false,
+    get running() { return this.engine || this.original; },
+    get both() { return this.engine && this.original; },
+    get kind() { return !this.running ? null : this[this.last] ? this.last : this.engine ? 'engine' : 'original'; },
+  },
   consoleOpen: false,
   bottomTab: 'out',
   cache: {},
@@ -1163,7 +1170,7 @@ function renderEngineBuild() {
       ? `<div class="step"><span class="muted">…</span>Building the engine…</div>`
       : b.state === 'ok'
         ? `<div class="step"><span class="green">✓</span>Built in ${b.secs} s. The lab zoo restarted on it.${
-            S.play.running && S.play.kind !== 'original' ? ' <span class="blue clickable" data-act="playRestart">Restart the game</span> to play the new build.' : ' <span class="blue clickable" data-act="tab" data-arg="play">Play it</span>'
+            S.play.engine ? ' <span class="blue clickable" data-act="playRestart">Restart the game</span> to play the new build.' : ' <span class="blue clickable" data-act="tab" data-arg="play">Play it</span>'
           }</div>`
         : b.state === 'failed'
           ? `<div class="step"><span class="red">✕</span>Build failed: ${b.problems.length} problem${b.problems.length === 1 ? '' : 's'} <span class="blue clickable" data-act="engBottom" data-arg="probs">See them</span></div>`
@@ -1683,11 +1690,12 @@ function renderFiles() {
 function renderPlay() {
   const p = S.play;
   const description = p.testMod ? `Temporary mod test: ${p.testMod.name}. Normal switches are unchanged.` :
-    (p.running ? (p.kind === 'original' ? 'The original game, zoo.exe.' : 'Our engine, as it runs now.') : 'The whole game: our engine, or the original to compare.');
+    p.both ? 'Our engine and the original, side by side. Both keep running, whichever you use.' :
+    (p.running ? (p.original ? 'The original game, zoo.exe.' : 'Our engine, as it runs now.') : 'The whole game: our engine, the original, or both side by side.');
   // (one Start: in the middle while it's not running; its controls up here once it is)
   $('playbar').innerHTML = `<b>Play Game</b><span class="muted">${esc(description)}</span><div class="spacer"></div>${
     p.running
-      ? `<span id="rec-bar" style="display:flex;align-items:center;gap:8px">${typeof recBar === 'function' ? recBar() : ''}</span><label class="muted" style="display:flex;align-items:center;gap:6px" title="The game's own volume (Windows' mixer has it on its own): nothing else's">${ic('volume')}<input type="range" id="play-vol" min="0" max="100" step="1" value="${playVolume()}" style="width:110px"><span id="play-vol-n" class="mono" style="min-width:3ch">${playVolume()}</span></label><div class="btn" data-act="playFocus" title="Send the keyboard to the game (it has the mouse when you click in it)">Keyboard to game</div><div class="btn" data-act="playStop">Stop the game</div>`
+      ? `<span id="rec-bar" style="display:flex;align-items:center;gap:8px">${typeof recBar === 'function' ? recBar() : ''}</span><label class="muted" style="display:flex;align-items:center;gap:6px" title="The game's own volume (Windows' mixer has it on its own): nothing else's">${ic('volume')}<input type="range" id="play-vol" min="0" max="100" step="1" value="${playVolume()}" style="width:110px"><span id="play-vol-n" class="mono" style="min-width:3ch">${playVolume()}</span></label>${p.both ? '' : `<div class="btn" data-act="playFocus" title="Send the keyboard to the game (it has the mouse when you click in it)">Keyboard to game</div><div class="btn" data-act="${p.engine ? 'playOriginal' : 'playStart'}" title="The other game too, side by side in this view: both keep running">${p.engine ? 'Original beside it' : 'ZT1 Engine beside it'}</div>`}<div class="btn" data-act="playStop">${p.both ? 'Stop both' : 'Stop the game'}</div>`
       : ''
   }`;
   const vol = $('play-vol');
@@ -1695,11 +1703,20 @@ function renderPlay() {
     vol.oninput = () => {
       store.set('playVolume', +vol.value);
       $('play-vol-n').textContent = vol.value;
-      lab.playCmd('volume ' + vol.value);
+      lab.playCmd('volume ' + vol.value, 'both');
     };
+  for (const k of ['engine', 'original']) {
+    const pane = $('pane-' + k);
+    pane.classList.toggle('hidden', !p[k]);
+    pane.children[0].innerHTML = p.both
+      ? `<b>${k === 'engine' ? 'ZT1 Engine' : 'Original'}</b><div class="spacer"></div><div class="btn small" data-act="playStop" data-arg="${k}">Stop</div>`
+      : '';
+    pane.children[1].textContent = 'Loading the game…';
+  }
+  $('playhint').classList.toggle('hidden', p.running);
   $('playhint').innerHTML = p.running
-    ? `<span>Loading the game…</span>`
-    : `<b>Play the game</b><span>Either game runs here, in this view: menus, freeform zoos, scenarios.<br>Play original runs the real zoo.exe, windowed by our hook (its disc image is mounted for it).</span><div style="display:flex;gap:10px;justify-content:center"><div class="btn primary${p.starting ? ' disabled' : ''}" data-act="playStart" title="The game as our engine runs it now, in this view">${p.starting ? 'Starting…' : 'Play ZT1 Engine'}</div><div class="btn" data-act="playOriginal" title="The original zoo.exe, here in this view too (our hook runs it windowed) - to compare">Play original</div></div>`;
+    ? ''
+    : `<b>Play the game</b><span>Either game runs here, in this view: menus, freeform zoos, scenarios.<br>Play original runs the real zoo.exe, windowed by our hook (its disc image is mounted for it).</span><div style="display:flex;gap:10px;justify-content:center"><div class="btn primary${p.starting ? ' disabled' : ''}" data-act="playStart" title="The game as our engine runs it now, in this view">${p.starting ? 'Starting…' : 'Play ZT1 Engine'}</div><div class="btn" data-act="playOriginal" title="The original zoo.exe, here in this view too (our hook runs it windowed) - to compare">Play original</div><div class="btn" data-act="playBoth" title="Both games in this view at once, ours on the left and the original on the right">Play both side by side</div></div>`;
   if (typeof renderSteps === 'function') renderSteps();
   if (p.running) sendPlayRect();
 }
@@ -1711,9 +1728,17 @@ function playVolume() {
   return Number.isFinite(+v) ? Math.max(0, Math.min(100, +v)) : 100;
 }
 // (volume: this run's instead of the slider's - 0 for a check's run)
-function sendPlayVolume(volume) {
+function sendPlayVolume(volume, which) {
   const v = volume === undefined ? playVolume() : volume;
-  for (const t of [800, 3000, 8000]) setTimeout(() => S.play.running && lab.playCmd('volume ' + v), t);
+  for (const t of [800, 3000, 8000]) setTimeout(() => S.play[which] && lab.playCmd('volume ' + v, which), t);
+}
+// A line for Play: which game it's for ("engine: click 1 2", "original: ...",
+// "both: ..."), else the one it's given for, else both for the volume and the
+// game started last for the rest (main.js gamesFor)
+function sendPlayLine(line, which) {
+  const m = String(line || '').match(/^(engine|original|both):\s*(.*)$/);
+  const text = m ? m[2] : String(line || '');
+  lab.playCmd(text, m ? m[1] : which || (/^volume /.test(text) ? 'both' : undefined));
 }
 // ours: a Lab dialog that only shows something - Where used, a list, a
 // census: nothing to fill in or answer, only Close - left open over Play
@@ -1740,8 +1765,13 @@ function closeStrayDialog() {
 function sendPlayRect() {
   if (!S.play.running) return;
   if (S.tab !== 'play' || !$('modal').classList.contains('hidden')) return lab.playArea(null);
-  const r = $('playarea').getBoundingClientRect();
-  lab.playArea({ x: r.left, y: r.top, w: r.width, h: r.height });
+  const areas = {};
+  for (const k of ['engine', 'original'])
+    if (S.play[k]) {
+      const r = $('pane-' + k).children[1].getBoundingClientRect();
+      areas[k] = { x: r.left, y: r.top, w: r.width, h: r.height };
+    }
+  lab.playArea(areas);
 }
 
 // --------------------------------------------------------------- actions
@@ -2010,38 +2040,38 @@ const ACTIONS = {
   // (arg: a saved zoo, opened - its films skipped, Continue Saved Game
   // pressed - and waited for until it runs (memory.js origOpenZoo), muted: a
   // check's run, not the owner's game. Without one, its main menu)
-  playOriginal: async (arg) => {
+  playOriginal: async (arg, hold) => {
     const zoo = typeof arg === 'string' && arg.trim() ? arg.trim() : '';
-    if (S.play.running) return zoo ? { error: `${S.play.kind === 'original' ? 'The original' : 'Our engine'} is already running in Play: stop it first (playStop).` } : undefined;
+    if (S.play.original) return zoo ? { error: 'The original is already running in Play: stop it first (playStop original).' } : undefined;
     closeStrayDialog();
     // (the Play view's size first: the original's drawn at it)
     if (S.tab !== 'play') setTab('play');
-    S.play.running = true;
-    S.play.kind = 'original';
+    S.play.original = true;
+    S.play.last = 'original';
     renderPlay();
     // (a new run of the original: its types at new addresses)
     if (typeof LIVE !== 'undefined') LIVE.names = {};
     const r = await lab.playOriginal(zoo ? { lastfile: zoo } : {});
     if (r && r.error) {
-      S.play.running = false;
+      S.play.original = false;
       renderPlay();
       toast(esc(r.error), 6000);
       return { error: r.error };
     }
     for (const t of [500, 1500, 3000, 6000, 10000]) setTimeout(sendPlayRect, t);
-    sendPlayVolume(zoo ? 0 : undefined);
+    sendPlayVolume(zoo ? 0 : undefined, 'original');
     recPoll();
     setTimeout(livePoll, 3000);
     if (!zoo) return { ok: true };
-    const opened = await origOpenZoo(zoo);
+    const opened = await origOpenZoo(zoo, hold === true);
     if (opened.error) toast(esc(opened.error), 8000);
     return opened;
   },
 
   playRestart: async () => {
     const testFolder = S.play.testMod && S.play.testMod.folder;
-    await lab.playStop();
-    const wait = () => (S.play.running ? setTimeout(wait, 300) : ACTIONS.playStart(testFolder));
+    await lab.playStop('engine');
+    const wait = () => (S.play.engine ? setTimeout(wait, 300) : ACTIONS.playStart(testFolder));
     setTimeout(wait, 300);
     setTab('play');
   },
@@ -2269,7 +2299,7 @@ const ACTIONS = {
     );
     d.querySelector('[data-x="no"]').classList.add('hidden');
   },
-  playStart: async (testFolder) => {
+  playStart: async (testFolder, noFilms) => {
     // (the Play view's up, and nothing over it, before the engine's window is
     // placed: started by a caller from another tab - lab_action playStart -
     // or with a Where-used dialog left open, its window was sent "nowhere"
@@ -2279,28 +2309,58 @@ const ACTIONS = {
     if (S.tab !== 'play') setTab('play');
     S.play.starting = true;
     renderPlay();
-    const r = await lab.playStart(testFolder || undefined);
+    const r = await lab.playStart(testFolder || undefined, noFilms === true);
     S.play.starting = false;
     if (r.error) {
       toast(esc(r.error), 5000);
       renderPlay();
-      return;
+      return { error: r.error };
     }
-    S.play.running = true;
-    S.play.kind = 'engine';
+    S.play.engine = true;
+    S.play.last = 'engine';
     S.play.testMod = r.testMod || null;
     renderPlay();
     // (its window comes once the engine's up: placed a few times as it does)
     for (const t of [300, 1000, 2500, 5000]) setTimeout(sendPlayRect, t);
-    sendPlayVolume();
+    sendPlayVolume(undefined, 'engine');
+    return { ok: true };
   },
-  playStop: async () => {
-    await lab.playStop();
+  // Both games at once, side by side. (arg: a saved zoo, opened in both,
+  // muted: each is held as soon as its zoo is loaded, and both are let go
+  // together once the slower one is there)
+  playBoth: async (arg) => {
+    const zoo = typeof arg === 'string' && arg.trim() ? arg.trim() : '';
+    if (zoo && S.play.running) return { error: 'A game is already running in Play: stop it first (playStop).' };
+    if (!S.play.engine) {
+      const r = await ACTIONS.playStart(undefined, !!zoo);
+      if (r && r.error) return r;
+    }
+    if (!zoo) return S.play.original ? { ok: true } : ACTIONS.playOriginal();
+    sendPlayVolume(0, 'engine');
+    await lab.playHold(true);
+    try {
+      const [ours, original] = await Promise.all([lab.playAsk('open ' + zoo), ACTIONS.playOriginal(zoo, true)]);
+      if (ours.error || !/ ok$/.test(ours.line)) return { error: ours.error || 'Our engine couldn’t open the zoo.', original };
+      return { ...original, engine: 'loaded' };
+    } finally {
+      await Promise.all([lab.playHold(false), S.play.original && origPause(false)]);
+    }
+  },
+  // (which: "engine" or "original"; both when it isn't said)
+  playStop: async (which) => {
+    await lab.playStop(which === 'engine' || which === 'original' ? which : undefined);
+  },
+  // Our engine's day and cash, as origLive reads the original's
+  engineLive: async () => {
+    const r = await lab.playAsk('state', 10000);
+    if (r.error) return r;
+    const m = r.line.match(/state (\d) day ([\d.]+) cash (-?[\d.]+)/);
+    return m ? { inZoo: m[1] === '1', day: +m[2], cash: +m[3] } : { error: r.line };
   },
   playFocus: () => lab.playCmd('focus'),
   // A line to the game in Play (src/Embed.hpp): "click <x> <y>" at its
   // window's pixels, for testing menus without the mouse
-  playCmd: (line) => lab.playCmd(String(line || '')),
+  playCmd: (line) => sendPlayLine(line),
   // The stable header label opens its compact menu. Progress is shown only
   // there, so the toolbar never repeats a second Downloading label.
   checkLabUpdate: async () => {
@@ -2551,19 +2611,20 @@ lab.onEngine((m) => {
 // (once every script's loaded: recorder.js and memory.js come after this one)
 window.addEventListener('load', async () => {
   const st = await lab.playState();
-  if (!st || !st.running) return;
-  S.play.running = true;
-  S.play.kind = st.kind;
+  if (!st || !(st.engine || st.original)) return;
+  S.play.engine = st.engine;
+  S.play.original = st.original;
+  S.play.last = st.original ? 'original' : 'engine';
   S.play.testMod = st.testMod || null;
   if (S.tab === 'play') renderPlay();
-  if (st.kind === 'original') {
+  if (st.original) {
     recPoll();
     livePoll();
   }
 });
-lab.onPlayExit(() => {
-  S.play.running = false;
-  S.play.testMod = null;
+lab.onPlayExit((m) => {
+  S.play[m.kind] = false;
+  if (m.kind === 'engine') S.play.testMod = null;
   if (S.tab === 'play') renderPlay();
 });
 

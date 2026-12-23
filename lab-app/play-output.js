@@ -2,7 +2,7 @@
 // arrive across several chunks, or share one chunk with other log lines.
 const readline = require('node:readline');
 
-function watchEngineOutput(proc, { isCurrent, onReady, onSwitch }) {
+function watchEngineOutput(proc, { isCurrent, onReady, onSwitch, onAnswer }) {
   let ready = false;
   const readers = [proc.stdout, proc.stderr].map(stream => {
     const reader = readline.createInterface({ input: stream, crlfDelay: Infinity });
@@ -12,6 +12,8 @@ function watchEngineOutput(proc, { isCurrent, onReady, onSwitch }) {
         ready = true;
         onReady();
       }
+      // (its answers to the Lab's "open" and "state")
+      if (onAnswer && /^\[Embed\] (open|state) /.test(line)) onAnswer(line);
       const blocked = '[Mods] switch blocked:';
       if (line.includes(blocked)) onSwitch({ error: line.split(blocked)[1].trim() });
       else if (line.includes('[Mods] live switch applied;')) onSwitch({ ok: true });

@@ -589,8 +589,8 @@ const TOOLS = {
   // ---- Play
   lab_play: {
     description:
-      'Play Game: start (start: true) or stop the whole game inside the Lab - our engine, or game: "original" for the real zoo.exe (windowed by our hook). shot: a .png path - a picture of the game in Play as it draws, ours or the original (neither is in lab_screenshot). Clicks and keys go through lab_action playSteps ("click x y; wait ms; press x y; move x y; release x y").',
-    schema: { start: { type: 'boolean' }, game: { type: 'string', enum: ['engine', 'original'] }, shot: { type: 'string' } },
+      'Play Game: start (start: true) or stop the whole game inside the Lab - our engine, game: "original" for the real zoo.exe (windowed by our hook), or game: "both" for the two side by side, both running (lab_action playBoth <file.zoo> opens one saved zoo in both). shot: a .png path - a picture of the game in Play as it draws, ours or the original (neither is in lab_screenshot); with both running, game says which. Clicks and keys go through lab_action playSteps ("click x y; wait ms; press x y; move x y; release x y"; with both running, "engine: click x y" or "original: click x y").',
+    schema: { start: { type: 'boolean' }, game: { type: 'string', enum: ['engine', 'original', 'both'] }, shot: { type: 'string' } },
     run: (a) => call('play', a),
   },
 };

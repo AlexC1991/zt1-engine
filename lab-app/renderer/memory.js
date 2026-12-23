@@ -119,10 +119,20 @@ async function origState() {
 // 2.5 s - then waited for until the zoo runs: loading over, a world with
 // things in it, and its clock going. Pictures of where it stopped beside
 // the zoo (<zoo>.menu.png, .loaded.png); an error says what it saw
-async function origOpenZoo(zoo) {
+// (hold: stopped as it was loaded, by its own paused flag, for origResume to
+// let go - the zoo opened in both games, set off together)
+async function origPause(on) {
+  // (a poke writes 4 bytes: the flag with the three after it kept)
+  const at = (ORIG.game + ORIG.paused).toString(16);
+  const g = await ACTIONS.memPeek(`${at} 4`);
+  if (g.error || !g.bytes || g.bytes === '-') return { error: g.error || 'The original’s paused flag couldn’t be read.' };
+  const v = leHex(g.bytes, 0, 4);
+  return ACTIONS.memPoke(`0x${at} ${(on ? v | 1 : v & ~1) >>> 0}`);
+}
+async function origOpenZoo(zoo, hold) {
   const base = zoo.replace(/\.zoo$/i, '');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const gone = () => !S.play.running || S.play.kind !== 'original';
+  const gone = () => !S.play.original;
   const said = (s) => (s ? `${s.loading ? 'loading' : s.world ? `a zoo of ${s.entities} things, clock ${s.clock}` : 'no zoo (its menu or films)'}${s.paused ? ', paused' : ''}` : 'nothing readable yet');
   let size = null, s = null, clicks = 0, held = 0;
   const t0 = Date.now();
@@ -136,30 +146,41 @@ async function origOpenZoo(zoo) {
     // broken file - for 10 s: it refused the zoo, said with its picture)
     held = clicks && s && s.world && !s.entities && s.paused ? held + 1 : 0;
     if (held >= 4) {
-      const p = await lab.playShot(base + '.menu.png');
+      const p = await lab.playShot(base + '.menu.png', 'original');
       return { error: 'The original refused the zoo: it shows a message on its menu instead (see the picture - "Corrupted Microsoft Zoo Tycoon saved game." for a broken file).', picture: p && p.file };
     }
     if (Date.now() - t0 > 150000) {
-      const p = await lab.playShot(base + '.menu.png');
+      const p = await lab.playShot(base + '.menu.png', 'original');
       return { error: `The original didn’t start loading the zoo in 150 s (it shows ${said(s)}).`, picture: p && p.file };
     }
     // (its size from a picture, once it's drawn one: the click's aimed at it)
     if (!size) {
-      const p = await lab.playShot(base + '.menu.png');
+      const p = await lab.playShot(base + '.menu.png', 'original');
       if (p && !p.error && p.width) size = p;
     }
     if (size && !held) {
-      lab.playCmd(`click ${Math.round(size.width / 2)} ${Math.round(size.height / 2) + 94}`);
+      lab.playCmd(`click ${Math.round(size.width / 2)} ${Math.round(size.height / 2) + 94}`, 'original');
       clicks++;
     }
-    await sleep(2500);
+    // (to be held: looked at often, not to miss its first moment)
+    for (let i = 0; i < (hold ? 25 : 1); i++) {
+      await sleep(hold ? 100 : 2500);
+      if (!hold) break;
+      const now = await origState();
+      if (now && (now.loading || (now.world && now.entities > 0))) break;
+    }
   }
   const t1 = Date.now();
   let clock = null, ended = 0;
   for (;;) {
-    await sleep(1000);
+    await sleep(hold ? 50 : 1000);
     if (gone()) return { error: 'The original closed while it loaded the zoo.' };
     s = await origState();
+    if (hold && s && !s.loading && s.world && s.entities > 0) {
+      const p = await origPause(true);
+      if (p.error) return p;
+      break;
+    }
     if (s && !s.loading) {
       ended = ended || Date.now();
       if (s.world && s.entities > 0 && s.clock !== null) {
@@ -169,12 +190,12 @@ async function origOpenZoo(zoo) {
       // (loading over, and no zoo running 30 s on: it refused it - its
       // message, 306 old or 307 corrupted, is on the picture)
       if (Date.now() - ended > 30000) {
-        const p = await lab.playShot(base + '.loaded.png');
+        const p = await lab.playShot(base + '.loaded.png', 'original');
         return { error: `The original finished loading but no zoo runs (it shows ${said(s)}): it may have refused the save - see the picture.`, picture: p && p.file };
       }
     }
     if (Date.now() - t1 > 300000) {
-      const p = await lab.playShot(base + '.loaded.png');
+      const p = await lab.playShot(base + '.loaded.png', 'original');
       return { error: `The original was still loading the zoo after 5 minutes (it shows ${said(s)}).`, picture: p && p.file };
     }
   }
@@ -189,7 +210,7 @@ function liveDate(d) {
 // Its part of the Play bar: kept up to date every 2 s while the original runs
 async function livePoll() {
   clearTimeout(LIVE.timer);
-  if (!S.play.running || S.play.kind !== 'original') return;
+  if (!S.play.original) return;
   const busy = REC.status && (REC.status.active || REC.status.learning);
   if (!busy) {
     const r = await liveRead().catch(() => null);
@@ -452,8 +473,8 @@ Object.assign(ACTIONS, {
       await sleep(2000);
       census = await liveRead();
     }
-    if (!census || !census.entities) return { error: 'The zoo runs in the original but couldn’t be counted.', picture: (await lab.playShot(base + '.loaded.png')).file };
-    await lab.playShot(base + '.loaded.png');
+    if (!census || !census.entities) return { error: 'The zoo runs in the original but couldn’t be counted.', picture: (await lab.playShot(base + '.loaded.png', 'original')).file };
+    await lab.playShot(base + '.loaded.png', 'original');
     const r = await lab.everythingCheck(manifest, census);
     return { ...r, census: base + '.census.json', verdict: base + '.verdict.json', picture: base + '.loaded.png' };
   },
@@ -524,7 +545,7 @@ Object.assign(ACTIONS, {
   // test sets a type's numbers to see what the game then does (Hook.cpp poke)
   memPoke: async (arg) => {
     const [at, v] = String(arg || '').trim().split(/[\s,]+/);
-    if (!at || v === undefined) return { error: 'memPoke "0xADDRESS value"' };
+    if (!at || !Number.isFinite(parseInt(v, 10))) return { error: 'memPoke "0xADDRESS value"' };
     const r = await lab.origAsk(`poke ${at.replace(/^0x/, '')} ${parseInt(v, 10)}`, 'poke ');
     if (r.error) return r;
     return { ok: / ok$/.test(r.line), line: r.line };
@@ -669,7 +690,10 @@ Object.assign(ACTIONS, {
   // Lines to the game in Play, one after another, with waits:
   // "click 952 462; wait 1500; click 644 470" (the original's hook, or our
   // engine: the same click lines)
-  playSteps: async (arg) => {
+  // (which game, with both in Play: "original: click 1 2", "engine: ...",
+  // "both: ..." on a step; else which, else the game started last)
+  playSteps: async (arg, which) => {
+    if (!['engine', 'original', 'both'].includes(which)) which = undefined;
     // (ours: the lines go to the game itself - the hook posts the original's
     // clicks to its window, shown or not - so a Lab dialog over Play doesn't
     // stop them: one that only shows something is closed, so the game shows
@@ -685,7 +709,7 @@ Object.assign(ACTIONS, {
           if (S.tab !== 'play') setTab('play');
           sendPlayRect();
         }
-        lab.playCmd(step);
+        sendPlayLine(step, which);
         await new Promise((r) => setTimeout(r, 400));
       }
     }
@@ -707,7 +731,7 @@ Object.assign(ACTIONS, {
     const files = [];
     for (let i = 0; i < count; i++) {
       const t = Date.now();
-      const r = await lab.playShot(`${dir.replace(/[\\/]$/, '')}/f${String(i).padStart(3, '0')}.png`);
+      const r = await lab.playShot(`${dir.replace(/[\\/]$/, '')}/f${String(i).padStart(3, '0')}.png`, 'original');
       if (r.error) return { error: r.error, files };
       files.push(r.file);
       await new Promise((res) => setTimeout(res, Math.max(0, gap - (Date.now() - t))));

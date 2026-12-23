@@ -211,7 +211,7 @@ engine; then **Mods**.
 | **Original Game** | Functions + Code | One window for the original zoo.exe. Left: find a function - search names, notes and the game's text (with the functions using each), `field:0x3d6`, filter by system. Middle: its code - decompiled C, or raw instructions where Ghidra made no function. Right: name it and note what it does (saved to the knowledge base and Ghidra), what calls it, the fields it uses, where our engine copies it. |
 | **Write Code** | Engine code | Our engine's own source (and, on the left, the game's files): write the feature, **Build engine**. |
 | **Test Zoo** | Scene | Our engine running a test zoo, as a scene editor and debugger (below). |
-| **Play Game** | Play | **Play ZT1 Engine**: the whole game as our engine runs it now. **Play original**: the real zoo.exe, here in the same view, windowed and at the view's size by our hook (see *The original game in Play* below). |
+| **Play Game** | Play | **Play ZT1 Engine**: the whole game as our engine runs it now. **Play original**: the real zoo.exe, here in the same view, windowed and at the view's size by our hook (see *The original game in Play* below). **Play both side by side**: ours on the left, the original on the right, both running. |
 | **Mods** | Experiments | Three sections, switched at the top of its left column. **Mods**: make, test and share mods (see *Mods* below). **Game files**: every file the game has. **Lab scripts**: small C++ scripts that run in the Test Zoo without changing the engine - checking one of the original's functions against ours, or making things such as the HD art mod (see *Making mods with Lab scripts*); edit, see what it will do in plain words, **Build & test**. |
 | **Help** | New | Search the bundled guides, follow the current studio tutorials and play the recordings. Article history, section links and enlarged pictures keep longer lessons easy to navigate. |
 
@@ -924,9 +924,28 @@ A zoo it refuses ("Corrupted Microsoft Zoo Tycoon saved game.") leaves its
 menu paused under the message: said in about 10 s, with the picture. A zoo
 that isn't there is said before the original starts. Taken together, on a busy
 PC: 18 of 18 loads of the six every-item zoos reached the zoo, 13-79 s each.
-A `playOriginal <zoo>` while a game runs in Play is refused (stop it first).
+A `playOriginal <zoo>` while the original already runs in Play is refused (stop
+it first).
 Long actions get 10 minutes (the Lab's control server and the MCP's
 `lab_action`).
+
+**Both games side by side** (`playBoth`, or the button; `lab_play` with
+`game: "both"`). Two programs, each with its own half of the Play view, its own
+Stop and its own pictures (`lab_play` `shot` with `game`). Neither stops for the
+other: ours, which holds still while its view is hidden, is told to run on
+(`run on`, src/Embed.hpp) as the original does, so both keep going on another
+tab too. Measured: each kept 12 s a day while either was clicked and with the
+Lab on another tab.
+- `lab_action playBoth <file.zoo>` opens one saved zoo in both, muted, without
+  the films. Each is held as soon as it has loaded (ours: `run hold`; the
+  original: its own paused flag, theGame +0x440) and both are let go together:
+  measured, 0.01 s apart then and within 0.3 s some seconds on.
+- `playSteps "engine: click 100 200; original: click 100 200; both: volume 0"`
+  says which game a step is for. Without it, the volume is both's and the rest
+  goes to the game started last.
+- `playStop engine` / `playStop original` stops one; `playStop` both.
+- `engineLive`: our engine's day and cash (`origLive` reads the original's).
+- The original draws at 800x600 at the least: a narrower half cuts it.
 
 **Its answers, one at a time.** The hook answers its lines in order; the Lab
 asks one question at a time (`orig:ask`, for every caller: the live bar, a

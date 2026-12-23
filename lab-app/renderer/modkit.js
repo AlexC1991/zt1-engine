@@ -479,7 +479,7 @@ Object.assign(ACTIONS, {
   mkPlay: async () => {
     const m = MK.mods.find((x) => x.folder === MK.sel);
     if (!m) return;
-    if (S.play.running) return toast('Stop the running game before starting a temporary mod test.', 4500);
+    if (S.play.engine) return toast('Stop the running game before starting a temporary mod test.', 4500);
     setTab('play');
     await ACTIONS.playStart(m.folder);
   },

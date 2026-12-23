@@ -56,7 +56,7 @@ const CONTROL = {
         intelligence: CodeEditor.lsp.status,
         build: { state: E.build.state, secs: E.build.secs, problems: E.build.problems, kind: E.build.kind, release: E.build.release, log: E.build.kind === 'release' ? E.build.log.slice(-25) : undefined },
       },
-      play: { running: S.play.running, testMod: S.play.testMod || null },
+      play: { running: S.play.running, engine: S.play.engine, original: S.play.original, testMod: S.play.testMod || null },
       modTest: S.testMod || null,
       // (the page's own errors, newest last: why a view might be empty)
       pageErrors: PAGE_ERRORS.length ? PAGE_ERRORS.slice(-10) : undefined,
@@ -877,15 +877,16 @@ const CONTROL = {
     closeStrayDialog();
     // (shot: a picture of the game in Play, ours or the original, as it's
     // drawn, saved at that .png)
-    if (shot) return lab.playShot(shot);
-    if (start && !S.play.running) await (game === 'original' ? ACTIONS.playOriginal() : ACTIONS.playStart());
+    if (shot) return lab.playShot(shot, game === 'both' ? undefined : game);
+    if (start && game === 'both') await ACTIONS.playBoth();
+    else if (start && !S.play[game || 'engine']) await (game === 'original' ? ACTIONS.playOriginal() : ACTIONS.playStart());
     // (only start: false stops it - no start at all just asks what's running)
     if (start === false && S.play.running) {
-      await ACTIONS.playStop();
+      await ACTIONS.playStop(game);
       // (the game closes a moment later: waited for, so the answer is so)
-      for (let i = 0; i < 30 && S.play.running; i++) await settle(100);
+      for (let i = 0; i < 30 && (game === 'engine' || game === 'original' ? S.play[game] : S.play.running); i++) await settle(100);
     }
-    return { running: S.play.running, game: S.play.running ? S.play.kind : null };
+    return { running: S.play.running, game: S.play.both ? 'both' : S.play.kind };
   },
 };
 

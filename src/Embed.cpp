@@ -25,6 +25,11 @@ std::mutex g_shotLock;
 std::string g_shotPath;
 // (feature <name> on|off: set by the listening thread, taken by the game's)
 std::string g_featureLine; // (several waiting: one a line)
+// (open <file.zoo>, the same way; run auto|on|hold; state)
+std::string g_openPath;
+enum class Run { Auto, On, Hold };
+std::atomic<Run> g_run{Run::Auto};
+std::atomic<bool> g_state{false};
 HWND g_child = nullptr, g_owner = nullptr;
 SDL_Window *g_window = nullptr;
 
@@ -251,6 +256,16 @@ bool command(const char *line) {
       path.pop_back();
     std::lock_guard<std::mutex> hold(g_shotLock);
     g_shotPath = path;
+  } else if (std::strncmp(line, "open ", 5) == 0) {
+    std::string path = line + 5;
+    while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' '))
+      path.pop_back();
+    std::lock_guard<std::mutex> hold(g_shotLock);
+    g_openPath = path;
+  } else if (std::strncmp(line, "run ", 4) == 0) {
+    g_run = std::strncmp(line + 4, "on", 2) == 0 ? Run::On : std::strncmp(line + 4, "hold", 4) == 0 ? Run::Hold : Run::Auto;
+  } else if (std::strncmp(line, "state", 5) == 0) {
+    g_state = true;
   } else if (std::strncmp(line, "dialog", 6) == 0) {
     dialogCommand(line + 6);
   } else if (std::strncmp(line, "feature ", 8) == 0) {
@@ -358,7 +373,17 @@ bool into(SDL_Window *window, const char *ownerHandle) {
 }
 bool active() { return g_active; }
 bool quitAsked() { return g_quit; }
-bool hidden() { return g_active && g_hidden; }
+bool hidden() {
+  const Run run = g_run;
+  return g_active && (run == Run::Hold || (run == Run::Auto && g_hidden));
+}
+bool stateAsked() { return g_state.exchange(false); }
+std::string openAsked() {
+  std::lock_guard<std::mutex> hold(g_shotLock);
+  std::string path;
+  path.swap(g_openPath);
+  return path;
+}
 const bool *keyboardState() {
   const bool *physical = SDL_GetKeyboardState(nullptr);
   if (!g_active) return physical;

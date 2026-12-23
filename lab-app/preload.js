@@ -29,11 +29,13 @@ contextBridge.exposeInMainWorld('lab', {
   onFrame: (fn) => on('engine:frame', (_e, f) => fn(f)),
   // Experiments > HD art: the AI-upscaled map art mod
   // the game, in the Play view
-  playStart: (testFolder) => ipcRenderer.invoke('play:start', testFolder),
-  playStop: () => ipcRenderer.invoke('play:stop'),
-  playCmd: (line) => ipcRenderer.send('play:cmd', line),
-  playArea: (area) => ipcRenderer.send('play:area', area),
-  playShot: (file) => ipcRenderer.invoke('play:shot', file),
+  playStart: (testFolder, noFilms) => ipcRenderer.invoke('play:start', testFolder, noFilms),
+  playStop: (which) => ipcRenderer.invoke('play:stop', which),
+  playCmd: (line, which) => ipcRenderer.send('play:cmd', line, which),
+  playAsk: (line, ms) => ipcRenderer.invoke('play:ask', line, ms),
+  playHold: (on) => ipcRenderer.invoke('play:hold', on),
+  playArea: (areas) => ipcRenderer.send('play:area', areas),
+  playShot: (file, which) => ipcRenderer.invoke('play:shot', file, which),
   playState: () => ipcRenderer.invoke('play:state'),
   playWindowCheck: () => ipcRenderer.invoke('play:windowCheck'),
   recStatus: () => ipcRenderer.invoke('orig:recStatus'),

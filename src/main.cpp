@@ -15938,12 +15938,13 @@ int main(int argc, char *argv[]) {
   // The original's films before its loading screen (zoo.exe 0x52bcfd): a
   // player's start or the Lab's Play Game, never a test run nor the Lab's
   // own windows; closing the window while they play quits, as there
+  // (--no-films: the Lab opening a saved zoo in it straight away)
   {
     bool films = true;
     for (int i = 1; i < argc; i++)
       for (const char *special :
            {"--lab-host", "--lab", "--panel-shots", "--render-maps", "--check-update", "--hd-export", "--hd-finish",
-            "--hd-survey", "--hd-index", "--update-ui-checks"})
+            "--hd-survey", "--hd-index", "--update-ui-checks", "--no-films"})
         if (std::string(argv[i]) == special)
           films = false;
     if (films && !LoadScreen::films(&window))
@@ -16127,6 +16128,26 @@ int main(int argc, char *argv[]) {
         g_speedClock.clearPending();
         continue;
       }
+    }
+    // ours: the Lab's Play "open <file.zoo>" - that zoo loaded as Continue
+    // Saved Game loads one, but lastfile, the player's own, left alone - and
+    // "state", its day and money. Here, before the wait while hidden or held:
+    // a zoo can be loaded and held at its first moment
+    if (const std::string zoo = Embed::openAsked(); !zoo.empty()) {
+      const bool opened = gameLoad(&resource_manager, zoo);
+      if (opened) {
+        delete layout;
+        layout = nullptr;
+        g_currentState = LayoutState::GAME_LOOP;
+      }
+      std::printf("[Embed] open %s\n", opened ? "ok" : "failed");
+      std::fflush(stdout);
+      lastFrameTime = SDL_GetTicks();
+      g_speedClock.clearPending();
+    }
+    if (Embed::stateAsked()) {
+      std::printf("[Embed] state %d day %.3f cash %.2f\n", g_currentState == LayoutState::GAME_LOOP ? 1 : 0, g_sim.today(), g_sim.cash());
+      std::fflush(stdout);
     }
     // The menus have music, a game has none (the world's ambience instead)
     if (g_currentState != lastState) {

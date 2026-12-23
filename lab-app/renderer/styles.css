@@ -292,9 +292,13 @@ textarea.field { min-height: 80px; resize: vertical; line-height: 1.5; }
 /* --- Play */
 #v-play { flex-direction: column; }
 .playbar { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--bg2); border-bottom: 1px solid var(--line); }
-.playarea { flex: 1; position: relative; background: #000; margin: 8px; border-radius: 10px; overflow: hidden; }
+.playarea { flex: 1; display: flex; gap: 6px; position: relative; background: #000; margin: 8px; border-radius: 10px; overflow: hidden; }
 .playhint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 14px; color: var(--muted); text-align: center; line-height: 1.6; }
 .playhint b { color: var(--text); font-size: 16px; }
+.playpane { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.playpane.hidden, .pane-cap:empty { display: none; }
+.pane-cap { display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--panel, #1b1b1b); }
+.pane-game { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 
 /* --- modal, toast */
 #modal { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center; z-index: 50; }
