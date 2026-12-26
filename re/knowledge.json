@@ -5207,11 +5207,11 @@
    "summary": "The list box entry carrying a value found and taken out"
   },
   "0x418da5": {
-   "by": "batty251 (the UI element numbers it asks uiFind for, from the game's layout files)",
-   "confidence": "guess",
-   "name": "ui_main_418da5",
-   "provisional": true,
-   "summary": "Works on the main bar (ui/main.lyt): Minimap"
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "zooViewScroll",
+   "provisional": false,
+   "summary": "The view moved by (dx, dy), its middle held inside the map (2 tiles, 4 at the far zoom, 1 at the near), and the small map told (0x4aff88)"
   },
   "0x418e81": {
    "by": "batty251 (read its code: the UI framework every recording runs)",
@@ -7344,6 +7344,20 @@
    "provisional": false,
    "summary": "Class slot 0x254 of every unit class: its attacker (0x412259) shown (slot 0xcc(1)); an animal also +0x3a5 and +0x20d (frozen) cleared and its goal cleared (slot 0x174); then +0x22c = 0. From fShowPredator 0x50e6fa and fCaughtPrey 0x588c2d"
   },
+  "0x432236": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "tileNeighbour",
+   "provisional": false,
+   "summary": "The tile next to one over a side (0..7), or null at the map's edge"
+  },
+  "0x432ed2": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "drawTile",
+   "provisional": false,
+   "summary": "Draws a tile: its ground, its cliff pieces, then the n*/e* line pictures on its two back edges (0x4401b5, 0x44020d) when its flags say so or the terraform grid is on (0x638064)"
+  },
   "0x43306b": {
    "by": "batty251 (read the object classes' table slots)",
    "confidence": "guess",
@@ -9088,11 +9102,11 @@
    "summary": "Reads the \"helpType\" setting"
   },
   "0x442e0b": {
-   "by": "batty251 (read its code: the UI framework every recording runs)",
-   "confidence": "likely",
-   "name": "mouseClientPos",
+   "by": "batty251",
+   "confidence": "sure",
+   "name": "hintPlace",
    "provisional": false,
-   "summary": "Where the mouse is in the game window (GetCursorPos, ScreenToClient, GetClientRect) - for edge scrolling"
+   "summary": "The hint box put by the pointer: left at the pointer, moved in from the right edge (0x40dc28); top 30 below it, or when that runs off the bottom its foot at the pointer (0x412392). Ported: UiGameScreen::drawTooltip"
   },
   "0x443365": {
    "by": "batty251 (read its code: the UI framework every recording runs)",
@@ -9242,6 +9256,20 @@
    "name": "screenToGround",
    "provisional": false,
    "summary": "The map point under a screen point (the camera +0x14/+0x18 plus the mouse): searched, not solved - from 192 px above down to -192 in 4 px steps, the map point under the screen point at that height (64ths, rounded); the first whose ground (0x40f24d + tile +0x3c * 16) is within 4 px of that height is taken, else the nearest found; none on the map: the point at height 0. Lands 4 px below the cursor on flat ground. Other zooms: 0x4b0944, the same. Engine: WorldRenderer::screenToWorld"
+  },
+  "0x44458a": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapTurn",
+   "provisional": false,
+   "summary": "A tile's place on the map turned by the view's rotation (0-3), taken from the map's size (not size - 1)"
+  },
+  "0x4445ca": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapColours",
+   "provisional": false,
+   "summary": "ZTMiniMap class slot 0xac: each tile's colour again (0x48ff22) if it is flagged (+0x85 & 1, cleared) or all are asked for (+0x394); a tile off the map 0"
   },
   "0x444827": {
    "by": "zt1-engine (batty251, earlier sessions)",
@@ -12217,6 +12245,20 @@
    "provisional": false,
    "summary": "Job 2 (Job2_PutDownFood: a keeper putting food down (bFeedHerb / bFeedCarn / bFeedTank)) - what the unit does once there - class slot 10 (table 0x6332a4)"
   },
+  "0x48ff22": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapTileColour",
+   "provisional": false,
+   "summary": "A map tile's colour on the small map: terrain (names at 0x63b5cc), a tank's showtank / salttank / freshtank; then staff -> keeper, animal, entrance piece (types 6002, 6430, 6483) -> fgate, a fence on its own sides (+0x14..): zoowall (+0x190), tankwall (+0x193), else ground -16 with a path, else +16 +16 -16; path -16; exhibit -32 +32 -32; then + height (+0x3c) x 4. Ported: World::miniMapColours"
+  },
+  "0x490c95": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapDraw",
+   "provisional": false,
+   "summary": "ZTMiniMap class slot 0xdc: clears, then a pixel for each tile of the window (+0x35c across x +0x360 down, first tile +0x36c/+0x370) at its place in the tile list (+0x3a8 rows of {colour, x, y, ?}) + the offset +0x388/+0x38c; tiles with x = +0x3a0 or +0x3a4 (y between) or y = +0x398 or +0x39c (x between) in the ScreenView colour. Ported: World::miniMapPicture"
+  },
   "0x492a9f": {
    "by": "Claude",
    "confidence": "sure",
@@ -12334,6 +12376,20 @@
    "name": "subSwimName",
    "provisional": false,
    "summary": "The animation name \"subswim\" (swimming under water), made once and kept"
+  },
+  "0x497388": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "diveAnimName",
+   "provisional": false,
+   "summary": "The animation name \"dive\", made once"
+  },
+  "0x4973b5": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "riseAnimName",
+   "provisional": false,
+   "summary": "The animation name \"rise\", made once"
   },
   "0x4973d9": {
    "by": "Claude",
@@ -14368,6 +14424,20 @@
    "provisional": false,
    "summary": "True if the name given is its class name, else asks its base class: isKindOf by name (the same slot as ZTFoodType::isKindOfName)"
   },
+  "0x4ac218": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "tileGroundPicture",
+   "provisional": false,
+   "summary": "Makes a tile's ground picture from its type and its neighbours' (terrainBlendNeighbours), blended when 0x638a8c is on"
+  },
+  "0x4ac3f9": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "terrainBlendNeighbours",
+   "provisional": false,
+   "summary": "The ground types a tile blends with, eight ways: a side neighbour only if both types blend (type +0xc), the tile's side code there (+0x82) is under 2 (no drop) and no fence piece stands on either facing side (+0x14); a corner only by an open way round. Otherwise the tile's own type"
+  },
   "0x4ad099": {
    "by": "Lab (the game's text)",
    "confidence": "guess",
@@ -14402,6 +14472,20 @@
    "provisional": false,
    "source": "gx/gxpalette.cpp",
    "summary": "Named by its own debug text (\"GXPalette::create - ...\")"
+  },
+  "0x4aecb2": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "tileEdgePictures",
+   "provisional": false,
+   "summary": "Makes a tile's cliff pieces and its two back edges' line flags (+0x2c, +0x2d): set where the edge has a drop (side code over 1) and the ground behind reaches under this tile's higher corner, or the edge rises toward its right end"
+  },
+  "0x4aff88": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapCentreOn",
+   "provisional": false,
+   "summary": "The small map's window and view box for the view's middle tile: the view's size in tiles (+0x4c / 64, +0x50 / 32, by the zoom) as x/y of its sides; the window's first tile = middle - half, held at the sides. Ported: World::miniMapWindow, miniMapPicture"
   },
   "0x4b0384": {
    "by": "batty251 (the UI element numbers it asks uiFind for, from the game's layout files)",
@@ -15168,6 +15252,13 @@
    "provisional": false,
    "source": "UI/UIControl.cpp",
    "summary": "A UI control's look from its section: animation, forecolor, highlightcolor..."
+  },
+  "0x4d4f0b": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapLayout",
+   "provisional": false,
+   "summary": "ZTMiniMap class slot 0xb8: tiles across = width / 2, down = height, the first tile's place (0, (height - 1) / 2)"
   },
   "0x4d594b": {
    "by": "batty251 (the original's own debug text in each names the method)",
@@ -16056,9 +16147,9 @@
   "0x4e7364": {
    "by": "Claude",
    "confidence": "sure",
-   "name": "keeperRandomFreeTile",
+   "name": "habitatRandomAnimal",
    "provisional": false,
-   "summary": "A tile at random from a list (0x410def: rand % how many), none when empty; the food spot's pick (0x4e7a7d). Read"
+   "summary": "A random animal of the habitat (its list +0x6c by 0x410def: rand % how many), none when empty; the food spot's fallback 0x48ac91 and 0x4e73aa"
   },
   "0x4e73e8": {
    "by": "Claude",
@@ -16095,10 +16186,10 @@
   },
   "0x4e7dde": {
    "by": "Claude",
-   "confidence": "likely",
-   "name": "habitatFreeTilesSearch",
-   "provisional": true,
-   "summary": "The free-tile search of an exhibit: the world's tile grid set up (0x4c680d) and run through the search's class slot; used by keeperPickFoodSpot and habitatFreeTiles. Skimmed"
+   "confidence": "sure",
+   "name": "unitHasShortWay",
+   "provisional": false,
+   "summary": "Whether a unit has a route from a tile to another, looking at no more than 100 tiles: 0x4e7a7d and 0x48ac91 ask it of the animal being fed"
   },
   "0x4e7f60": {
    "by": "Lab (the game's text)",
@@ -20004,6 +20095,13 @@
    "name": "centreViewOn",
    "provisional": false,
    "summary": "The zoo view centred on a world point (+0x360 scroll; 0x4aff88 at its tile, +0x3a4 = 1); first, with tracking on (+0x43c) and a unit selected, its info panel shown again (animal/guest/staff). Used by the lists' picks (0x599ae7, 0x61861b, 0x4720cc) - was named selectAndShowInfo"
+  },
+  "0x59bb5c": {
+   "by": "batty251",
+   "confidence": "likely",
+   "name": "miniMapClick",
+   "provisional": false,
+   "summary": "ZTMiniMap class slot 0x7c: the tile drawn at the pointer, the view centred on it (0x59b90c); none -> nothing. Ported: World::miniMapClick"
   },
   "0x59be1c": {
    "by": "batty251 (the job class tables read from memory; each job's own status text)",
@@ -50195,6 +50293,256 @@
    "by": "Claude",
    "on": "2026-12-23",
    "what": "Note at 0x43d948: read 2026-12-23: the first pick's search (0x43db4d, 'nearest' asked) gives back no when it only laid the nearest route (+0x88 still set, 0x414f60), so the ring (0x431331) and the four neighbours are tried all the same and their route replaces it; the nearest one stays only with none of them. measured: a guide on a path with its pen's gate on grass strolled to path tiles 7 of 7 times"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x412629: Read 2026-11-16: pile = keeperPickDung 0x4a2ab8; no route -> staffAddInvalidTile, 'Couldn't reach dirt to clean', job ends, 11004 (keeper, the pile) at once; the pile stays. The second name is the pile's own (its dung type's name), not the habitat's - measured 2026-12-23: 'Zookeeper 1 is having trouble getting to Large Poo.' Ours deleted the pile before round 3"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x50dd6e: Read 2026-11-16 (r7): darts the animal (+0x393 = 1) with no range check; not +0x3a5 - its chase stopped and its tasks cleared; +0x2c0 (energy) = the type's +0x248 (cMaxEnergy), +0x300 (tiredness countdown) = 0, so its next tick asks for bSleep; unit slot 0x320; may the unit still go after it (0x50cd14) - on, else the job ends (slot 0x5c). Woken by 0x4384ba (0x42645c clears +0x393). Measured 2026-12-23: a zebra out of reach awake 27.9 s after the dart, then darted again"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x50da26: Read 2026-11-16 (r7): arrived once its behaviour set is no longer bFireWeapon. The set's name goes as its last line is taken, so for a keeper (one fPlayWithSound(fire)) that's 0.1 s after the shot began, not when the play ends (measured 2026-12-23); the play is seen out, and the run to the animal (bRetrieveAnimal, fRun) begins as it ends, 4.3 s on"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4384ba: Corrected 2026-11-16: bSleep is asked for with replaceable 0, forced 0 (0x42161a) and waits for the running set's end (0x435cfb); asked, +0x3a8 is set and 'Sleepy' posted; refused (another set asked for), nothing - no energy either. The energy goes up only where it can't sleep or under cEnergyThreshold. A loose animal (+0x3a3) sleeps only if it's darted (+0x393: 0x50ce50). Its bSleep over (0x4263cc): energy = type +0x24c, +0x393 (darted) and +0x3a8 cleared, 'Refreshed after sleeping'. startBehaviour 0x437102 with no set, allowed and tired, starts nothing but calls this (its countdown one an update). Ported: Animals::tirednessCheck, wakeUp, chooseBehaviour"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x437102: Starts nothing for an animal in its crate (+0x394), chasing (+0x3a4), avoiding (+0x24c), darted (+0x393) or an egg (+0x395). With no set and nothing asked for: tired (energy +0x2c0 >= type +0x324) and allowed (0x440a37) -> no set at all, only the tiredness check 0x4384ba (its countdown runs one an update); else rampage or the mood set (0x43ca83). Ported: Animals::chooseBehaviour"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x50d45d: Job13_Tranquilize's whileGoing: just gives back. Measured 2026-12-23: a loose animal with no way to it - the keeper stands on task 0x6f, job 0xd for as long as it was watched (50 s), a sick animal in a pen left"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x50dc78: Job15_BoxAnimal's whileGoing: just gives back; with no way to the darted animal the keeper stands till it wakes, then darts it again (measured 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x42bb16: Takes the last tile off a route of two or more and gives the tile then last (the front/second-point reading of 2026-11-19 was wrong): Job1's whileGoing (0x4e71f4) sends the keeper there, so it stops a tile short of the food spot (+0x238) and the food goes down on the next tile. Run on a copy of the game's memory, 24 of 24. Ported in Staff::visitStep (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4e7a7d: keeperPickFoodSpot(keeper, animal): the habitat's tiles with nothing on them (+4..+0x10, no things), no staff on them (+0x85 & 4), not refused by the keeper's step cost, not the gate's tile, not on its +0x27c list, under 10 (squared) from the keeper, and one the ANIMAL has a route to (0x4e7dde); one at random. None: 0x48ac91, then a random free tile (0x4e73aa). Run on a copy of the game's memory: even over the tiles. Ported (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4e7dde: Has a unit a way: arguments (its tile, the goal tile, the unit), the route search with its limit set to 100 tiles (0x4c680d) and put back after; true with a route laid. Not a free-tile search (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x48ac91: The nearest free tile to the keeper that a random animal of the habitat (0x4e7364) has a way to; its own tile, the gate's and the listed ones aren't left out. Run on a copy of the game's memory (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4e7364: A random animal of the habitat (0x410def is its animal list +0x6c), not a random tile (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x49e9c2: One of the 8 tiles round the given one at random - never itself (0x49e9b5 skips it; only with none of the 8: 0x49ebc8) - in bounds, whose habitat grid entry is the given tile's, the unit's slot 0x164 (its step cost) not 0x635494 (refused); a zero tile in: 0. Used by habitatFromHere 0x49ebce (Staff::walkAbout, Guests::walkAbout), by 0x4a8a23 (keeperGoToHabitat 0x423f57: Staff::visitStep; Task7d_GetTrickFood: Shows::actorStep, #301). Run on a copy of the game's memory, 4 gates (Claude, 2026-12-23)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x4e7364 habitatRandomAnimal"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Named 0x4e7dde unitHasShortWay"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x43954c: The search itself (slot 0x2f8, read 2026-12-23): every tile within cPreyRadius (0x6394f8, 5) each way that's in the animal's own habitat (slot 0x24c; loose, the zoo's grounds), every unit on them (guests, staff, animals), slot 0x300 the test of what it lists; the one it's after already (+0x2e4) at once, else the nearest by squared tiles; not one inside or going in or out of a building (task 0x68-0x6a) unless it's rampaging (+0x3b0). Ported: Animals::tick (guests and staff: findPrey, findStaffPrey)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4a5508: Over when no threat or prey is found (slot 0x2fc(0) and (1)), or when the target is its own kind (0x4a4bb7, at play) and cChaseTimeOut (0x639524) has gone since +0x138. So a chase of anything but its own kind has no time limit: measured 2026-12-23, a loose T. rex caught a keeper after 13.4 s and still ran after a maintenance worker, 7.6 tiles off, after 9.4 s"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x588c2d: The prey (0x4a4b53) eaten: animalEatenMessage 0x50e648 - for staff 11002 in the message list, unitMarkRemoved 0x4fa78e - its +0x22c the hunter, its slot 0x254. Called as fDustBall starts the ball (0x588d47): measured 2026-12-23, a keeper and a guide gone 0.2 s after the catch. Ported: Animals::update (huntStaff, startDustBall)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x437102: Starts nothing for an animal in its crate (+0x394), chasing (+0x3a4), avoiding (+0x24c), darted (+0x393) or an egg (+0x395). Loose (+0x3a3, 0x437295), not on water, not rampaging and not halfway over a fence (+0x20c): its bEscaped started there and then (0x50cf01 -> 0x4a7e94, forced), whatever set it's in unless that's the one - so a loose hunter's bAfterCaught is dropped (measured 2026-12-23). With no set and nothing asked for: tired (energy +0x2c0 >= type +0x324) and allowed (0x440a37) -> no set at all, only the tiredness check 0x4384ba (its countdown runs one an update); else rampage or the mood set (0x43ca83). Ported: Animals::chooseBehaviour"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x43a7e9: Measured 2026-12-23 (Lab Play original, booksplain.zoo): 18 guests with +0x339 poked to 1 while in tasks 0x1, 0x65, 0x66, 0x67, 0x70 and 0x76 were all in task 0x71 at the next update, where they stood. Ported: Guests::update"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x58daa4: Measured 2026-12-23 (Lab Play original, booksplain.zoo): a guest already on this guide's tour passes again at each crowd check and is sent on to a fresh tile, during the talk too; at its spot a follower plays no set of its own, its recent kinds (+0x278) unchanged. Ported: Guests::joinTour, hearGuide"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4216c5: Read 2026-12-23: the counts take in the joined habitats (+0x8: a tank's lands, a land's tanks); each habitat's list (0x446436, used by animalRateExhibit at 0x4452e3) adds a land's amphibious animals in its joined tanks, so one of those is counted twice and, angry, upsets itself. The sick count (0x4235f1) works the same way. Ported: Animals::others"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x50dd6e: Read 2026-11-16 (r7): darts the animal (+0x393 = 1) with no range check; not +0x3a5 - its chase stopped and its tasks cleared; +0x2c0 (energy) = the type's +0x248 (cMaxEnergy), +0x300 (tiredness countdown) = 0, so its next tick asks for bSleep; unit slot 0x320; may the unit still go after it (0x50cd14) - on, else the job ends (slot 0x5c). Woken by 0x4384ba (0x42645c clears +0x393). Measured 2026-12-23: a zebra out of reach awake 27.9 s after the dart, then darted again. The DRT helicopter (measured 2026-12-23, heli.zoo): from a shot to its next chase 2.4 to 2.6 s - the 2 s fire play, then it hovers level until its task is chosen again; ours Staff.cpp kHeliNextTaskUpdates, 2.37 s"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4386a9: Measured from the code: lonely = 0x4388d7(species, joined) < cNumberAnimalsMin (+0x29c) -> cNumberMinChange; else own-species adults with joined habitats (0x43c175) > max(1.0, joined tiles / cHabitatSize) x cNumberAnimalsMax (+0x2a0, float) -> cNumberMaxChange; trunc(joined tiles / joined adults) < cAnimalDensity (+0x314, 0x438b39) -> cAllCrowdedChange; not an egg and slot 0x22c false: animal +0x368 > cCrowd (+0x268) -> cCrowdHappinessChange (+0x26c), 'Feeling crowded by guests', and it turns to a facing from +0x36c/+0x370. Applied every cSocialCheck (+0x324 counter). Engine: Animals::company / crowdedBySpecies. The countdown +0x324 is counted down first and only acts when it was exactly 0; at 0x421c7c an egg (+0x395) or an animal busy in a show (slot 0x22c) returns without setting it again, so it runs on below 0 and the check never comes again for that animal, hatched or out of its show. Only setup (0x45422c) and the check itself (0x421cab) set it. Proved 2026-12-23 by running 0x4386a9 in an emulator on a copy of the original's memory; not yet watched in the running game."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x437620: animalUpdate: animalBoxedCheck 0x4377fc, animalEggTick 0x437860, then a crated animal (+0x394) skips every other check (0x4318c0) - so the unit water state 4 of an only-underwater animal on land has no effect while it is crated (r16, #313) An egg's tick, read and run in an emulator 2026-12-23 (65 ticks of each check, the same animal as itself and as an egg): hunger, drink, water and the fence test pass an egg over; growing (0x438663, +0x32c), ageing (0x4385e5, +0x34c less 20 every 20 ticks), tiredness (0x4384ba onto the pending +0x2c4), captivity (0x439952) and angry neighbours (0x421726) onto the pending +0x2ac all go on. 0x4378df adds no pending to an egg (0x4cb159), so it lands at the first tick after hatching."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x425e30: Before the four sides (0x425ebe..0x425ee2): the dword at tile + 4 + 4*(y%32 + 2*(x%32)) must be 0, else -1 (no side). Meant as the tile's quarter (+4..+0x10), but it's position % 32, not / 32, so it reads the tile's other fields and the next two tiles' (0x8c each). Zero in a memory copy of 5,625 tiles: the quarters and fence slots when empty, +0x34/+0x38 (the tile's x, y) on the map's edge, +0x3c (height) on flat ground at 0, +0x48..+0x58, +0x6c, +0x7c nearly always; the rest never. Measured 2026-12-22 (Lab Play original): 39% and 42% of the spots on path tiles beside a fence pass. Ported 2026-12-23: Guests.cpp fenceTestSpot"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x431696: ZTAnimal's class slot 0xb8 (what may this unit stand over): 0 in its crate (+0x394), else the thing's own. So a crate is refused by anything on its tiles that crosses it. Read 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x414c7f: ZTAnimal's class slot 0xb4: 0 in its crate (+0x394), else its type's +0x56. unitFootprintFits 0x4f7fbd skips the things on the tile when it's 1. Read 2026-12-23"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x4377fc: Its end for a crate that stays shut (0x431930): +0x211 clear and 0x4f7fbd(unit, its place, 0, itself) -> off the map (slot 0x78), +0x211 = 1, on again (slot 0x74 -> 0x412cdc -> mapPlaceObject 0x4f3e7d: all its quarters or none and +0x211 back to 0). Then the rattle. Let out (0x505a6b): +0x211 = 0. +0x211 is saved (0x47843b) and loaded (0x454a5c, from 62). Run in the emulator 2026-12-23: a crate alone takes 4 quarters at the first check, two side by side 4 each, two crossing none however often. Ported: Animals::crateTakesTiles (#389)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x454e84: Read 2026-12-23 (#401): every task and job class's load (their slot 0xc; save 0x410cb0, slot 8) - all 29 jobs and 41 tasks unitMakeJob 0x413a23 / unitMakeTask 0x413acd make share this pair, so a saved unit's work is only its task state (0x454aaf: task, job, target id, two places) and this."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "what": "Note at 0x413a23: Read 2026-12-23 (#401): the saved task state (0x454aaf) names a unit's job at +0x18, read back through [0x63936c] slot 8 (this) into +0x54, its task at +0x14 through slot 4 (unitMakeTask 0x413acd) into +0x50; an object whose number isn't the state's gets +0x10 = 1 (0x4fd022, 0x4e092a)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "what": "Note at 0x436207: Read 2026-12-26 (#401): not a flyer (+0x1bc 1 or 3), it is only: the task's destination tile (state +0x24) is the tile the unit stands on - the route isn't asked. So a unit loaded with a task and a destination but no route has not arrived, and walks on to it (Task1::tick 0x436244 leaves it be with a destination: 0x43630e)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "what": "Note at 0x413c2b: Read 2026-12-26 (#401): the task state's first place set from a position in 64ths (x, y, z), its tile (each / 64) kept at +0x24; UnitBase::load's task state (0x454aaf, from version 86 on: 0x456d5b) reads it so, and the second through 0x4a8b97. Before 86 both are tiles. measured: every place in six saves of the original's was a whole tile x 64."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "what": "Note at 0x454aaf: Read 2026-12-26 (#401): the task state as saved: +0x14 the task, +0x18 the job, +0x1c the target's id, +0x20, two places (from version 86 map positions in 64ths, x y z, through 0x456d5b; tiles before), +0x4c, +0x4d, and from version 53 the task's timer +0x44 (start, AI clock ticks) and +0x48 (length) at 0x454ca6. So a guest watching (0x70) watches on till that's up; its way +0x328 and start +0x298 aren't in ZTGuest::load 0x455fa2, so it has no viewing area then."
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4ac3f9 terrainBlendNeighbours"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4ac218 tileGroundPicture"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x432236 tileNeighbour"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x432ed2 drawTile"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4aecb2 tileEdgePictures"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x497388 diveAnimName"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4973b5 riseAnimName"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x490c95 miniMapDraw"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4445ca miniMapColours"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x48ff22 miniMapTileColour"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4aff88 miniMapCentreOn"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x4d4f0b miniMapLayout"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x44458a miniMapTurn"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x59bb5c miniMapClick"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x418da5 zooViewScroll"
+  },
+  {
+   "by": "batty251",
+   "on": "2026-12-26",
+   "what": "Named 0x442e0b hintPlace"
   }
  ],
  "notes": {
@@ -51470,8 +51818,8 @@
   },
   "0x412629": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16: pile = keeperPickDung 0x4a2ab8; no route -> staffAddInvalidTile, 'Couldn't reach dirt to clean', job ends, 11004 (keeper, habitat) at once; the pile stays. Ours deleted it before round 3"
+   "on": "2026-12-23",
+   "text": "Read 2026-11-16: pile = keeperPickDung 0x4a2ab8; no route -> staffAddInvalidTile, 'Couldn't reach dirt to clean', job ends, 11004 (keeper, the pile) at once; the pile stays. The second name is the pile's own (its dung type's name), not the habitat's - measured 2026-12-23: 'Zookeeper 1 is having trouble getting to Large Poo.' Ours deleted the pile before round 3"
   },
   "0x412647": {
    "by": "Claude",
@@ -51573,6 +51921,11 @@
    "on": "2026-11-19",
    "text": "plumbing: container, allocator or string template code - it calls only the allocator, the C runtime and other such code (found by call pattern, not read one by one)"
   },
+  "0x413a23": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Read 2026-12-23 (#401): the saved task state (0x454aaf) names a unit's job at +0x18, read back through [0x63936c] slot 8 (this) into +0x54, its task at +0x14 through slot 4 (unitMakeTask 0x413acd) into +0x50; an object whose number isn't the state's gets +0x10 = 1 (0x4fd022, 0x4e092a)."
+  },
   "0x413a43": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -51580,8 +51933,8 @@
   },
   "0x413c2b": {
    "by": "Claude",
-   "on": "2026-11-21",
-   "text": "plumbing: Task::setTargetC: stores the target triple (the 'no goal' globals 0x639370..78 or the habitat's tile values) in the task (read)"
+   "on": "2026-12-26",
+   "text": "Read 2026-12-26 (#401): the task state's first place set from a position in 64ths (x, y, z), its tile (each / 64) kept at +0x24; UnitBase::load's task state (0x454aaf, from version 86 on: 0x456d5b) reads it so, and the second through 0x4a8b97. Before 86 both are tiles. measured: every place in six saves of the original's was a whole tile x 64."
   },
   "0x413e89": {
    "by": "Claude",
@@ -51632,6 +51985,11 @@
    "by": "Claude",
    "on": "2026-12-23",
    "text": "An animal's cost of a tile: its own 1, blocked 20, a slope that isn't plain blocked for a big footprint, the wrong medium 17, a path or an unplain slope 16"
+  },
+  "0x414c7f": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "ZTAnimal's class slot 0xb4: 0 in its crate (+0x394), else its type's +0x56. unitFootprintFits 0x4f7fbd skips the things on the tile when it's 1. Read 2026-12-23"
   },
   "0x414d3f": {
    "by": "Claude",
@@ -51988,6 +52346,11 @@
    "on": "2026-11-16",
    "text": "Returns 1 when 0x420f65 (fleeing), its set (+0x54) is bSick, bSleep, bEat or bTestFence, flags +0x39f +0x3a0 +0x3a1 +0x3a5 +0x3a6 +0x3b1 +0x3a2, or task 0x7a 0x72 0x73 0x7c 0x85 0x86; else 0. chooseTask starts the in-exhibit hunt only when 0. Ported: Animals::occupied (Claude, 2026-11-16)"
   },
+  "0x4216c5": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Read 2026-12-23: the counts take in the joined habitats (+0x8: a tank's lands, a land's tanks); each habitat's list (0x446436, used by animalRateExhibit at 0x4452e3) adds a land's amphibious animals in its joined tanks, so one of those is counted twice and, angry, upsets itself. The sick count (0x4235f1) works the same way. Ported: Animals::others"
+  },
   "0x42179a": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -52135,8 +52498,8 @@
   },
   "0x425e30": {
    "by": "Claude",
-   "on": "2026-12-22",
-   "text": "Before the four sides (0x425ebe..0x425ee2): the dword at tile + 4 + 4*(y%32 + 2*(x%32)) must be 0, else -1 (no side). Meant as the tile's quarter (+4..+0x10), but it's position % 32, not / 32, so it reads other fields and the next tiles. Measured 2026-12-22 (Lab Play original): 39% and 42% of the spots on path tiles beside a fence pass (shops, sci zoos). Watchers stand on a tile's edge, 20 or 44 of 64 along it, so it goes by the way they came. Not ported: ours stop nearer the middle"
+   "on": "2026-12-23",
+   "text": "Before the four sides (0x425ebe..0x425ee2): the dword at tile + 4 + 4*(y%32 + 2*(x%32)) must be 0, else -1 (no side). Meant as the tile's quarter (+4..+0x10), but it's position % 32, not / 32, so it reads the tile's other fields and the next two tiles' (0x8c each). Zero in a memory copy of 5,625 tiles: the quarters and fence slots when empty, +0x34/+0x38 (the tile's x, y) on the map's edge, +0x3c (height) on flat ground at 0, +0x48..+0x58, +0x6c, +0x7c nearly always; the rest never. Measured 2026-12-22 (Lab Play original): 39% and 42% of the spots on path tiles beside a fence pass. Ported 2026-12-23: Guests.cpp fenceTestSpot"
   },
   "0x42612f": {
    "by": "Claude",
@@ -52385,8 +52748,8 @@
   },
   "0x42bb16": {
    "by": "Claude",
-   "on": "2026-11-19",
-   "text": "plumbing: the second point of a list or the default point 0x639370 (container accessor)"
+   "on": "2026-12-23",
+   "text": "Takes the last tile off a route of two or more and gives the tile then last (the front/second-point reading of 2026-11-19 was wrong): Job1's whileGoing (0x4e71f4) sends the keeper there, so it stops a tile short of the food spot (+0x238) and the food goes down on the next tile. Run on a copy of the game's memory, 24 of 24. Ported in Staff::visitStep (Claude, 2026-12-23)"
   },
   "0x42c02b": {
    "by": "Claude",
@@ -52520,8 +52883,8 @@
   },
   "0x431696": {
    "by": "Claude",
-   "on": "2026-11-21",
-   "text": "plumbing: ZTAnimal slot: false when crated (+0x394), else the habitat's slot 0x40 (read)"
+   "on": "2026-12-23",
+   "text": "ZTAnimal's class slot 0xb8 (what may this unit stand over): 0 in its crate (+0x394), else the thing's own. So a crate is refused by anything on its tiles that crosses it. Read 2026-12-23"
   },
   "0x431b47": {
    "by": "Claude",
@@ -52703,6 +53066,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x436207": {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "text": "Read 2026-12-26 (#401): not a flyer (+0x1bc 1 or 3), it is only: the task's destination tile (state +0x24) is the tile the unit stands on - the route isn't asked. So a unit loaded with a task and a destination but no route has not arrived, and walks on to it (Task1::tick 0x436244 leaves it be with a destination: 0x43630e)."
+  },
   "0x436244": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -52740,8 +53108,8 @@
   },
   "0x437102": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "With no set and nothing asked for: tired (energy +0x2c0 >= type +0x324) and allowed (0x440a37) -> no set at all, only the tiredness check 0x4384ba (its countdown runs one an update); else rampage or the mood set (0x43ca83). Ported: Animals::chooseBehaviour (Claude, 2026-11-16)"
+   "on": "2026-12-23",
+   "text": "Starts nothing for an animal in its crate (+0x394), chasing (+0x3a4), avoiding (+0x24c), darted (+0x393) or an egg (+0x395). Loose (+0x3a3, 0x437295), not on water, not rampaging and not halfway over a fence (+0x20c): its bEscaped started there and then (0x50cf01 -> 0x4a7e94, forced), whatever set it's in unless that's the one - so a loose hunter's bAfterCaught is dropped (measured 2026-12-23). With no set and nothing asked for: tired (energy +0x2c0 >= type +0x324) and allowed (0x440a37) -> no set at all, only the tiredness check 0x4384ba (its countdown runs one an update); else rampage or the mood set (0x43ca83). Ported: Animals::chooseBehaviour"
   },
   "0x437392": {
    "by": "Claude",
@@ -52765,8 +53133,13 @@
   },
   "0x437620": {
    "by": "Claude",
-   "on": "2026-11-19",
-   "text": "animalUpdate: animalBoxedCheck 0x4377fc, animalEggTick 0x437860, then a crated animal (+0x394) skips every other check (0x4318c0) - so the unit water state 4 of an only-underwater animal on land has no effect while it is crated (r16, #313)"
+   "on": "2026-12-23",
+   "text": "animalUpdate: animalBoxedCheck 0x4377fc, animalEggTick 0x437860, then a crated animal (+0x394) skips every other check (0x4318c0) - so the unit water state 4 of an only-underwater animal on land has no effect while it is crated (r16, #313) An egg's tick, read and run in an emulator 2026-12-23 (65 ticks of each check, the same animal as itself and as an egg): hunger, drink, water and the fence test pass an egg over; growing (0x438663, +0x32c), ageing (0x4385e5, +0x34c less 20 every 20 ticks), tiredness (0x4384ba onto the pending +0x2c4), captivity (0x439952) and angry neighbours (0x421726) onto the pending +0x2ac all go on. 0x4378df adds no pending to an egg (0x4cb159), so it lands at the first tick after hatching."
+  },
+  "0x4377fc": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Its end for a crate that stays shut (0x431930): +0x211 clear and 0x4f7fbd(unit, its place, 0, itself) -> off the map (slot 0x78), +0x211 = 1, on again (slot 0x74 -> 0x412cdc -> mapPlaceObject 0x4f3e7d: all its quarters or none and +0x211 back to 0). Then the rattle. Let out (0x505a6b): +0x211 = 0. +0x211 is saved (0x47843b) and loaded (0x454a5c, from 62). Run in the emulator 2026-12-23: a crate alone takes 4 quarters at the first check, two side by side 4 each, two crossing none however often. Ported: Animals::crateTakesTiles (#389)"
   },
   "0x437860": {
    "by": "Claude",
@@ -52795,8 +53168,8 @@
   },
   "0x4384ba": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Corrected 2026-11-16: bSleep is asked for with replaceable 0, forced 0 (0x42161a) and waits for the running set's end (0x435cfb); asked, +0x3a8 is set and 'Sleepy' posted; refused (another set asked for), nothing - no energy either. The energy goes up only where it can't sleep or under cEnergyThreshold. startBehaviour 0x437102 with no set, allowed and tired, starts nothing but calls this (its countdown one an update). Ported: Animals::tirednessCheck, chooseBehaviour (Claude, 2026-11-16)"
+   "on": "2026-12-23",
+   "text": "Corrected 2026-11-16: bSleep is asked for with replaceable 0, forced 0 (0x42161a) and waits for the running set's end (0x435cfb); asked, +0x3a8 is set and 'Sleepy' posted; refused (another set asked for), nothing - no energy either. The energy goes up only where it can't sleep or under cEnergyThreshold. A loose animal (+0x3a3) sleeps only if it's darted (+0x393: 0x50ce50). Its bSleep over (0x4263cc): energy = type +0x24c, +0x393 (darted) and +0x3a8 cleared, 'Refreshed after sleeping'. startBehaviour 0x437102 with no set, allowed and tired, starts nothing but calls this (its countdown one an update). Ported: Animals::tirednessCheck, wakeUp, chooseBehaviour"
   },
   "0x4385e5": {
    "by": "Claude",
@@ -52805,8 +53178,8 @@
   },
   "0x4386a9": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "Measured from the code: lonely = 0x4388d7(species, joined) < cNumberAnimalsMin (+0x29c) -> cNumberMinChange; else own-species adults with joined habitats (0x43c175) > max(1.0, joined tiles / cHabitatSize) x cNumberAnimalsMax (+0x2a0, float) -> cNumberMaxChange; trunc(joined tiles / joined adults) < cAnimalDensity (+0x314, 0x438b39) -> cAllCrowdedChange; not an egg and slot 0x22c false: animal +0x368 > cCrowd (+0x268) -> cCrowdHappinessChange (+0x26c), 'Feeling crowded by guests', and it turns to a facing from +0x36c/+0x370. Applied every cSocialCheck (+0x324 counter). Engine: Animals::company / crowdedBySpecies."
+   "on": "2026-12-23",
+   "text": "Measured from the code: lonely = 0x4388d7(species, joined) < cNumberAnimalsMin (+0x29c) -> cNumberMinChange; else own-species adults with joined habitats (0x43c175) > max(1.0, joined tiles / cHabitatSize) x cNumberAnimalsMax (+0x2a0, float) -> cNumberMaxChange; trunc(joined tiles / joined adults) < cAnimalDensity (+0x314, 0x438b39) -> cAllCrowdedChange; not an egg and slot 0x22c false: animal +0x368 > cCrowd (+0x268) -> cCrowdHappinessChange (+0x26c), 'Feeling crowded by guests', and it turns to a facing from +0x36c/+0x370. Applied every cSocialCheck (+0x324 counter). Engine: Animals::company / crowdedBySpecies. The countdown +0x324 is counted down first and only acts when it was exactly 0; at 0x421c7c an egg (+0x395) or an animal busy in a show (slot 0x22c) returns without setting it again, so it runs on below 0 and the check never comes again for that animal, hatched or out of its show. Only setup (0x45422c) and the check itself (0x421cab) set it. Proved 2026-12-23 by running 0x4386a9 in an emulator on a copy of the original's memory; not yet watched in the running game."
   },
   "0x43888e": {
    "by": "Claude",
@@ -52858,6 +53231,11 @@
    "on": "2026-11-15",
    "text": "Staff's slot 0x304 (is it a predator of me): false unless this unit's type is an animal type (0x6386b0) - so staff never see a threat in animalFindPredator, never flee (task 0x75) (Claude, 2026-11-15)"
   },
+  "0x43954c": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "The search itself (slot 0x2f8, read 2026-12-23): every tile within cPreyRadius (0x6394f8, 5) each way that's in the animal's own habitat (slot 0x24c; loose, the zoo's grounds), every unit on them (guests, staff, animals), slot 0x300 the test of what it lists; the one it's after already (+0x2e4) at once, else the nearest by squared tiles; not one inside or going in or out of a building (task 0x68-0x6a) unless it's rampaging (+0x3b0). Ported: Animals::tick (guests and staff: findPrey, findStaffPrey)"
+  },
   "0x439c73": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -52882,6 +53260,11 @@
    "by": "Claude",
    "on": "2026-12-22",
    "text": "Just done with something (+0x33e set), no goal and no food in hand (0x43b29f): every update rand % 15 == 0 clears +0x33e, sets +0x20e and calls chooseTask 0x436109 (0x43b2dc) - a walk about, its needs and souvenir not looked at; else chooseTask with +0x33e still set, which mayWalkOn 0x422594 refuses: it stands. Measured 2026-12-22 (Lab Play original, shops.zoo): 297 of 772 (38%) went straight to task 1; the wait 0.34 s at the median (1 in 15 at 67 ms against the once-a-second needs tick: 0.31). Ported: Guests::update"
+  },
+  "0x43a7e9": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Measured 2026-12-23 (Lab Play original, booksplain.zoo): 18 guests with +0x339 poked to 1 while in tasks 0x1, 0x65, 0x66, 0x67, 0x70 and 0x76 were all in task 0x71 at the next update, where they stood. Ported: Guests::update"
   },
   "0x43a837": {
    "by": "Claude",
@@ -53480,8 +53863,13 @@
   },
   "0x454aaf": {
    "by": "Claude",
-   "on": "2026-12-20",
-   "text": "Read 2026-12-20 (#385): the unit's task state as saved - +0x14 the task, +0x18 its target, +0x1c the target's id, +0x20, then two places (x, y; from version 86 a third value each). Tutorial 3's save holds both keepers on task 0x65 with the first place their habitat's gate tile (Zookeeper 1 43,38 = Exhibit 3, Zookeeper 2 26,39 = Exhibit 2); loaded, they walk on there keeping task 0x65 (+0x18 stays 0) and start duties 0x6e on arrival. Maintenance workers were saved on task 0x78. Ours: ZooReader baseUnit reads them (task, taskTile, taskDest); Staff::resumeVisit."
+   "on": "2026-12-26",
+   "text": "Read 2026-12-26 (#401): the task state as saved: +0x14 the task, +0x18 the job, +0x1c the target's id, +0x20, two places (from version 86 map positions in 64ths, x y z, through 0x456d5b; tiles before), +0x4c, +0x4d, and from version 53 the task's timer +0x44 (start, AI clock ticks) and +0x48 (length) at 0x454ca6. So a guest watching (0x70) watches on till that's up; its way +0x328 and start +0x298 aren't in ZTGuest::load 0x455fa2, so it has no viewing area then."
+  },
+  "0x454e84": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Read 2026-12-23 (#401): every task and job class's load (their slot 0xc; save 0x410cb0, slot 8) - all 29 jobs and 41 tasks unitMakeJob 0x413a23 / unitMakeTask 0x413acd make share this pair, so a saved unit's work is only its task state (0x454aaf: task, job, target id, two places) and this."
   },
   "0x457a0c": {
    "by": "Claude",
@@ -54028,6 +54416,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x48ac91": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "The nearest free tile to the keeper that a random animal of the habitat (0x4e7364) has a way to; its own tile, the gate's and the listed ones aren't left out. Run on a copy of the game's memory (Claude, 2026-12-23)"
+  },
   "0x48afaa": {
    "by": "Claude",
    "on": "2026-11-18",
@@ -54395,8 +54788,8 @@
   },
   "0x49e9c2": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "Read 2026-11-18 (#288, ported): the 3 x 3 round the given tile (dx outer -1..1, dy inner), the tile itself too, in bounds, whose habitat grid entry is the given tile's, the unit's slot 0x164 (its step cost) not 0x635494 (refused); one at random (randSeed); a zero tile in: 0. Used by habitatFromHere 0x49ebce (Staff::walkAbout, Guests::walkAbout in a habitat) and by 0x4a8a23 (Task7d_GetTrickFood's treat tile: Shows::actorStep, #301)"
+   "on": "2026-12-23",
+   "text": "One of the 8 tiles round the given one at random - never itself (0x49e9b5 skips it; only with none of the 8: 0x49ebc8) - in bounds, whose habitat grid entry is the given tile's, the unit's slot 0x164 (its step cost) not 0x635494 (refused); a zero tile in: 0. Used by habitatFromHere 0x49ebce (Staff::walkAbout, Guests::walkAbout), by 0x4a8a23 (keeperGoToHabitat 0x423f57: Staff::visitStep; Task7d_GetTrickFood: Shows::actorStep, #301). Run on a copy of the game's memory, 4 gates (Claude, 2026-12-23)"
   },
   "0x49ebe7": {
    "by": "Claude",
@@ -54520,8 +54913,8 @@
   },
   "0x4a5508": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Over when no threat or prey is found (slot 0x2fc(0) and (1)), or when the target is its own kind (0x4a4bb7, at play) and cChaseTimeOut (0x639524) has gone since +0x138 (Claude, 2026-11-16)"
+   "on": "2026-12-23",
+   "text": "Over when no threat or prey is found (slot 0x2fc(0) and (1)), or when the target is its own kind (0x4a4bb7, at play) and cChaseTimeOut (0x639524) has gone since +0x138. So a chase of anything but its own kind has no time limit: measured 2026-12-23, a loose T. rex caught a keeper after 13.4 s and still ran after a maintenance worker, 7.6 tiles off, after 9.4 s"
   },
   "0x4a557f": {
    "by": "Claude",
@@ -55493,10 +55886,25 @@
    "on": "2026-11-21",
    "text": "plumbing: stores a goal triple at +0x238 and registers the unit in its 64-grid cell (read in outline)"
   },
+  "0x4e7364": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "A random animal of the habitat (0x410def is its animal list +0x6c), not a random tile (Claude, 2026-12-23)"
+  },
   "0x4e766a": {
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x4e7a7d": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "keeperPickFoodSpot(keeper, animal): the habitat's tiles with nothing on them (+4..+0x10, no things), no staff on them (+0x85 & 4), not refused by the keeper's step cost, not the gate's tile, not on its +0x27c list, under 10 (squared) from the keeper, and one the ANIMAL has a route to (0x4e7dde); one at random. None: 0x48ac91, then a random free tile (0x4e73aa). Run on a copy of the game's memory: even over the tiles. Ported (Claude, 2026-12-23)"
+  },
+  "0x4e7dde": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Has a unit a way: arguments (its tile, the goal tile, the unit), the route search with its limit set to 100 tiles (0x4c680d) and put back after; true with a route laid. Not a free-tile search (Claude, 2026-12-23)"
   },
   "0x4e8537": {
    "by": "Claude",
@@ -56353,6 +56761,11 @@
    "on": "2026-11-16",
    "text": "Read 2026-11-16 (r7): the unit's slot 0x174 (stop) and slot 0x31c"
   },
+  "0x50d45d": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Job13_Tranquilize's whileGoing: just gives back. Measured 2026-12-23: a loose animal with no way to it - the keeper stands on task 0x6f, job 0xd for as long as it was watched (50 s), a sick animal in a pen left"
+  },
   "0x50d5dc": {
    "by": "Claude",
    "on": "2026-11-16",
@@ -56360,8 +56773,8 @@
   },
   "0x50da26": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16 (r7): arrived once its behaviour set is no longer bFireWeapon (fire and the fPlay(level) after it played through)"
+   "on": "2026-12-23",
+   "text": "Read 2026-11-16 (r7): arrived once its behaviour set is no longer bFireWeapon. The set's name goes as its last line is taken, so for a keeper (one fPlayWithSound(fire)) that's 0.1 s after the shot began, not when the play ends (measured 2026-12-23); the play is seen out, and the run to the animal (bRetrieveAnimal, fRun) begins as it ends, 4.3 s on"
   },
   "0x50dadd": {
    "by": "Claude",
@@ -56373,10 +56786,15 @@
    "on": "2026-11-16",
    "text": "Read 2026-11-16 (r7): faces (slot 0x198(0,0,1)), 0x42fa2c, plays bFireWeapon, then Job 0xe (Job14_RetrieveAnimal) at the same target"
   },
+  "0x50dc78": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Job15_BoxAnimal's whileGoing: just gives back; with no way to the darted animal the keeper stands till it wakes, then darts it again (measured 2026-12-23)"
+  },
   "0x50dd6e": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16 (r7): darts the animal (+0x393 = 1) with no range check; not +0x3a5 - its chase stopped and its tasks cleared; +0x2c0 = the type's +0x248, +0x300 = 0; unit slot 0x320; may the unit still go after it (0x50cd14) - on, else the job ends (slot 0x5c)"
+   "on": "2026-12-23",
+   "text": "Read 2026-11-16 (r7): darts the animal (+0x393 = 1) with no range check; not +0x3a5 - its chase stopped and its tasks cleared; +0x2c0 (energy) = the type's +0x248 (cMaxEnergy), +0x300 (tiredness countdown) = 0, so its next tick asks for bSleep; unit slot 0x320; may the unit still go after it (0x50cd14) - on, else the job ends (slot 0x5c). Woken by 0x4384ba (0x42645c clears +0x393). Measured 2026-12-23: a zebra out of reach awake 27.9 s after the dart, then darted again. The DRT helicopter (measured 2026-12-23, heli.zoo): from a shot to its next chase 2.4 to 2.6 s - the 2 s fire play, then it hovers level until its task is chosen again; ours Staff.cpp kHeliNextTaskUpdates, 2.37 s"
   },
   "0x50de9f": {
    "by": "Claude",
@@ -56658,6 +57076,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x588c2d": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "The prey (0x4a4b53) eaten: animalEatenMessage 0x50e648 - for staff 11002 in the message list, unitMarkRemoved 0x4fa78e - its +0x22c the hunter, its slot 0x254. Called as fDustBall starts the ball (0x588d47): measured 2026-12-23, a keeper and a guide gone 0.2 s after the catch. Ported: Animals::update (huntStaff, startDustBall)"
+  },
   "0x58954f": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -56762,6 +57185,11 @@
    "by": "Claude",
    "on": "2026-11-15",
    "text": "Correction: the tile list is 0x4171a1(guide +0x180), the four tiles round the guide's target tile, not the exhibit's viewing tiles. 1 in 10 the guide's tile itself (0x58dacb)"
+  },
+  "0x58daa4": {
+   "by": "Claude",
+   "on": "2026-12-23",
+   "text": "Measured 2026-12-23 (Lab Play original, booksplain.zoo): a guest already on this guide's tour passes again at each crowd check and is sent on to a fresh tile, during the talk too; at its spot a follower plays no set of its own, its recent kinds (+0x278) unchanged. Ported: Guests::joinTour, hearGuide"
   },
   "0x58dad9": {
    "by": "Claude",
