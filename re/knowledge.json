@@ -9576,6 +9576,14 @@
    "provisional": false,
    "summary": "An exhibit's viewing tile candidates: its tiles in its list order (row by row), each with a habitat fence (type +0x192: [HabitatFence]) on one of its 4 sides (own edge, else the neighbour's opposite) adds the tiles within the radius (2 from 0x44ba57) that aren't the habitat's, x outer, y inner, each once, in the order found"
   },
+  "0x44e9f9": {
+   "by": "Claude",
+   "class": "ZTHabitatMgr",
+   "confidence": "likely",
+   "name": "habitatNextNumber",
+   "provisional": false,
+   "summary": "The habitat manager's next exhibit number (+0x68), counted on (unless the zoo view's +0x378 is set)"
+  },
   "0x44ea19": {
    "by": "Claude",
    "confidence": "likely",
@@ -50543,6 +50551,76 @@
    "by": "batty251",
    "on": "2026-12-26",
    "what": "Named 0x442e0b hintPlace"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "what": "Note at 0x4c9f13: The books' reset at a zoo's start: the month (+0x14c) goes back to 1 and the 31 running totals from +0x10d4 to 0, members (+0x1128) among them - so a map's own month count and members never book a month on day one."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "what": "Note at 0x43a8fb: Measured 2026-12-26 (the Lab's Play original, one saved Free Admission zoo): a guest walks to a building whose door is on no path. One left the path at 36,74 for a gift stand and bought there; four with the kind 'grandstand' (+0x24e 13) left it at 29,81 and walked the bare ground 30..34,81 before the show stands. The route keeps to the path as long as it can (cNonPathCost a step off it). Ours had asked for a path at the door. Engine: Guests::seekBuilding, Shows::pickShow"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4de527: Kinds: 1/2 things placed/removed, 3 terrain (0x482978, from the map's list +0x4c) and a tank's base, 4 a tank's walls (0x5af39e), 7 its purity, 8 filled (1) or drained (0), 9 a fence replaced. Money back only when the thing is really undone."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4d9088: Someone hired (staffClassName) or a DRT base (8031) isn't recorded for Undo: the list is emptied instead (0x4f16f0(1)), so a hire can't be undone, nor anything before it."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4d9088: r11 (#264): a path on a lake tile - the original lays it, priced the path and one tile of terrain list entry 3 (placementCheck 0x4f885e: 0x4dc8a4(3)); the list is by type: measured 2026-11-17, [0x638058]+0x10 entry 3 is type 3 (ttDirt, cost 20). Ported: World::layPathTile / pathTilePrice, Undo puts the lake back. Someone hired (staffClassName) or a DRT base (8031) isn't recorded for Undo: the list is emptied instead (0x4f16f0(1)), so a hire can't be undone, nor anything before it."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x46600c: Measured 2026-12-27 (the Lab's Play original, a saved Free Admission): the gate a new exhibit gets costs nothing. Seven Post and Rail pieces closing one: $630 (7 x $90); a 2 x 2 tank's eight walls: $1,040 (8 x $130), before and after its name is given."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x44e9f9: Measured 2026-12-27: after a zoo with four exhibits is loaded the counter (manager +0x68) is 5, and the next are offered as 'Exhibit 5' / 'Tank 5'. The load sets 1 (0x4c7e6c), then each habitat's constructor (0x44ded0) takes a number. An exhibit undone doesn't give its number back."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x44e9f9 habitatNextNumber"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4e8537: measured 2026-12-27 (Lab, Free Admission zoo): a concrete shelter on the tile right inside a pen's gate, its outside clear -> the keeper never goes in, 11001 'The entrance to Exhibit 6 is blocked and is not accessible to zoo staff.', the tigers there 'can't find any food'. Ours tested only the outside tile; now both (land; a tank's keeper goes to the outside tile, 0x49e19f)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x43e363: MEASURED 2026-12-27 (Lab): a way out is taken at the first tick of each new set (task 0 -> 1 -> 0x43e440), whatever the mood: 4 black leopards + 2 llamas adopted at happiness 60 behind Low Chain-link (cIsJumpable) went task 0 '' -> task 1 'bRun' on tick 1 and were out within ~4 s; 4 tapirs with no way out went to bCalm. Ours only tried it on an fWalk/fMove(0,0) line, so a calm leopard (no walk in bCalm/bIdle1/bIdle2) never left. Fixed in chooseBehaviour / breakOut"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4ba5b0: cSelectable: default 0, kept as type +0x128 (1 only when the file says 1). measured: 2026-12-27, the Lab's Play original: a click opens Building Information for a restroom and stands (1); nothing for a pine, a lean-to, a wood shelter, a bench, a trash can or a rock (0 or not given)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4ba5b0: Dead-look keys (each == 1): cDeadOnLand +0x136, cDeadOnFlatWater +0x137, cDeadUnderwater +0x138, cSurface +0x131, cSubmerge +0x132, cOnlySwims +0x133, cHeight +0x64 (default 0), cDeadStateHeight +0x124 (default the old +0x64), cBlocksLOS, cAvoidEdges +0x74. Engine: PlacedObjects::loadLayers (#240) (Claude, 2026-11-17). cSelectable: default 0, kept as type +0x128 (1 only when the file says 1). measured: 2026-12-27, the Lab's Play original: a click opens Building Information for a restroom and stands (1); nothing for a pine, a lean-to, a wood shelter, a bench, a trash can or a rock (0 or not given)."
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x43e363: Not an escape: picks where its walk goes. When +0x37c (away from its watchers) is set, a habitat tile that way (0x42f6a9), and +0x37c reset to -1. MEASURED 2026-12-27 (Lab): a way out is taken at the first tick of each new set (task 0 -> 1 -> 0x43e440), whatever the mood: 4 black leopards + 2 llamas adopted at happiness 60 behind Low Chain-link (cIsJumpable) went task 0 '' -> task 1 'bRun' on tick 1 and were out within ~4 s; 4 tapirs with no way out went to bCalm. Ours only tried it on an fWalk/fMove(0,0) line, so a calm leopard (no walk in bCalm/bIdle1/bIdle2) never left. Fixed in chooseBehaviour / breakOut"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4e8537: Read 2026-11-16 (#145): code 1 when both tiles (0x411285, 0x410349 of the gate) have a ZTFence (0x638660) in the slots facing each other (tileDirection, dir and dir-4); else 4 when the smaller of the two staffRouteDistance (0x41456c, or slot 0x164 when the habitat's slot 0x20 says tank) is at least DAT_00635494-1; else 3 when either tile's +0x10 is set; else 0. Which tiles 0x411285/0x410349 give is still open. measured 2026-12-27 (Lab, Free Admission zoo): a concrete shelter on the tile right inside a pen's gate, its outside clear -> the keeper never goes in, 11001 'The entrance to Exhibit 6 is blocked and is not accessible to zoo staff.', the tigers there 'can't find any food'. Ours tested only the outside tile; now both (land; a tank's keeper goes to the outside tile, 0x49e19f)"
   }
  ],
  "notes": {
@@ -53276,6 +53354,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a thunk: bit 5 of the unit's tile flag +0x85"
   },
+  "0x43a8fb": {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "text": "Measured 2026-12-26 (the Lab's Play original, one saved Free Admission zoo): a guest walks to a building whose door is on no path. One left the path at 36,74 for a gift stand and bought there; four with the kind 'grandstand' (+0x24e 13) left it at 29,81 and walked the bare ground 30..34,81 before the show stands. The route keeps to the path as long as it can (cNonPathCost a step off it). Ours had asked for a path at the door. Engine: Guests::seekBuilding, Shows::pickShow"
+  },
   "0x43aa0a": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -53363,8 +53446,8 @@
   },
   "0x43e363": {
    "by": "Claude",
-   "on": "2026-11-15",
-   "text": "Not an escape: picks where its walk goes. When +0x37c (away from its watchers) is set, a habitat tile that way (0x42f6a9), and +0x37c reset to -1"
+   "on": "2026-12-27",
+   "text": "Not an escape: picks where its walk goes. When +0x37c (away from its watchers) is set, a habitat tile that way (0x42f6a9), and +0x37c reset to -1. MEASURED 2026-12-27 (Lab): a way out is taken at the first tick of each new set (task 0 -> 1 -> 0x43e440), whatever the mood: 4 black leopards + 2 llamas adopted at happiness 60 behind Low Chain-link (cIsJumpable) went task 0 '' -> task 1 'bRun' on tick 1 and were out within ~4 s; 4 tapirs with no way out went to bCalm. Ours only tried it on an fWalk/fMove(0,0) line, so a calm leopard (no walk in bCalm/bIdle1/bIdle2) never left. Fixed in chooseBehaviour / breakOut"
   },
   "0x43e763": {
    "by": "Claude",
@@ -53761,6 +53844,11 @@
    "on": "2026-11-18",
    "text": "#277 read + measured 2026-11-18: the walk starts at the pair (inside, outside) of the piece that shut the habitat off (0x44ce67 -> 0x44e389). Per pair: gateCrossCheck; blocked -> first code kept (none settled yet); crossable -> cheapest is the fallback (code 6), then the router's route from the entrance to the outside tile: none -> on; route + both tiles' +0x81 plain (0x416504) + outside tile on zoo ground (+0x2c) -> gate here, code 0; route otherwise -> fallback = this pair, code 5, settled ([esp+0x13]). Back at the first pair -> gate at the fallback. A step that can't go on: no gate (0x488048 -> 0x466f0b), or after a code-5 pair the gate there with code 0 (0x466ef5). Measured: two 3x3s on grass got the gate on the last piece laid; one whose last piece faced a rock formation got it round the corner (next pair, s = (d-2)&7). Ported: Fences::accessWalk, Staff::gateCross / gateRoute"
   },
+  "0x44e9f9": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Measured 2026-12-27: after a zoo with four exhibits is loaded the counter (manager +0x68) is 5, and the next are offered as 'Exhibit 5' / 'Tank 5'. The load sets 1 (0x4c7e6c), then each habitat's constructor (0x44ded0) takes a number. An exhibit undone doesn't give its number back."
+  },
   "0x44ea19": {
    "by": "Claude",
    "on": "2026-11-15",
@@ -53975,6 +54063,11 @@
    "by": "Claude",
    "on": "2026-11-15",
    "text": "Reads zoo.ini [Map] elevationCost (+0x5c) and terrainCost (+0x60), both 8.0 by default (0x41000000); the shipped zoo.ini has neither"
+  },
+  "0x46600c": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Measured 2026-12-27 (the Lab's Play original, a saved Free Admission): the gate a new exhibit gets costs nothing. Seven Post and Rail pieces closing one: $630 (7 x $90); a 2 x 2 tank's eight walls: $1,040 (8 x $130), before and after its name is given."
   },
   "0x466236": {
    "by": "Claude",
@@ -55298,8 +55391,8 @@
   },
   "0x4ba5b0": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "Dead-look keys (each == 1): cDeadOnLand +0x136, cDeadOnFlatWater +0x137, cDeadUnderwater +0x138, cSurface +0x131, cSubmerge +0x132, cOnlySwims +0x133, cHeight +0x64 (default 0), cDeadStateHeight +0x124 (default the old +0x64), cBlocksLOS, cAvoidEdges +0x74. Engine: PlacedObjects::loadLayers (#240) (Claude, 2026-11-17)"
+   "on": "2026-12-27",
+   "text": "Dead-look keys (each == 1): cDeadOnLand +0x136, cDeadOnFlatWater +0x137, cDeadUnderwater +0x138, cSurface +0x131, cSubmerge +0x132, cOnlySwims +0x133, cHeight +0x64 (default 0), cDeadStateHeight +0x124 (default the old +0x64), cBlocksLOS, cAvoidEdges +0x74. Engine: PlacedObjects::loadLayers (#240) (Claude, 2026-11-17). cSelectable: default 0, kept as type +0x128 (1 only when the file says 1). measured: 2026-12-27, the Lab's Play original: a click opens Building Information for a restroom and stands (1); nothing for a pine, a lean-to, a wood shelter, a bench, a trash can or a rock (0 or not given)."
   },
   "0x4bae0a": {
    "by": "Claude",
@@ -55601,6 +55694,11 @@
    "on": "2026-11-17",
    "text": "A scenario started from its menu: [user] lastfile set to empty. Engine: main.cpp scenario start (Claude, 2026-11-17)"
   },
+  "0x4c9f13": {
+   "by": "Claude",
+   "on": "2026-12-26",
+   "text": "The books' reset at a zoo's start: the month (+0x14c) goes back to 1 and the 31 running totals from +0x10d4 to 0, members (+0x1128) among them - so a map's own month count and members never book a month on day one."
+  },
   "0x4ca1f0": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -55703,8 +55801,8 @@
   },
   "0x4d9088": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "r11 (#264): a path on a lake tile - the original lays it, priced the path and one tile of terrain list entry 3 (placementCheck 0x4f885e: 0x4dc8a4(3)); the list is by type: measured 2026-11-17, [0x638058]+0x10 entry 3 is type 3 (ttDirt, cost 20). Ported: World::layPathTile / pathTilePrice, Undo puts the lake back"
+   "on": "2026-12-27",
+   "text": "r11 (#264): a path on a lake tile - the original lays it, priced the path and one tile of terrain list entry 3 (placementCheck 0x4f885e: 0x4dc8a4(3)); the list is by type: measured 2026-11-17, [0x638058]+0x10 entry 3 is type 3 (ttDirt, cost 20). Ported: World::layPathTile / pathTilePrice, Undo puts the lake back. Someone hired (staffClassName) or a DRT base (8031) isn't recorded for Undo: the list is emptied instead (0x4f16f0(1)), so a hire can't be undone, nor anything before it."
   },
   "0x4d923c": {
    "by": "Claude",
@@ -55770,6 +55868,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x4de527": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Kinds: 1/2 things placed/removed, 3 terrain (0x482978, from the map's list +0x4c) and a tank's base, 4 a tank's walls (0x5af39e), 7 its purity, 8 filled (1) or drained (0), 9 a fence replaced. Money back only when the thing is really undone."
   },
   "0x4ded90": {
    "by": "Claude",
@@ -55908,8 +56011,8 @@
   },
   "0x4e8537": {
    "by": "Claude",
-   "on": "2026-11-16",
-   "text": "Read 2026-11-16 (#145): code 1 when both tiles (0x411285, 0x410349 of the gate) have a ZTFence (0x638660) in the slots facing each other (tileDirection, dir and dir-4); else 4 when the smaller of the two staffRouteDistance (0x41456c, or slot 0x164 when the habitat's slot 0x20 says tank) is at least DAT_00635494-1; else 3 when either tile's +0x10 is set; else 0. Which tiles 0x411285/0x410349 give is still open"
+   "on": "2026-12-27",
+   "text": "Read 2026-11-16 (#145): code 1 when both tiles (0x411285, 0x410349 of the gate) have a ZTFence (0x638660) in the slots facing each other (tileDirection, dir and dir-4); else 4 when the smaller of the two staffRouteDistance (0x41456c, or slot 0x164 when the habitat's slot 0x20 says tank) is at least DAT_00635494-1; else 3 when either tile's +0x10 is set; else 0. Which tiles 0x411285/0x410349 give is still open. measured 2026-12-27 (Lab, Free Admission zoo): a concrete shelter on the tile right inside a pen's gate, its outside clear -> the keeper never goes in, 11001 'The entrance to Exhibit 6 is blocked and is not accessible to zoo staff.', the tigers there 'can't find any food'. Ours tested only the outside tile; now both (land; a tank's keeper goes to the outside tile, 0x49e19f)"
   },
   "0x4e85e8": {
    "by": "Claude",
