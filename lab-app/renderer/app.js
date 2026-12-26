@@ -1714,6 +1714,7 @@ function renderPlay() {
     pane.children[1].textContent = 'Loading the game…';
   }
   $('playhint').classList.toggle('hidden', p.running);
+  if (typeof stepsHome === 'function') stepsHome();
   $('playhint').innerHTML = p.running
     ? ''
     : `<b>Play the game</b><span>Either game runs here, in this view: menus, freeform zoos, scenarios.<br>Play original runs the real zoo.exe, windowed by our hook (its disc image is mounted for it).</span><div style="display:flex;gap:10px;justify-content:center"><div class="btn primary${p.starting ? ' disabled' : ''}" data-act="playStart" title="The game as our engine runs it now, in this view">${p.starting ? 'Starting…' : 'Play ZT1 Engine'}</div><div class="btn" data-act="playOriginal" title="The original zoo.exe, here in this view too (our hook runs it windowed) - to compare">Play original</div><div class="btn" data-act="playBoth" title="Both games in this view at once, ours on the left and the original on the right">Play both side by side</div></div>`;
@@ -2430,13 +2431,15 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && LAB_UPDATE_OPEN) { LAB_UPDATE_OPEN = false; showLabUpdate(); $('lab-update-btn')?.focus(); e.stopPropagation(); }
 });
 
-document.addEventListener('click', (e) => {
+// (the Steps window's page uses it too: recorder.js)
+function actClick(e) {
   const el = e.target.closest('[data-act]');
   if (!el || !el.dataset.act) return;
   if (el.classList.contains('disabled')) return;
   const fn = ACTIONS[el.dataset.act];
   if (fn) fn(el.dataset.arg);
-});
+}
+document.addEventListener('click', actClick);
 
 // The lab zoo's set-up, asked of the engine and kept - in S.rebuild for the
 // engine a build starts, and in the page's store for a Lab started again

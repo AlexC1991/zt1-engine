@@ -777,6 +777,15 @@ label.check { align-items: center; color: var(--text2); }
 .play-row .playarea { flex: 1; }
 .play-steps { width: 460px; flex: none; margin: 8px 8px 8px 0; display: flex; flex-direction: column; overflow: hidden; }
 .play-steps.hidden { display: none; }
+/* (over both games, in its own see-through window: main.js stepsWindow) */
+html:has(> body.steps-over) { background: transparent; }
+body.steps-over { margin: 0; height: 100vh; overflow: hidden; background: transparent; display: flex; }
+.steps-over .play-steps { flex: 1; width: auto; margin: 0; background: rgba(12, 14, 16, var(--glass, 0.55)); text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.steps-over .ps-head:first-child { -webkit-app-region: drag; cursor: move; }
+.steps-over .ps-head .btn, .steps-over .ps-head .chip, .steps-over .ps-head .clickable { -webkit-app-region: no-drag; }
+.steps-over .ps-line { border-bottom-color: rgba(255, 255, 255, 0.08); }
+.steps-over .ps-line .what, .steps-over .ps-line .t, .steps-over .muted { color: #c9d1d6; }
+.steps-over .ps-line:hover, .steps-over .ps-line.sel { background: rgba(40, 46, 52, 0.75); }
 .ps-head { padding: 8px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ps-list { flex: 1; overflow: auto; padding: 4px 8px; font-size: 12px; }
 .ps-line { padding: 4px 4px; border-bottom: 1px solid var(--bg3); line-height: 1.45; }

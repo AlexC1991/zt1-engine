@@ -1016,6 +1016,11 @@ give the debug names and each function's text in one go.
 Scene shows our engine's steps. While the game runs it streams what zoo.exe
 is doing.
 
+With both games up it floats over the original's half instead, as a see-through
+panel (a window of the Lab's own), so neither game gets smaller. Drag it by its
+top bar, and **See-through** steps through how much of the game shows behind it.
+It stays where you put it.
+
 How it watches: the hook puts a one-time breakpoint on every function except
 the idle ones, and the Lab re-arms the ones that ran every second (the
 hook's `rearm`). So each function shows each time it runs, at most once a

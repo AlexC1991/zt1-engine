@@ -665,6 +665,48 @@ function placeGame(g) {
 }
 function placeGames() {
   Object.values(games).forEach(placeGame);
+  placeSteps();
+}
+// The Steps panel with both games up: a see-through window of the Lab's own
+// over the original's half (recorder.js opens it), so neither half gives up
+// room. The games are windows over the Lab's page, so a panel of the page
+// can't be over them. Where it was dragged to is kept, from the half's top
+// right corner
+const steps = { win: null, dragged: false, at: { right: 10, top: 10 } };
+const STEPS_AT = path.join(PRIVATE, 'steps-window.json');
+try {
+  const at = JSON.parse(fs.readFileSync(STEPS_AT, 'utf8'));
+  if (Number.isFinite(at.right) && Number.isFinite(at.top)) steps.at = at;
+} catch {}
+function placeSteps() {
+  if (!steps.win || steps.win.isDestroyed() || !win) return;
+  const a = games.original.area;
+  if (!a || !games.engine.area || win.isMinimized()) return steps.win.hide();
+  const c = win.getContentBounds();
+  const width = Math.round(Math.min(420, a.w - 20)), height = Math.round(Math.min(560, a.h - 60));
+  // (kept within the Lab, wherever it was dragged when it was bigger)
+  const x = Math.max(c.x, Math.min(c.x + a.x + a.w - steps.at.right - width, c.x + c.width - width));
+  const y = Math.max(c.y, Math.min(c.y + a.y + steps.at.top, c.y + c.height - height));
+  steps.win.setBounds({ x: Math.round(x), y: Math.round(y), width, height });
+  if (!steps.win.isVisible()) steps.win.showInactive();
+}
+function stepsWindow(child) {
+  steps.win = child;
+  child.removeMenu();
+  child.on('will-move', () => (steps.dragged = true));
+  child.on('moved', () => {
+    const a = games.original.area;
+    if (!steps.dragged || !a || !win) return;
+    steps.dragged = false;
+    const b = child.getBounds(), c = win.getContentBounds();
+    steps.at = { right: c.x + a.x + a.w - b.x - b.width, top: b.y - c.y - a.y };
+    try {
+      fs.writeFileSync(STEPS_AT, JSON.stringify(steps.at));
+    } catch {}
+  });
+  child.on('closed', () => {
+    if (steps.win === child) steps.win = null;
+  });
 }
 function placeNow(g) {
   const s = g.proc && g.proc.stdin;
@@ -4044,6 +4086,23 @@ function createWindow() {
       win.webContents.toggleDevTools();
     }
   });
+  // (the Steps panel's own window, recorder.js; gone when the page reloads)
+  win.webContents.setWindowOpenHandler(({ frameName }) =>
+    frameName === 'zt1-steps'
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent: win, show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, thickFrame: false,
+            resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, title: 'Steps', width: 420, height: 560,
+          },
+        }
+      : { action: 'allow' },
+  );
+  win.webContents.on('did-create-window', (child, { frameName }) => {
+    if (frameName === 'zt1-steps') stepsWindow(child);
+  });
+  win.webContents.on('did-start-loading', () => steps.win && !steps.win.isDestroyed() && steps.win.close());
+  win.on('move', placeSteps);
   // (as it was left: maximised, or where and how big)
   const st = loadWinState();
   if (st.bounds) win.setBounds(st.bounds);

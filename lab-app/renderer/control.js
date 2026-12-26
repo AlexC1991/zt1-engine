@@ -152,9 +152,10 @@ const CONTROL = {
   },
 
   // ---- Functions
-  async searchFunctions({ query }) {
-    setTab('functions');
+  async searchFunctions({ query = '' }) {
+    query = String(query); // (kept in the view: left undefined, every later look at it failed)
     S.fview.q = query;
+    setTab('functions');
     S.fview.limit = 300;
     renderFunctions();
     // (field:0x3d6 - every instruction touching the offset, as the view lists them)

@@ -192,7 +192,7 @@ async function stepsRefresh() {
 // with a guess and the evidence for it (main.js guessLines: who called it,
 // what it called, what ran either side, what you were doing). A guess can be
 // accepted: a provisional name, confidence "guess", by you.
-const STEPS = { open: store.get('stepsOpen', false), sel: null, paused: false, data: null, filter: store.get('stepsFilter', 'all'), timer: null, replay: null, follow: true };
+const STEPS = { open: store.get('stepsOpen', false), sel: null, paused: false, data: null, filter: store.get('stepsFilter', 'all'), glass: store.get('stepsGlass', 0.55), timer: null, replay: null, follow: true };
 
 // One line opened (clicked): name it and say what it does, how sure; a name
 // that's only a guess so far can be confirmed as it is
@@ -223,9 +223,39 @@ function stepsLine(l) {
   return `<div class="ps-line unk${STEPS.sel === l.address ? ' sel' : ''}" data-act="stepsOpen" data-arg="${esc(l.address)}">${t}<b>unknown ${esc(l.address)}</b> <span class="ps-conf ${l.conf}" title="How sure the guess is: high - a known function called it; medium - it calls known ones or its text names its file; low - only what ran around it">${l.conf}</span>${l.guess ? `<div class="what">Guess: ${esc(l.guess)}</div>` : ''}<div class="why">${esc((l.why || []).join(' · '))}</div>${STEPS.sel === l.address ? stepsEditor(l) : ''}</div>`;
 }
 
+// Its panel: beside the game with one game up; with both, in a see-through
+// window over them (main.js stepsWindow), so neither half gets narrower. The
+// panel itself is moved between the two pages, with its lines and its editor
+const stepsEl = $('play-steps');
+let stepsWin = null;
+function stepsHome() {
+  const over = STEPS.open && S.play.both;
+  if (over && (!stepsWin || stepsWin.closed)) {
+    stepsWin = window.open('about:blank', 'zt1-steps');
+    if (!stepsWin) return;
+    const d = stepsWin.document;
+    for (const l of document.querySelectorAll('link[rel="stylesheet"]')) {
+      const c = d.createElement('link');
+      c.rel = 'stylesheet';
+      c.href = l.href;
+      d.head.append(c);
+    }
+    d.title = 'Steps';
+    d.body.className = 'steps-over';
+    d.body.append(stepsEl);
+    d.addEventListener('click', actClick);
+    sendPlayRect();
+  } else if (!over && stepsEl.ownerDocument !== document) {
+    document.querySelector('.play-row').append(stepsEl);
+    if (stepsWin && !stepsWin.closed) stepsWin.close();
+    stepsWin = null;
+  }
+  stepsEl.style.setProperty('--glass', STEPS.glass);
+}
 function renderSteps() {
-  const el = $('play-steps');
+  const el = stepsEl;
   if (!el) return;
+  stepsHome();
   el.classList.toggle('hidden', !STEPS.open);
   if (!STEPS.open) return;
   const d = STEPS.replay || STEPS.data;
@@ -251,12 +281,14 @@ function renderSteps() {
     : `<b>The original's steps</b><span class="muted">${STEPS.paused ? '❚❚ paused - the log holds still' : d && d.watching ? '● live - what the game is running now, each at most once a second' : d && d.active ? '● recording: ' + esc(d.label) : S.play.original ? 'starting…' : 'Start Play original: what it runs shows here, live'}</span>`;
   const live = !STEPS.replay && S.play.original;
   const pause = live ? `<span class="btn small${STEPS.paused ? ' primary' : ''}" data-act="stepsPause" title="${STEPS.paused ? 'Unpause the game; the log goes on' : 'Pause the game (its own pause button) and hold the log still, to go through it'}">${STEPS.paused ? '▶ Resume' : '❚❚ Pause game and log'}</span>` : '';
-  el.innerHTML = `<div class="ps-head">${head}<span style="flex:1"></span>${pause}<span class="clickable muted" data-act="stepsToggle">close</span></div><div class="ps-head">${chip('all', `All ${lines.length}`)}${chip('unknown', `Unknown ${unk}`)}${chip('known', `Known ${lines.length - unk - gen}`)}${STEPS.replay ? '' : `<span class="chip clickable${STEPS.everyCall ? ' on' : ''}" data-act="stepsEvery" title="Every call in order, not each function once">Every call</span>`}<span class="chip clickable${STEPS.general ? ' on' : ''}" data-act="stepsGeneral" title="Code that runs for nearly everything recorded (input, drawing, sound): hidden unless you want it">General code ${gen}</span></div><div class="ps-list" id="ps-list">${
+  const before = el.querySelector('#ps-list'), scrolled = before ? before.scrollTop : 0;
+  el.innerHTML = `<div class="ps-head">${head}<span style="flex:1"></span>${pause}${S.play.both ? `<span class="chip clickable" data-act="stepsGlass" title="How much of the game shows through; drag the panel by this bar">See-through ${Math.round(100 - STEPS.glass * 100)}%</span>` : ''}<span class="clickable muted" data-act="stepsToggle">close</span></div><div class="ps-head">${chip('all', `All ${lines.length}`)}${chip('unknown', `Unknown ${unk}`)}${chip('known', `Known ${lines.length - unk - gen}`)}${STEPS.replay ? '' : `<span class="chip clickable${STEPS.everyCall ? ' on' : ''}" data-act="stepsEvery" title="Every call in order, not each function once">Every call</span>`}<span class="chip clickable${STEPS.general ? ' on' : ''}" data-act="stepsGeneral" title="Code that runs for nearly everything recorded (input, drawing, sound): hidden unless you want it">General code ${gen}</span></div><div class="ps-list" id="ps-list">${
     shown.map(stepsLine).join('') || '<div class="muted" style="padding:10px">Nothing yet. Each function the game runs (the first time, while recording) shows here: known ones in words, unknown ones with a guess from what ran around them. Learn idle first, so what always runs is left out.</div>'
   }</div><div class="ps-foot muted">${STEPS.paused ? '<b class="amber">Paused - click a line to name it or confirm it.</b> ' : 'Click a line to name it. '}${lines.length - unk - gen} known, ${unk} unknown, ${gen} general code ${STEPS.general ? 'shown' : 'hidden'}. Guesses come from what's around each one - check before you trust them.</div>`;
   // (open with nothing polling - the Lab just started, a replay closed: start)
   if (!STEPS.replay && !STEPS.polling) stepsPoll();
-  const list = $('ps-list');
+  const list = el.querySelector('#ps-list');
+  if (!STEPS.follow) list.scrollTop = scrolled;
   if (STEPS.follow && !STEPS.replay) list.scrollTop = list.scrollHeight;
   list.onscroll = () => (STEPS.follow = list.scrollTop + list.clientHeight >= list.scrollHeight - 30);
 }
@@ -289,6 +321,13 @@ Object.assign(ACTIONS, {
     stepsPoll();
     return { open: STEPS.open };
   },
+  // (its window over the two games: 65, 45, 25 or 5% see-through)
+  stepsGlass: () => {
+    const all = [0.35, 0.55, 0.75, 0.95];
+    STEPS.glass = all[(all.indexOf(STEPS.glass) + 1) % all.length];
+    store.set('stepsGlass', STEPS.glass);
+    renderSteps();
+  },
   stepsFilter: (k) => {
     STEPS.filter = k;
     store.set('stepsFilter', k);
@@ -318,16 +357,17 @@ Object.assign(ACTIONS, {
   },
   // A line opened ("<address>"), or closed ("")
   stepsOpen: (address) => {
-    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.ps-edit') && address === STEPS.sel) return;
+    const active = stepsEl.ownerDocument.activeElement;
+    if (active && active.closest && active.closest('.ps-edit') && address === STEPS.sel) return;
     STEPS.sel = STEPS.sel === address ? null : address || null;
     renderSteps();
-    const ed = document.querySelector('.ps-edit input[data-k="name"]');
+    const ed = stepsEl.querySelector('.ps-edit input[data-k="name"]');
     if (ed) ed.focus();
   },
   // Its name and what it does saved ("<address>"; or "<address>|<name>|<summary>|<sure|likely|guess>" for the Lab's tools)
   stepsSave: async (arg) => {
     const [address, n, sum, conf, byGiven, clsGiven] = String(arg).split('|');
-    const box = document.querySelector(`.ps-edit[data-addr="${address}"]`);
+    const box = stepsEl.querySelector(`.ps-edit[data-addr="${address}"]`);
     const get = (k) => (box ? box.querySelector(`[data-k="${k}"]`).value.trim() : '');
     const name = (n || get('name')).replace(/[^\w]/g, '_');
     if (!name) return toast('Give it a name first.', 3000);
