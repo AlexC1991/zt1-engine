@@ -493,7 +493,7 @@ bool Shows::start(int tank,std::string &why) {
     resolved(*s,&actor.benefit);
     s->actors.push_back(std::move(actor));m.showTank=tank;m.showHome=p->second;
     m.stack.clear();m.path.clear();m.pathAt=0;m.stepping=false;m.showDone=false;m.showTrick=false;
-    m.huntAnimal=m.fleeFrom=m.prey=-1;m.tag=false;m.foodItem=-1;
+    m.huntAnimal=m.fleeFrom=m.prey=m.huntStaff=-1;m.tag=false;m.foodItem=-1;
     m.moveAnim=t.anims[0].count("surfswim")?"surfswim":"swim";m.speed=t.slow;
   }
   planStaging(*s);
@@ -755,7 +755,7 @@ void Shows::actorStep(Show &s,Actor &a,float seconds) {
   // zoo.exe 0x5a66c0 (the unit's trick call, class slot 0x210): a trick of kind
   // 3, the treat, is not played where the animal is - ZTAnimal's slot 0x208
   // (0x5a745e) starts task 0x7d, Task7d_GetTrickFood. Its whileGoing
-  // (0x5a25cd): with no target yet, one tile at random of the 3 x 3 round the
+  // (0x5a25cd): with no target yet, one tile at random of the 8 round the
   // inside of the tank's gate (0x4a8a23 -> 0x410349, the tile the specialist
   // stands by, then habitatNeighbourTile 0x49e9c2: the same tank's tiles),
   // routed to ("Going to get trick food"); no tile or no route, the task is
@@ -783,7 +783,7 @@ void Shows::actorStep(Show &s,Actor &a,float seconds) {
       if(trainer && tank)
         for(int dx=-1;dx<=1;++dx)for(int dy=-1;dy<=1;++dy) {
           const int x=static_cast<int>(std::floor(trainer->inX))+dx,y=static_cast<int>(std::floor(trainer->inY))+dy;
-          if(tank->tiles.count({x,y}) && !onWallRing(x,y))round.push_back({x,y});
+          if((dx || dy) && tank->tiles.count({x,y}) && !onWallRing(x,y))round.push_back({x,y});
         }
       if(round.empty()) {
         ZT_STEP("0x5a25cd","Trick food: no tile by the specialist, task over",{"animal",m->id});

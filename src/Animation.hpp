@@ -68,6 +68,8 @@ public:
                       float &bottom);
   // Test the source frame's opaque pixels with the same anchor and mirror as drawing.
   bool hitTestAnchored(float px,float py,float x,float y,CompassDirection direction,int frame=-1);
+  // The same for one pixel of the frame, from its top left corner (a button's art)
+  bool drawnAt(int x,int y,CompassDirection direction);
   // Its frames' time (ms; 0 when the file gives none)
   uint32_t frameTimeMs() const { return this->frame_time_in_ms; }
   // How many frames it plays (its first direction's)
@@ -255,6 +257,13 @@ private:
   bool sourceSize(const std::string &direction, size_t frame, int &w, int &h) const;
   void releaseSources() const;
   void dropSources(const std::string &direction);
+  // ours: which pixels of its frames are drawn, kept by dropSources - a
+  // button's shape once its frames are gone (drawnAt)
+  struct DrawnMask {
+    int w = 0, h = 0;
+    std::vector<bool> drawn;
+  };
+  std::unordered_map<std::string, std::vector<DrawnMask>> drawnMasks;
   std::unordered_map<std::string, std::vector<SDL_Texture *>> textures;
   // addition: the untouched original and shadow-free art have separate caches.
   bool paletteShadows=false,blackIsBody=false;

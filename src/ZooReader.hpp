@@ -89,9 +89,17 @@ public:
     uint32_t strength = 0, life = 0; // (life under 1: broken)
     bool portal = false;             // a tank wall that's a show portal
     int movementMode = 0;            // units: 3 inside a tank
+    bool holdsTiles = false;         // units: +0x211 (62 on): a crate that holds its tiles' quarters
     // A unit's task when saved (UnitBase::load 0x4547cc, its task state
-    // 0x454aaf: +0x14) and the two places that state keeps
-    int32_t task = 0;
+    // 0x454aaf: +0x14), its job (+0x18: a staff member's, unitMakeJob
+    // 0x413a23), its target's id (+0x1c) and the two places that state
+    // keeps. All its work: the tasks' and jobs' own load (0x454e84) and
+    // save (0x410cb0) keep nothing more
+    int32_t task = 0, job = 0;
+    uint32_t taskTarget = 0;
+    uint32_t taskStart = 0, taskLength = 0; // (AI clock ticks: +0x44, +0x48)
+    std::string behaviour; // units: the set it was playing (0x454d93), and its byte
+    uint8_t behaviourByte = 0;
     std::array<int32_t, 3> taskTile{}, taskDest{};
     struct Animal {
       int32_t happiness = 0, hunger = 0, health = 0, energy = 0;

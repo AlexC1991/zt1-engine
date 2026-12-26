@@ -417,6 +417,7 @@ void Fences::clear() {
   keptTanks.reset();
   this->edges.clear();
   this->wallBehind.clear();
+  this->tilesChanged();
   this->exhibitList.clear();
   this->filterList.clear();
   this->upkeepOwed = 0;
@@ -478,10 +479,16 @@ void Fences::load(const ZooReader &reader, WorldMap &map) {
         // "Polar World Tank" stands with post-and-rope on four of its wall
         // pieces; ours kept the rope, the tank never closed and its polar
         // bears walked out "escaped". ours: the rope kept behind it, saved
-        // with it, not drawn)
+        // and drawn with it)
         this->wallBehind[e] = p;
         continue;
       } else if (!was.habitatFence && now.habitatFence) {
+        this->wallBehind[e] = *old;
+      } else if (old->ownerX != p.ownerX || old->ownerY != p.ownerY) {
+        // (two fences back to back, one on each tile's side: both stand -
+        // measured 12-26, the Lab's Play original: a wall laid along a sunk
+        // tank's own, on the ground above it, is drawn there; ours kept the
+        // last and lost the other. Which is the tank's: ownWallFirst)
         this->wallBehind[e] = *old;
       }
     }
@@ -820,7 +827,59 @@ void Fences::place(const Edge &e, int type, int drag, const WorldMap &map) {
   this->edges[e] = p;
 }
 
+std::vector<uint8_t> Fences::fencedSides(int width, int height) const {
+  std::vector<uint8_t> sides(static_cast<size_t>(width) * height, 0);
+  auto mark = [&](int x, int y, int bit) {
+    if (x >= 0 && y >= 0 && x < width && y < height)
+      sides[static_cast<size_t>(y) * width + x] |= static_cast<uint8_t>(1 << bit);
+  };
+  auto each = [&](const std::map<Edge, Piece> &list) {
+    for (const auto &[e, p] : list)
+      if (e.alongX)
+        mark(e.x, e.y, 0), mark(e.x, e.y - 1, 2);
+      else
+        mark(e.x, e.y, 3), mark(e.x - 1, e.y, 1);
+  };
+  each(this->edges);
+  each(this->wallBehind);
+  return sides;
+}
+
+void Fences::ownWallFirst(const Exhibit &ex) {
+  for (auto &[e, behind] : this->wallBehind) {
+    auto it = this->edges.find(e);
+    if (it != this->edges.end() && this->typeList[behind.type].tank && ex.tiles.count({behind.ownerX, behind.ownerY}) &&
+        !ex.tiles.count({it->second.ownerX, it->second.ownerY}) &&
+        (!this->typeList[it->second.type].tank || it->second.tank < 0))
+      std::swap(it->second, behind);
+  }
+}
+
+void Fences::indexTiles() {
+  int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+  for (const Exhibit &ex : this->exhibitList)
+    if (ex.named)
+      for (auto [x, y] : ex.tiles)
+        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+  this->tileX0 = x0, this->tileY0 = y0;
+  this->tileW = x1 >= x0 ? x1 - x0 + 1 : 0, this->tileH = y1 >= y0 ? y1 - y0 + 1 : 0;
+  this->tileExhibit.assign(static_cast<size_t>(this->tileW) * this->tileH, -1);
+  for (const Exhibit &ex : this->exhibitList)
+    if (ex.named)
+      for (auto [x, y] : ex.tiles) {
+        int &at = this->tileExhibit[static_cast<size_t>(y - y0) * this->tileW + (x - x0)];
+        if (at == -1) // (the first in the list, as the search finds)
+          at = ex.id;
+      }
+  this->tileIndexed = true;
+}
+
 int Fences::exhibitAt(int x, int y) const {
+  if (this->tileIndexed) {
+    if (x < this->tileX0 || y < this->tileY0 || x - this->tileX0 >= this->tileW || y - this->tileY0 >= this->tileH)
+      return -1;
+    return this->tileExhibit[static_cast<size_t>(y - this->tileY0) * this->tileW + (x - this->tileX0)];
+  }
   for (const Exhibit &ex : this->exhibitList)
     if (ex.named && ex.tiles.count({x, y}))
       return ex.id;
@@ -1031,6 +1090,13 @@ void Fences::remove(const Edge &e, WorldMap &map, bool wholeTank) {
   auto it = this->edges.find(e);
   if (it == this->edges.end())
     return;
+  // (a fence back to back with one that goes stays, the edge's own now)
+  auto standBehind = [this](const Edge &at) {
+    if (auto b = this->wallBehind.find(at); b != this->wallBehind.end()) {
+      this->edges[at] = b->second;
+      this->wallBehind.erase(b);
+    }
+  };
   // (zoo.exe bulldozeFence 0x5090b5: a tank wall between two different
   // tanks takes the other tank's record of it too, 0x508c23 - ours keeps
   // one piece for both sides, tank and tank2, so it goes once)
@@ -1054,12 +1120,16 @@ void Fences::remove(const Edge &e, WorldMap &map, bool wholeTank) {
       for (const Edge &w : wholeTank ? boundaryOf(*ex) : std::vector<Edge>{}) {
         auto p = this->edges.find(w);
         if (p != this->edges.end() && (p->second.tank == tank || p->second.tank < 0) &&
-            this->typeList[p->second.type].tank)
+            this->typeList[p->second.type].tank) {
           this->edges.erase(p);
+          if (!(w == e))
+            standBehind(w);
+        }
       }
     }
   }
   this->edges.erase(e);
+  standBehind(e);
   (void)map;
 }
 
@@ -1076,6 +1146,7 @@ Fences::Exhibit *Fences::exhibit(int id) {
 std::vector<int> Fences::updateExhibits(WorldMap &map, int day, int month, int year,
                                         bool loading) {
   sharedPortalCache.clear();
+  this->tilesChanged();
   const int W = map.getWidth(), H = map.getHeight();
   std::vector<int> region(static_cast<size_t>(W) * H, -1);
   auto blocked = [&](int x, int y, int nx, int ny) {
@@ -1385,6 +1456,8 @@ int Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   if (!ex)
     return 0;
   ex->name = name;
+  if (!ex->named) // (the shows ask this of every named tank each second)
+    this->tilesChanged();
   ex->named = true;
   // Already has one (a reshaped exhibit keeps its gate)
   for (const Edge &e : boundaryOf(*ex)) {
@@ -1616,6 +1689,7 @@ void Fences::makeTank(Exhibit &ex, WorldMap &map) {
   map.touch();
   SDL_Log("[Fences] tank %d: %zu tiles sunk from %d to %d", ex.id, ex.tiles.size(),
           ex.groundHeight, ex.floorHeight);
+  this->ownWallFirst(ex);
   for (const Edge &e : boundaryOf(ex)) {
     auto it = this->edges.find(e);
     if (it == this->edges.end())
@@ -1724,6 +1798,7 @@ bool Fences::fillExhibit(int id, bool salt) {
   ex->purity = 100;
   if (ex->wallSub <= 0)
     ex->wallSub = kTankHeight;
+  this->ownWallFirst(*ex);
   for (const Edge &e : boundaryOf(*ex)) {
     auto it = this->edges.find(e);
     if (it == this->edges.end() || !this->typeList[it->second.type].tank)
@@ -2553,6 +2628,10 @@ void Fences::tankPieces(const Edge &e, const Piece &p, const Exhibit &ex, const 
     if (p.gate && t.ladder)
       out.push_back({t.ladder, ex.floorHeight + k * 1.0f - drop, false, k == rows - 1, true});
   }
+  // (a front wall's ladder goes on over the rail to the platform - measured:
+  // the original's a unit taller there, 12-26, the Lab side by side)
+  if (front && p.gate && t.ladder)
+    out.push_back({t.ladder, ex.floorHeight + rows * 1.0f - drop, false, true, true});
   // The glass: "\" edges (facing down-left / up-right) and "/" ones
   bool falling = (s1y - s0y) * (s1x - s0x) > 0;
   Animation *glass = this->waterPart("glass" + scumSuffix(ex.purity),
@@ -2960,6 +3039,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
         this->tankPieces(e, p, *ex, view, ts.front, pieces);
         side = tankSide(view, ts);
         for (const TankPiece &tp : pieces) {
+          // (its glass: with the tank's inside, under the water's face)
+          if (tp.glass && !tinted)
+            continue;
           // (one whose art doesn't reach over the ground outside: with the
           // inside only, hidden by the ground in front - but the bulldozer's
           // red one is the whole piece, its glass too)
@@ -3117,7 +3199,6 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
   // tanks spent 10 ms a frame here). The same sprites drawn, in the same order.
   struct Shared {
     std::vector<Sprite> back, water, frontLow;
-    std::vector<Rim> rims;
     // (its waves, made each frame, and the ones that reach into each strip -
     // the strips' screen columns)
     std::vector<Sprite> waves;
@@ -3298,10 +3379,19 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
         // under the ground isn't drawn at all, as the original - drawn here
         // under the ground in front, its top showed through a glass wall as
         // a band of concrete)
-        if (ts.front)
+        // (but its glass: over the ripples and what swims there, under the
+        // water's face - measured, 12-26: the ripples greyed by it in the
+        // original, the face, the posts and the rail not)
+        if (ts.front && (!tp.glass || tp.height + 1.75f <= ts.outside))
           continue;
         float rx, ry, rd;
         view.worldToScreenF(mx, my, tp.height, rx, ry, rd);
+        if (ts.front) {
+          float cx, cy, cd;
+          view.worldToScreenF(ts.ix + 0.5f, ts.iy + 0.5f, tp.height, cx, cy, cd);
+          frontLow.push_back({cd + 0.2f, rx, ry, tp.art, CompassDirection::N, SDL_Color{255, 255, 255, kGlassAlpha}, true});
+          continue;
+        }
         // (the wall from the floor up; then the water's tint over all of it,
           // then the ladder's rungs - in among the wall's pieces, the ones above
           // cut them into bands, moving as the water rose)
@@ -3312,7 +3402,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
                              : Sprite{order, rx, ry, tp.art, tp.ladder ? ladderSide(view, ts) : side,
                                       SDL_Color{255, 255, 80, 255},
                                       tp.ladder && this->hoverPlatform == ex.id};
-        (ts.front ? frontLow : back).push_back(sp);
+        back.push_back(sp);
       }
     }
     if (backDepth > 1e29f)
@@ -3365,16 +3455,19 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           if (!face)
             continue;
           Edge e = o[0] ? Edge{false, x + (o[0] > 0 ? 1 : 0), y} : Edge{true, x, y + (o[1] > 0 ? 1 : 0)};
-          (void)e;
           // A unit a piece, anchored at its foot, from the water's height
           // down (stacked from the floor up, the top one overlapped the one
           // under it, see-through twice: a dark band; two units apart they
           // left gaps of sand); what the ground hides is drawn over again
           float mx = x + 0.5f + o[0] * 0.5f, my = y + 0.5f + o[1] * 0.5f;
-          for (float h = level - 1.0f; h > ex.floorHeight - 1.0f + 0.01f; h -= 1.0f) {
+          // (over the front wall's glass, with it: frontLow. A piece wholly
+          // under the ground outside is hidden by it)
+          TankSide fs;
+          const float ground = tankSide(ex, e, map, view, fs) ? static_cast<float>(fs.outside) : -1e9f;
+          for (float h = level - 1.0f; h > ex.floorHeight - 1.0f + 0.01f && h + 1.75f > ground; h -= 1.0f) {
             float sx, sy, dep;
             view.worldToScreenF(mx, my, h, sx, sy, dep);
-            water.push_back({cd + 0.25f, sx, sy, face, CompassDirection::N, see, true});
+            frontLow.push_back({cd + 0.25f, sx, sy, face, CompassDirection::N, see, true});
           }
         }
         if (Animation *surface = variant(tops, x, y)) {
@@ -3697,10 +3790,6 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     Drawable inside{backDepth - 0.01f, 0, 0, nullptr, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false};
     std::stable_sort(frontLow.begin(), frontLow.end(),
                      [](const Sprite &p, const Sprite &q) { return p.depth < q.depth; });
-    // (the waterline is the ripples' art, with the water; here only the
-    // thin line where the front glass meets the ground)
-    const bool wet = ex.water > 0 && level > ex.floorHeight + 0.01f;
-    const WorldRenderer *vp = &view;
     // In vertical strips across the screen, each sorted at the tank's back
     // wall in that column (as one piece at its back corner, a tank beside
     // it came wrongly in front of or behind its walls); each strip draws
@@ -3780,7 +3869,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       }
     };
     struct Picks {
-      std::vector<uint32_t> back, water, frontLow, rims;
+      std::vector<uint32_t> back, water, frontLow;
     };
     // (a strip's picks and the ground it covers, held once: the strip is
     // copied, a kept tank's every frame)
@@ -3792,7 +3881,6 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     shared->back = std::move(back);
     shared->water = std::move(water);
     shared->frontLow = std::move(frontLow);
-    shared->rims = std::move(rims);
     auto spans = [&](const std::vector<Sprite> &all) {
       std::vector<std::pair<float, float>> lr;
       lr.reserve(all.size());
@@ -3804,19 +3892,6 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       return lr;
     };
     const auto backSpan = spans(shared->back), waterSpan = spans(shared->water), frontSpan = spans(shared->frontLow);
-    // (the front rims' outline too: a strip draws the ones that reach into it)
-    std::vector<std::pair<float, float>> rimSpan;
-    for (const Rim &m : shared->rims) {
-      float x0 = 1e30f, x1 = -1e30f;
-      if (m.front) {
-        float y, d;
-        view.worldToScreenF(m.ax, m.ay, static_cast<float>(m.outsideA), x0, y, d);
-        view.worldToScreenF(m.bx, m.by, static_cast<float>(m.outsideB), x1, y, d);
-        if (x0 > x1)
-          std::swap(x0, x1);
-      }
-      rimSpan.push_back({x0, x1});
-    }
     auto within = [&](const std::vector<std::pair<float, float>> &span, const Strip &st) {
       std::vector<uint32_t> some;
       for (size_t i = 0; i < span.size(); i++)
@@ -3880,10 +3955,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     makeWaves(*shared);
     const float halfTile = view.getTileWidth() * 0.5f;
     const size_t firstPart = out.size();
-    const auto rimTops = std::make_shared<const std::vector<GroundTop>>(tops); // (the strips' rim lines cut at them)
     for (const Strip &st : strips) {
       const int si = static_cast<int>(&st - strips.data());
-      Picks picks{within(backSpan, st), within(waterSpan, st), within(frontSpan, st), within(rimSpan, st)};
+      Picks picks{within(backSpan, st), within(waterSpan, st), within(frontSpan, st)};
       std::vector<std::pair<int, int>> cover1; // (sorted, as redrawGround takes them)
       for (const auto &[sx, tile] : coverAt)
         if (sx + halfTile > st.x0 && sx - halfTile < st.x1)
@@ -3897,7 +3971,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       part.clipX1 = st.x1;
       part.clipY1 = st.y1;
       auto held = std::make_shared<const StripParts>(StripParts{std::move(picks), std::move(cover1)});
-      part.custom = [this, shared, held, si, wet, level, vp, paintInterior, gpu, whole, rimTops, topOver](SDL_Renderer *r) {
+      part.custom = [this, shared, held, si, paintInterior, gpu, whole](SDL_Renderer *r) {
       const Picks &picks = held->picks;
       const std::vector<std::pair<int, int>> &cover = held->cover;
       // The tank's walls and water are pieces laid edge to edge (a height
@@ -3909,33 +3983,10 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       // the layer enlarged as one picture (Fences::layered); what swims in
       // the tank is drawn between them, at the zoom, as it was
       if(!*gpu || !(*gpu)->draw(r,*whole))paintInterior(r,*shared,&picks,si);
-      (void)wet;
-      (void)level;
       if (this->redrawGround)
         this->redrawGround(r, cover);
-      SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-      SDL_SetRenderDrawColor(r, 176, 96, 40, 230);
-      for (uint32_t i : picks.rims) {
-        const Rim &m = shared->rims[i];
-        if (!m.front)
-          continue;
-        float x0, y0, x1, y1, d;
-        vp->worldToScreenF(m.ax, m.ay, static_cast<float>(m.outsideA), x0, y0, d);
-        vp->worldToScreenF(m.bx, m.by, static_cast<float>(m.outsideB), x1, y1, d);
-        if (rimTops->empty()) {
-          SDL_RenderLine(r, x0, y0, x1, y1);
-          continue;
-        }
-        // (where higher ground in front stands over it, not: frontTops - the
-        // line is the glass's foot, hidden with it)
-        const int pieces = std::max(1, static_cast<int>(std::fabs(x1 - x0) / 2.0f));
-        for (int k = 0; k < pieces; k++) {
-          const float a = static_cast<float>(k) / pieces, b = static_cast<float>(k + 1) / pieces;
-          const float mx = x0 + (x1 - x0) * (a + b) * 0.5f, my = y0 + (y1 - y0) * (a + b) * 0.5f;
-          if (my <= topOver(rimTops.get(), mx))
-            SDL_RenderLine(r, x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b);
-        }
-      }
+      // (the line along the glass's foot is the ground's own: its tile's back
+      // edge at a drop, WorldRenderer)
       };
       out.push_back(std::move(part));
     }
@@ -3957,6 +4008,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     it = seen.count(it->first) ? std::next(it) : kept.erase(it);
 
   for (const auto &kv : this->edges)
+    add(kv.first, kv.second, kv.second.type, false, SDL_Color{255, 255, 255, 255});
+  // (and the ones back to back with them: the original draws every piece)
+  for (const auto &kv : this->wallBehind)
     add(kv.first, kv.second, kv.second.type, false, SDL_Color{255, 255, 255, 255});
   // Filters: running, decayed, or stopped; their hose toward the tank (the
   // art is named a quarter turn round, as the tank gate's)

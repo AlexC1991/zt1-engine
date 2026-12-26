@@ -1768,6 +1768,70 @@ void Guests::goEat(Guest &g) {
     play(g, "stand", static_cast<float>(Original::updateMs) / 1000.0f);
 }
 
+// Walking somewhere when the original saved the zoo: on to there. Its task
+// state (0x454aaf) comes back with its task and the tile it's walking to but
+// no route; it's there only once that tile is its own (0x436207), so it
+// walks on - task 1 a walk about's, task 0x65 to watch an exhibit (whileGoing
+// 0x43aab4 routes it when it has no route). ours: the exhibit is the first
+// with a viewing area on that tile
+bool Guests::resumeWalk(Guest &g) {
+  const int task = g.savedTask, tx = g.savedX, ty = g.savedY;
+  g.savedTask = 0;
+  if (g.leaving || g.sawPredator || g.state != State::Walking || g.building >= 0 || !this->fences || tx < 0 || ty < 0)
+    return false;
+  // Watching an exhibit (task 0x70): its timer comes back (+0x44, +0x48), so
+  // it watches till that's up (checkArrived 0x42321a, 0x42323d). Its way and
+  // its start (+0x328, +0x298) aren't saved (ZTGuest::load 0x455fa2), and
+  // with no way it has no viewing area (0x4232f4): no donation. ours: its
+  // exhibit is one seen from its tile, no time added to that one's viewing
+  if (task == 0x70) {
+    int at = -1;
+    if (this->areaInSlot && findViewArea(g)) {
+      ViewArea a;
+      if (viewArea(g, a))
+        at = a.exhibit;
+    }
+    g.viewWay = -1;
+    if (at < 0 || !this->fences->exhibit(at))
+      return false;
+    g.target = at;
+    g.viewStart = g.viewEnd = this->clock + tx;
+    playGawk(g);
+    ZT_STEP("0x454aaf", "Loaded watching an exhibit: on till its time's up", {"seconds left", tx});
+    return true;
+  }
+  const float speed = this->typeList[g.type].speed;
+  if (task == 1) {
+    g.walkingAbout = true;
+    const bool on = walkTo(g, tx, ty, speed);
+    g.walkingAbout = false;
+    ZT_STEP("0x454aaf", "Loaded on a walk about: on to its tile", {"x", tx}, {"y", ty}, {"route", on ? "yes" : "no"});
+    return on;
+  }
+  if (task != 0x65)
+    return false;
+  for (const Fences::Exhibit &ex : this->fences->exhibits()) {
+    if (!ex.named || (ex.tank && ex.show))
+      continue;
+    bool sees = false;
+    if (this->viewAreas) {
+      for (const ViewArea &a : this->viewAreas(ex.id))
+        sees = sees || std::find(a.viewing.begin(), a.viewing.end(), std::make_pair(tx, ty)) != a.viewing.end();
+    } else {
+      const auto tiles = viewingTiles(ex.id);
+      sees = std::find(tiles.begin(), tiles.end(), std::make_pair(tx, ty)) != tiles.end();
+    }
+    if (!sees)
+      continue;
+    if (!walkTo(g, tx, ty, speed))
+      return false;
+    g.target = ex.id;
+    ZT_STEP("0x454aaf", "Loaded on its way to an exhibit: on to it", {"exhibit", ex.name}, {"x", tx}, {"y", ty});
+    return true;
+  }
+  return false;
+}
+
 // zoo.exe 0x43d948 (unitWalkAbout), for a guest: a tile on a ring round the
 // tile it stands on, half widths rand % mRandomXGuest + 1 + BaseX across
 // and rand % mRandomYGuest + 1 + BaseY down (2..10, OriginalConstants), one
@@ -1816,7 +1880,7 @@ bool Guests::walkAbout(Guest &g) {
   // 0x42909f), routed to unless it's its own tile; only none routed, the
   // ring below. In a habitat (slot 0x24c, ZTUnit::habitat 0x410642, its
   // +0x2c clear): habitatFromHere 0x49ebce - the tile past its gate
-  // (0x411285), then one of the 3 x 3 round it (it too) at random on that
+  // (0x411285), then one of the 8 round it at random (itself only with none: 0x49e9b5) on that
   // side of the fence that its step cost (slot 0x164) doesn't refuse
   // (habitatNeighbourTile 0x49e9c2); no gate, no pick. On zoo ground, a path
   // tile on a ring round it (ZTUnit's 0x428cc9: its own roll of the half
@@ -1830,10 +1894,12 @@ bool Guests::walkAbout(Guest &g) {
       for (int dx = -1; dx <= 1; dx++)
         for (int dy = -1; dy <= 1; dy++) {
           const int x = ox + dx, y = oy + dy;
-          if (x >= 0 && y >= 0 && x < W && y < H && this->fences->exhibitAt(x, y) == side &&
+          if ((dx || dy) && x >= 0 && y >= 0 && x < W && y < H && this->fences->exhibitAt(x, y) == side &&
               (walkable(x, y) || fleeGround(x, y)))
             round.push_back({x, y});
         }
+      if (round.empty())
+        round.push_back({ox, oy});
       ZT_STEP("0x49ebce", "Walk about from inside a habitat: a tile by its gate, outside", {"gate x", ox},
               {"gate y", oy}, {"tiles", static_cast<int>(round.size())});
       if (!round.empty()) {
@@ -2734,10 +2800,12 @@ bool Guests::joinTour(int guest, int guide, int exhibit, int tx, int ty) {
     // +0x339), fleeing (0x75) or having seen a predator (+0x24c), sick (0x79)
     // or smell-sick (+0x336) - nor at any need's threshold (0x58d5eb:
     // c<Need>Threshold or more). Watching an exhibit isn't busy: a group
-    // just talked to can follow on. ours: not on another tour, mauled or
-    // in a show either)
+    // just talked to can follow on. On a tour already, +0x337, only this same
+    // guide's, 0x58daa4: sent on to a fresh tile by it, to hear it again,
+    // +0x338 0 - measured: the Lab's Play original 12-23, 43 re-sent in 48 s.
+    // ours: not mauled or in a show either)
     const Type &t = this->typeList[g.type];
-    if (g.guide >= 0 || g.leaving || g.building >= 0 || g.hidden || g.showTank >= 0 || g.smelled || g.puking ||
+    if ((g.guide >= 0 && g.guide != guide) || g.leaving || g.building >= 0 || g.hidden || g.showTank >= 0 || g.smelled || g.puking ||
         g.sawPredator || g.state == State::Fleeing || g.state == State::Caught || g.state == State::Leaving ||
         g.state == State::Water)
       return false;
@@ -3319,20 +3387,46 @@ void Guests::takeAway(int guest) {
     }
 }
 
+// zoo.exe guideReleaseFollowers 0x58b362, called with 100: each guest whose
+// +0x2e4 is the guide has its goal cleared (slot 0x174: 0x422763, its route
+// with it) and +0x337 set to 0 - it stops there and picks afresh
 void Guests::releaseTour(int guide) {
   for (Guest &g : this->list)
     if (g.guide == guide) {
       g.guide = -1;
       g.tourHeard = false;
+      if (g.state == State::Walking || g.state == State::Gawking) {
+        g.state = State::Walking;
+        g.path.clear();
+        g.pathAt = 0;
+        g.target = -1;
+        play(g, "stand", 0.0f);
+      }
     }
 }
 
 void Guests::tourTalk(int guide, int bonus) {
   for (Guest &g : this->list)
-    if (g.guide == guide && !g.tourHeard && g.state == State::Gawking) {
-      g.dHappy += static_cast<float>(bonus);
-      g.tourHeard = true;
+    if (g.guide == guide && !g.tourHeard && g.state == State::Gawking)
+      hearGuide(g, bonus);
+}
+
+// A follower there while its guide talks (zoo.exe
+// Task76_GuestFollowGuide::atTarget 0x58d0cf: not yet heard (+0x338), its
+// guide (+0x2e4) on task 0x77 - speaking - and its +0x1a8 clear: it faces the
+// guide, its viewing area's guide bonus (0x58a8dc -> 0x426236, +0x58) onto its
+// pending adult and child happiness, heard)
+void Guests::hearGuide(Guest &g, int bonus) {
+  float x, y;
+  if (this->guideAt && this->guideAt(g.guide, x, y)) {
+    const float d = std::hypot(x - g.x, y - g.y);
+    if (d > 0.01f) {
+      g.fx = (x - g.x) / d;
+      g.fy = (y - g.y) / d;
     }
+  }
+  g.dHappy += static_cast<float>(bonus);
+  g.tourHeard = true;
 }
 
 // A guest's walk (task 1), as the default task's tick runs it (zoo.exe
@@ -3620,6 +3714,41 @@ void Guests::decide(Guest &g) {
   wander(g);
 }
 
+// guestFenceSideToTest 0x425ebe, before it looks at any side: a spot is
+// passed over unless the tile's quarter it's on is empty (+4..+0x10) - but it
+// takes the quarter from the place's remainder by 32 (of 64) where it means
+// the half, 4 x (y % 32 + 2 x (x % 32)) on from +4, and so reads another of
+// the tile's fields, or one of the next two tiles' (0x8c each). Which are 0:
+// read from a copy of the original's memory, 5,625 tiles; measured:
+// 2026-12-22, 39 and 42% of the spots by a fence pass (two zoos)
+static bool fenceTestSpot(int px, int py, int tx, int ty, const WorldMap &map, const Fences &fences,
+                          const std::function<bool(int, int, int)> &quarterEmpty) {
+  const int at = 1 + py % 32 + 2 * (px % 32), field = at % 35;
+  int x = tx + at / 35, y = ty;
+  if (x >= map.getWidth())
+    x -= map.getWidth(), ++y; // (the next tile in memory: the next row's first)
+  const MapTile *t = map.getTile(x, y);
+  if (!t)
+    return true; // ours: past the last tile
+  if (field >= 1 && field <= 4) // (+4..+0x10: its quarters, x's half x 2 + y's)
+    return quarterEmpty(x, y, field - 1);
+  if (field >= 5 && field <= 8) { // (+0x14..+0x20: its own fence N, E, S, W)
+    const int side = field - 5;
+    const Fences::Edge e = side == 0 ? Fences::Edge{true, x, y} : side == 1 ? Fences::Edge{false, x + 1, y}
+                         : side == 2 ? Fences::Edge{true, x, y + 1} : Fences::Edge{false, x, y};
+    const auto p = fences.pieces().find(e);
+    return p == fences.pieces().end() || p->second.ownerX != x || p->second.ownerY != y;
+  }
+  switch (field) {
+  case 13: return x == 0;              // (+0x34, +0x38: its place on the map)
+  case 14: return y == 0;
+  case 15: return t->height == 0; // (+0x3c)
+  case 18: case 19: case 20: case 21: case 22: case 27: case 31: // (+0x48..+0x58, +0x6c, +0x7c)
+    return true;
+  default: return false; // (its lists, screen places and flags: never 0)
+  }
+}
+
 // Testing an electric fence while watching (zoo.exe 0x425af4, 0x425e30): after
 // a play of its bGawk, a cTestFenceChance in 100 (guests.ai: 20) to touch a
 // live electric fence on a side of its tile - those with the fencezap
@@ -3642,6 +3771,20 @@ bool Guests::testFence(Guest &g) {
   // over when the guest is in the other half), the first that has a live
   // electric fence (0x42ec8b, 0x4a44a0)
   const float inX = g.x - static_cast<float>(tx), inY = g.y - static_cast<float>(ty);
+  if (this->map && !fenceTestSpot(static_cast<int>(inX * 64), static_cast<int>(inY * 64), tx, ty, *this->map, *this->fences,
+                                  [&](int x, int y, int q) {
+        if (this->index && (this->index->quarterMask(x, y) >> ((q >> 1) + (q & 1) * 2) & 1))
+          return false;
+        if (this->items)
+          for (const ZooItems::Item &i : this->items->items())
+            if (static_cast<int>(std::floor(i.x * 2)) == 2 * x + (q >> 1) &&
+                static_cast<int>(std::floor(i.y * 2)) == 2 * y + (q & 1))
+              return false;
+        return true;
+      })) {
+    ZT_STEP("0x425ebe", "Not a spot to test a fence from", {"x", inX}, {"y", inY});
+    return false;
+  }
   for (const auto &d : dirs) {
     const bool inHalf = d[1] < 0 ? inY <= 0.5f : d[0] > 0 ? inX > 0.5f : d[1] > 0 ? inY > 0.5f : inX <= 0.5f;
     if (!inHalf)
@@ -3731,10 +3874,7 @@ bool Guests::viewBegin(Guest &g) {
     g.target = -1;
     return false;
   }
-  // (on a tour, Task76_GuestFollowGuide: no visited list looked at or
-  // added to)
-  const bool tour = g.guide >= 0;
-  if (!tour && visitedExhibit(g, g.target)) {
+  if (visitedExhibit(g, g.target)) {
     ZT_STEP("0x42e527", "Been to this exhibit: its visited list emptied, its visit count 0", {"exhibit", g.target});
     g.visits.clear();
     g.visitCount = 0;
@@ -3760,25 +3900,14 @@ bool Guests::viewBegin(Guest &g) {
   g.viewStart = this->clock;
   g.viewEnd = this->clock + secs;
   // (0x42e655: a random tile of the habitat, 0x44149f, onto its visited list)
-  if (!tour)
-    if (const Fences::Exhibit *ex = this->fences->exhibit(g.target); ex && !ex->tiles.empty()) {
-      auto it = ex->tiles.begin();
-      std::advance(it, std::uniform_int_distribution<size_t>(0, ex->tiles.size() - 1)(this->rng));
-      recordVisit(g, it->first, it->second);
-    }
+  if (const Fences::Exhibit *ex = this->fences->exhibit(g.target); ex && !ex->tiles.empty()) {
+    auto it = ex->tiles.begin();
+    std::advance(it, std::uniform_int_distribution<size_t>(0, ex->tiles.size() - 1)(this->rng));
+    recordVisit(g, it->first, it->second);
+  }
   ZT_STEP("0x42e527", "Viewing animals (its area, the gawk time, the kinds it sees)", {"exhibit", g.target},
           {"way", g.viewWay}, {"seconds", secs}, {"kinds seen", k}, {"recent kinds", static_cast<int>(recent.size())});
   playGawk(g);
-  // A follower there while its guide talks: cheered by the guide's bonus
-  // (Task76_GuestFollowGuide::atTarget 0x58d0cf: not yet heard (+0x338),
-  // its guide (+0x2e4) on task 0x77 - speaking - and its +0x1a8 clear: it
-  // faces the guide, its viewing area's guide bonus (0x58a8dc -> 0x426236,
-  // +0x58) onto its pending adult and child happiness, heard. whileGoing
-  // 0x58ce6c: no route, the task over)
-  if (g.guide >= 0 && !g.tourHeard && this->guideSpeaking && this->guideSpeaking(g.guide)) {
-    g.dHappy += static_cast<float>(this->guideBonusOf ? this->guideBonusOf(g.guide) : 30);
-    g.tourHeard = true;
-  }
   return true;
 }
 
@@ -5048,6 +5177,27 @@ void Guests::update(float seconds, int zooRating, double admission) {
     }
     if (g.showTank >= 0)
       continue; // Show routes, seating and exit behavior retain the guest.
+    // Wants to leave: off to the gate now, whatever it's doing (chooseTask,
+    // each update: guestWantsToLeaveNow 0x43a7e9 -> task 0x71 over the task it
+    // has, 0x4a6a37) - not a scared one, one at a building's door or inside
+    // (tasks 0x68-0x6a), running or on the water. measured: the Lab's Play
+    // original 12-23, 18 told to leave (+0x339) while walking about, off to an
+    // exhibit or a building, viewing or on a tour: all in task 0x71 the next
+    // update, where they stood
+    if (g.leaving && !g.sawPredator && !g.hidden && !g.goingIn && g.ride == 0 &&
+        (g.state == State::Walking || g.state == State::Gawking)) {
+      g.building = -1;
+      g.slot = -1;
+      g.need.clear();
+      g.want.clear();
+      g.wantAt = -1;
+      g.target = -1;
+      g.gawkObject = -1;
+      g.viewEnd = 0;
+      g.puking = false;
+      decide(g);
+      continue;
+    }
     // Running from a predator (Task75's checkArrived 0x4a5471): none near any
     // more (chaseOver 0x4a5508), it stops there and then and, not on a ride,
     // makes for the gate (+0x339, 0x4a629c); one near still, a new way as its
@@ -5131,6 +5281,15 @@ void Guests::update(float seconds, int zooRating, double admission) {
           gawkScenery(g);
           if (!g.want.empty())
             goToWant(g);
+        } else if (g.state == State::Walking && g.guide >= 0 && g.target >= 0) {
+          // (at its spot on a tour - Task76_GuestFollowGuide: it stands there,
+          // no viewing of its own - no gawk set, no kinds seen, no donation -
+          // until its guide sends it on or lets it go. measured: the Lab's
+          // Play original 12-23, 9 there, no set playing on any, +0x278 as it
+          // was)
+          g.state = State::Gawking;
+          g.viewEnd = 0;
+          play(g, "stand", 0.0f);
         } else if (g.state == State::Walking && g.target >= 0 && !g.want.empty()) {
           // (its goal set on the way: the watch over as it starts, its goal
           // cleared and its needs looked at next. measured: the Lab's Play
@@ -5193,6 +5352,12 @@ void Guests::update(float seconds, int zooRating, double admission) {
       }
       continue;
     }
+    // On a tour, at its spot: it waits for the talk (0x58d0cf)
+    if (g.state == State::Gawking && g.guide >= 0) {
+      if (!g.tourHeard && this->guideSpeaking && this->guideSpeaking(g.guide))
+        hearGuide(g, this->guideBonusOf ? this->guideBonusOf(g.guide) : 30);
+      continue;
+    }
     if (g.animTime < g.playFor)
       continue;
     // On the water: its ride's next leg, back, out or under (Task82, Task83,
@@ -5229,6 +5394,8 @@ void Guests::update(float seconds, int zooRating, double admission) {
         continue;
       }
     }
+    if (g.savedTask && resumeWalk(g))
+      continue;
     decide(g);
   }
   // Gone out of the gate

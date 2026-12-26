@@ -8,6 +8,7 @@
 #include "RenameCheats.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <cctype>
 #include <cmath>
 #include <queue>
@@ -51,6 +52,9 @@ constexpr int kWaitingAtBase = 10316;
 constexpr int kPlacingFood = 10300, kRaking = 10302, kGoingTo = 10303,
               kExiting = 10306, kCleaningTank = 10327;
 constexpr int kGoingToSweep = 10500, kSweeping = 10501;
+// The helicopter's updates from one task's end to the next one's flight
+// (measured: 0.2 to 0.5 s, the Lab's Play original 12-23)
+constexpr int kHeliNextTaskUpdates = 5;
 constexpr float kMurkyPurity = 60.0f; // tanks.cfg murkyWaterPurity: cleaned below it
 
 // ours: an .ani path without its extension
@@ -1341,9 +1345,10 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
   // path.
   // - Standing in a habitat (habitatAt, slot 0x248, its +0x2c clear):
   //   habitatFromHere 0x49ebce - the tile past its gate (0x411285), then
-  //   habitatNeighbourTile 0x49e9c2: one of the 3 x 3 tiles round it (it
-  //   too) at random, on the same side of the fence (the habitat grid's) and
-  //   one the unit's step cost (slot 0x164) doesn't refuse. No gate: no pick.
+  //   habitatNeighbourTile 0x49e9c2: one of the 8 tiles round it at random
+  //   (itself only with none of them: 0x49e9b5, 0x49ebc8), on the same side
+  //   of the fence (the habitat grid's) and one the unit's step cost (slot
+  //   0x164) doesn't refuse. No gate: no pick.
   // - On zoo ground: slot 0x328's habitat (walkAboutExhibit) and the tile
   //   past its gate (0x411285); none, no gate, or its own tile: a path tile
   //   on a ring round it (ZTUnit's 0x428cc9: its own roll of the half
@@ -1368,14 +1373,14 @@ bool Staff::walkAbout(Member &m, const WorldMap &map, const Fences &fences) {
         for (int dx = -1; dx <= 1; dx++)
           for (int dy = -1; dy <= 1; dy++) {
             const int x = ox + dx, y = oy + dy;
-            if (x >= 0 && y >= 0 && x < W && y < H && fences.exhibitAt(x, y) == side &&
+            if ((dx || dy) && x >= 0 && y >= 0 && x < W && y < H && fences.exhibitAt(x, y) == side &&
                 walkable(x, y, map, fences, m.access))
               round.push_back({x, y});
           }
-        if (!round.empty()) {
-          std::tie(gx, gy) = round[static_cast<size_t>(rnd(static_cast<int>(round.size())))];
-          picked = true;
-        }
+        if (round.empty())
+          round.push_back({ox, oy});
+        std::tie(gx, gy) = round[static_cast<size_t>(rnd(static_cast<int>(round.size())))];
+        picked = true;
         if (this->logRoutes)
           SDL_Log("[Path] %s: a stroll from %d,%d inside %s: past its gate %d,%d (exhibit %d, walkable %d, fit %d, thing %d), %zu tiles",
                   m.name.c_str(), sx, sy, in->name.c_str(), ox, oy, side, walkable(ox, oy, map, fences, m.access) ? 1 : 0,
@@ -1847,10 +1852,19 @@ bool Staff::findWork(Member &m, const WorldMap &map, Fences &fences) {
     entries.push_back({w.flagged, w.job, w.edge, item, w.x, w.y, dist, h, w.id});
   }
   // Flagged first (the list's front), then nearest
-  std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+  // (loaded at a job: its job and the job's place come back with its task
+  // state, 0x454aaf, and task 0x78 looks for none with one, 0x439cd0)
+  auto saved = [&](const Entry &e) { return e.ex == m.savedWorkX && e.ey == m.savedWorkY; };
+  std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
+    if (saved(a) != saved(b)) return saved(a);
     if (a.flagged != b.flagged) return a.flagged;
     return a.dist < b.dist;
   });
+  if (!entries.empty() && m.savedWorkX >= 0) {
+    if (saved(entries.front()))
+      ZT_STEP("0x454aaf", "Loaded at a job: on with it", {"x", m.savedWorkX}, {"y", m.savedWorkY});
+    m.savedWorkX = m.savedWorkY = -1;
+  }
   ZT_STEP("0x439cd0", "Maintenance: the work list, urgent first, then the nearest (squared tiles)",
           {"jobs", static_cast<int>(entries.size())},
           {"nearest", entries.empty() ? "none" : kJobNames[std::clamp(static_cast<int>(entries.front().job), 0, 9)]},
@@ -2285,7 +2299,7 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
     // the one in. No way to it, and Task65 (0x423f57 -> 0x58c060) says so
     // and ends the look - the next exhibit waits for the next one
     bool blocked = false;
-    std::vector<std::pair<int, int>> inside; // (0x4a8a23: the 3 x 3 round the tile in its gate)
+    std::vector<std::pair<int, int>> inside; // (0x4a8a23: round the tile in its gate)
     for (const auto &kv : fences.pieces()) {
       if (!kv.second.gate || fences.exhibitOf(kv.first) != ex)
         continue;
@@ -2312,8 +2326,10 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
         m.dutyArg.clear();
         for (int dx = -1; dx <= 1; dx++)
           for (int dy = -1; dy <= 1; dy++)
-            if (fences.exhibitAt(ix + dx, iy + dy) == ex)
+            if ((dx || dy) && fences.exhibitAt(ix + dx, iy + dy) == ex && walkable(ix + dx, iy + dy, map, fences, ex))
               inside.push_back({ix + dx, iy + dy});
+        if (inside.empty())
+          inside.push_back({ix, iy});
         continue;
       }
       m.job = Job::Visit;
@@ -2839,14 +2855,37 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     m.dutyArg = ex->name;
     if (this->animals)
       this->animals->keeperArrives(m.visit);
+    {
+      // Task 0x65's tile (0x4a8a23, habitatNeighbourTile 0x49e9c2): one of the 8 round the tile in the
+      // gate at random, in the habitat, that its step cost doesn't refuse; none, the gate's own. measured:
+      // 2026-12-23, the original's code run on a copy of the game's memory, 4 pens, never the gate's own
+      const int ix = static_cast<int>(std::floor(m.inX)), iy = static_cast<int>(std::floor(m.inY));
+      std::vector<std::pair<int, int>> round;
+      for (int dx = -1; dx <= 1; dx++)
+        for (int dy = -1; dy <= 1; dy++)
+          if ((dx || dy) && fences.exhibitAt(ix + dx, iy + dy) == m.visit && walkable(ix + dx, iy + dy, map, fences, m.visit))
+            round.push_back({ix + dx, iy + dy});
+      if (!round.empty()) {
+        const auto [x, y] = round[std::uniform_int_distribution<size_t>(0, round.size() - 1)(this->rng)];
+        if (findPath(m, x, y, map, fences, x + 0.5f, y + 0.5f))
+          return;
+      }
+    }
     if (!findPath(m, static_cast<int>(m.inX), static_cast<int>(m.inY), map, fences, m.inX, m.inY))
       done();
     return;
   case 1: // just inside: food, if it's low - to a free tile within 3 of
-    // it, at random (zoo.exe 0x4e7a7d, its search 0x48ac91 over the free tiles
-    // of 0x4e7dde, the random one 0x4e7364: nothing on it, not the gate's own
-    // tile, not one on its list of tiles it found no way to, +0x27c), else
-    // the nearest free one. Job1_GoDropFood (0x4993b9) takes that one spot:
+    // it, at random (zoo.exe 0x4e7a7d): nothing on it, no staff on it (tile
+    // +0x85 & 4), not the gate's own tile, not one on its list of tiles it
+    // found no way to (+0x27c), and one the animal it's for has a way to
+    // (0x4e7dde. ours: that search isn't given up after 100 tiles); with
+    // none, the nearest free one an animal there has a way to, its own tile
+    // and the listed ones too (0x48ac91); else any free one (0x4e73aa, a
+    // tank's always). The keeper stops a tile short of it - the route's last
+    // tile is taken off (0x42bb16) - and the food goes down on it. measured:
+    // 2026-12-23, that code run on a copy of the game's memory, 200 picks
+    // even over the tiles; live, 12 feedings, the food on the next tile.
+    // Job1_GoDropFood (0x4993b9) takes that one spot:
     // no way to it, and the tile goes on the list ("Couldn't reach place to
     // put food") and the food job ends; once the list holds 20 tiles it's
     // emptied, the animal goes on its +0x270 list and the keeper says it
@@ -2857,10 +2896,20 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
       int kx = static_cast<int>(std::floor(m.x)), ky = static_cast<int>(std::floor(m.y));
       int gx = static_cast<int>(std::floor(m.inX)), gy = static_cast<int>(std::floor(m.inY));
       std::vector<std::pair<int, int>> near, all;
+      // (the animal being fed; ours: the first there with none told)
+      int eats = m.feedAnimal;
+      if (this->animals && !this->animals->member(eats))
+        for (const Animals::Member &a : this->animals->members())
+          if (a.exhibit == m.visit && !a.boxed) {
+            eats = a.id;
+            break;
+          }
+      auto animalGetsTo = [&](int x, int y) {
+        std::vector<std::pair<int, int>> way;
+        return !this->animals || !this->animals->member(eats) || this->animals->testRoute(eats, x, y, map, fences, way);
+      };
       for (auto [x, y] : ex->tiles) {
-        if ((x == gx && y == gy) || !walkable(x, y, map, fences, m.visit))
-          continue;
-        if (std::find(m.invalid.begin(), m.invalid.end(), std::make_pair(x, y)) != m.invalid.end())
+        if (!walkable(x, y, map, fences, m.visit))
           continue;
         bool taken = false;
         for (int id : this->items->ofKind(ZooItems::Kind::Food, m.visit))
@@ -2872,23 +2921,44 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
         if (taken)
           continue;
         all.push_back({x, y});
-        if ((x - kx) * (x - kx) + (y - ky) * (y - ky) < 10)
+        const bool staffOn = std::any_of(this->list.begin(), this->list.end(), [&, x = x, y = y](const Member &s) {
+          return static_cast<int>(std::floor(s.x)) == x && static_cast<int>(std::floor(s.y)) == y;
+        });
+        if (!tank && !staffOn && !(x == gx && y == gy) && (x - kx) * (x - kx) + (y - ky) * (y - ky) < 10 &&
+            std::find(m.invalid.begin(), m.invalid.end(), std::make_pair(x, y)) == m.invalid.end() && animalGetsTo(x, y))
           near.push_back({x, y});
       }
       std::shuffle(near.begin(), near.end(), this->rng);
-      std::sort(all.begin(), all.end(), [&](const std::pair<int, int> &a, const std::pair<int, int> &b) {
-        return (a.first - kx) * (a.first - kx) + (a.second - ky) * (a.second - ky) <
-               (b.first - kx) * (b.first - kx) + (b.second - ky) * (b.second - ky);
-      });
-      near.insert(near.end(), all.begin(), all.end());
+      std::shuffle(all.begin(), all.end(), this->rng);
+      if (near.empty() && !all.empty()) {
+        near.push_back(all.front());
+        int best = std::numeric_limits<int>::max();
+        for (auto [x, y] : all) {
+          const int far = (x - kx) * (x - kx) + (y - ky) * (y - ky);
+          if (!tank && far < best && animalGetsTo(x, y)) {
+            best = far;
+            near.front() = {x, y};
+          }
+        }
+      }
       if (!near.empty()) {
         auto [x, y] = near.front();
+        m.routeTiles.clear();
         if (findPath(m, x, y, map, fences, x + 0.5f, y + 0.5f)) {
           m.dropX = x + 0.5f;
           m.dropY = y + 0.5f;
           m.phase = 9;
           m.dutyId = kPlacingFood;
           m.dutyArg.clear();
+          // (a tile short of it: 0x42bb16)
+          if (m.routeTiles.size() > 2) {
+            const auto [bx, by] = m.routeTiles[m.routeTiles.size() - 2];
+            findPath(m, bx, by, map, fences, bx + 0.5f, by + 0.5f);
+          } else if (m.routeTiles.size() == 2) {
+            m.path.clear();
+            m.pathAt = 0;
+            visitStep(m, map, fences);
+          }
           return;
         }
         ZT_STEP("0x4993b9", "Couldn't reach place to put food: the tile on its list", {"x", x}, {"y", y},
@@ -3051,7 +3121,9 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     // Job5_GoCleanDirt (0x412629): no way to the pile, and its tile goes on
     // the keeper's list of tiles it found no way to (+0x27c: "Couldn't reach
     // dirt to clean"), the job ends and the keeper says so (11004, priority
-    // 2, its name and the habitat's); the pile stays. Job5's atTarget
+    // 2, its name and the pile's own, +0x108 of each, 0x5ec91e. measured:
+    // 2026-12-23, "Zookeeper 1 is having trouble getting to Large Poo.");
+    // the pile stays. Job5's atTarget
     // (0x426adb) starts Job6_CleanDirt (0x42f860)
     if (m.jobItem >= 0) {
       const ZooItems::Item *it = this->items->item(m.jobItem);
@@ -3063,7 +3135,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
       ZT_STEP("0x412629", "Couldn't reach dirt to clean: the tile on its list, the pile stays", {"pile", m.jobItem});
       m.invalid.push_back({static_cast<int>(std::floor(it->x)), static_cast<int>(std::floor(it->y))});
       m.jobItem = -1;
-      pathTrouble(m, ex->name, false);
+      pathTrouble(m, this->rm ? this->rm->getString(static_cast<uint32_t>(this->items->dirtType(*it))) : ex->name, false);
       m.phase = 3;
       visitStep(m, map, fences);
       return;
@@ -3280,7 +3352,10 @@ void Staff::gatherFollowers(Member &m) {
     chance += (m.female && !woman ? 15 : 0) + (!m.female && woman ? 10 : 0);
     if (std::uniform_int_distribution<int>(0, 99)(this->rng) >= chance)
       continue;
-    if (this->guests->joinTour(g.id, m.id, m.visit, m.goalX, m.goalY))
+    // (one of its own goes through again, 0x58daa4; its id isn't added
+    // twice, 0x58d918)
+    if (this->guests->joinTour(g.id, m.id, m.visit, m.goalX, m.goalY) &&
+        std::find(m.followers.begin(), m.followers.end(), g.id) == m.followers.end())
       m.followers.push_back(g.id);
   }
 }
@@ -3479,11 +3554,14 @@ void Staff::catchStep(Member &m, float seconds, const WorldMap &map, const Fence
     m.repath = 1.0f;
     int gx = static_cast<int>(std::floor(a->x)), gy = static_cast<int>(std::floor(a->y));
     if (!findPath(m, gx, gy, map, fences, a->x, a->y)) {
-      // Nowhere to run to it: give up for now
-      a->claimedBy = -1;
-      m.job = Job::None;
-      m.idleLeft = 2.0f;
-      m.dutyId = kMonitoring;
+      // No way to it: it stands there, still on the job, and tries again
+      // (Job13's whileGoing 0x50d45d and Job15's 0x50dc78 just give back;
+      // measured: 2026-12-23, a loose zebra ringed by rocks: task 0x6f, job
+      // 0xd for as long as it was watched, a sick zebra in its pen left)
+      ZT_STEP("0x50d45d", "No way to the animal: it stands, and tries again", {"animal", a->name});
+      m.path.clear();
+      m.pathAt = 0;
+      m.anim = "idle";
     }
   }
 }
@@ -3756,6 +3834,23 @@ int Staff::findThreat(const Member &m, const Fences &fences) const {
       bestD = dx * dx + dy * dy;
       best = a.id;
     }
+  }
+  return best;
+}
+
+int Staff::nearestPrey(const std::set<int> &names, float x, float y, float radius, const Fences &fences) const {
+  int best = -1;
+  float bestD = 1e30f;
+  for (const Member &m : this->list) {
+    if (m.type < 0 || m.type >= static_cast<int>(this->typeList.size()) || m.id == this->carried || m.tank >= 0 ||
+        m.water != 0 || !names.count(this->typeList[m.type].nameId) ||
+        fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y))) >= 0)
+      continue;
+    const float dx = m.x - x, dy = m.y - y;
+    if (std::fabs(dx) > radius || std::fabs(dy) > radius || dx * dx + dy * dy >= bestD)
+      continue;
+    bestD = dx * dx + dy * dy;
+    best = m.id;
   }
   return best;
 }
@@ -4043,9 +4138,18 @@ void Staff::helicopterStep(Member &m, float seconds, const WorldMap &map, const 
     if (tileOf(m.heliX) == tileOf(m.heliToX) && tileOf(m.heliY) == tileOf(m.heliToY)) m.heliToX = m.heliToY = -1;
     break;
   }
-  case HeliStage::Fire: // 0x6f, Job14: bFireWeapon through, then the dart
-    if (m.anim == "fire" && m.animTime >= animSeconds(m, "fire")) { m.anim = "level"; m.animTime = 0; }
-    else if (m.anim == "level" && m.animTime >= animSeconds(m, "level")) {
+  case HeliStage::Fire: // 0x6f, Job14: bFireWeapon, then the dart
+    // Its set's name goes as the last line, fPlay(level), is taken, and Job14
+    // is there (checkArrived 0x50da26): the dart as the shot's play ends, not
+    // a level play later. Its task over, the next one's chase some updates
+    // on. measured: the Lab's Play original 12-23, 3 shots: the set over 2.1,
+    // 2.2 and 2.2 s after it started, the next chase 2.6, 2.4 and 2.4
+    if (m.anim == "level") {
+      if (m.animTime >= kHeliNextTaskUpdates * Original::updateMs / 1000.0f)
+        chooseTask();
+    } else if (m.animTime >= animSeconds(m, "fire")) {
+      m.anim = "level";
+      m.animTime = 0;
       // (Job14_RetrieveAnimal::atTarget 0x50dd6e: darted, in range or not;
       // an animal: its base's recoveries one up first, the helicopter's
       // slot 0x320, 0x48c434 - the DRT panel's 1409)
@@ -4055,7 +4159,6 @@ void Staff::helicopterStep(Member &m, float seconds, const WorldMap &map, const 
         SDL_Log("[DRT] %s tranquilized %s; ready for scientist containment", m.name.c_str(), target->name.c_str());
       }
       releaseCatch(m);
-      chooseTask();
     }
     break;
   case HeliStage::Return: // 0x67: home, or an animal found on the way
@@ -4263,12 +4366,14 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
     // times a second): food, three plays of 2-2.1 s - over in 4.2-4.4 s; in a
     // tank, three of 4.1 - 8.4; raking, four of 1.8 - 5.7; healing, one of
     // 9.25 - 0.2; a fence, two of 0.6 - 0.7. Walks about began 2.1 s (food),
-    // 2.4 (raking) and 9.3 s (healing) later, a walk to an exhibit 0.2-0.3 s
-    // (ours: a dart or an animal's crate as before, not measured)
+    // 2.4 (raking) and 9.3 s (healing) later, a walk to an exhibit 0.2-0.3 s; a
+    // dart, one of about 4.3: over, and the animal darted, in 0.1 s, and the
+    // run to it (bRetrieveAnimal, fRun) begun as that play ended - so to a
+    // loose animal too (bChaseAnimal, the same fRun; not measured)
     if (m.playsLeft > 0) {
       m.lastPlay = 0;
       float len = animSeconds(m, m.anim);
-      const bool over = m.playsLeft == 1 && m.job != Job::Catch;
+      const bool over = m.playsLeft == 1;
       if (m.animTime >= len || over) {
         if (over) {
           m.lastPlay = std::max(0.0f, len - m.animTime);
@@ -4352,15 +4457,21 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
           m.idleLeft = kNextTask;
           m.dutyId = t.kind == Kind::Maint ? kMaintMonitoring : kMonitoring;
         }
+        // (the last play goes on this frame too)
+        if (over && m.playsLeft == 0 && m.lastPlay > 0 && m.anim == "idle") {
+          m.anim = m.lastAnim;
+          m.reverse = m.lastReverse;
+          m.animTime = std::max(0.0f, animSeconds(m, m.lastAnim) - m.lastPlay);
+        }
       }
       continue;
     }
     // (the last play of the job before, seen to its end - as above)
     if (m.lastPlay > 0) {
       m.lastPlay -= seconds;
-      if ((m.job == Job::Visit && (m.phase == 0 || m.phase == kAsNearAsItCan) && m.access < 0) || m.job == Job::Flee || m.job == Job::Catch)
+      if ((m.job == Job::Visit && (m.phase == 0 || m.phase == kAsNearAsItCan) && m.access < 0) || m.job == Job::Flee)
         m.lastPlay = 0;
-      if (m.lastPlay > 0 && m.pathAt < m.path.size()) {
+      if (m.lastPlay > 0 && (m.pathAt < m.path.size() || m.job == Job::Catch)) {
         m.anim = m.lastAnim;
         m.reverse = m.lastReverse;
         m.animTime = std::max(0.0f, animSeconds(m, m.lastAnim) - m.lastPlay);
@@ -4403,7 +4514,7 @@ void Staff::update(float seconds, const WorldMap &map, Fences &fences) {
     // After an escaped animal: running, checking how near it is
     if (m.job == Job::Catch) {
       catchStep(m, seconds, map, fences);
-      if (m.job != Job::Catch || m.playsLeft > 0)
+      if (m.job != Job::Catch || m.playsLeft > 0 || m.path.empty())
         continue;
     }
     // A can job with no destination (unit +0x234 0: loaded without one): it

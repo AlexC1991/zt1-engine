@@ -440,6 +440,10 @@ public:
     // (+0x36c, +0x370); the way away from them its next walk takes (+0x37c,
     // 0-7, -1: none) - countGuestCrowd, tick, walkSomewhere
     int guestCrowd = 0, guestCrowdX = 0, guestCrowdY = 0, crowdDir = -1;
+    // Walking about, or going up for air (savedAir), when the original saved
+    // the zoo: the tile it was going to (chooseBehaviour); -1 none. Not saved
+    int savedX = -1, savedY = -1;
+    bool savedAir = false;
     float drinkX = -1, drinkY = -1; // the water it's going to drink at
     float drinkGoX = -1, drinkGoY = -1; // where it stands to drink (its bFindOtherFood's "otherfood")
     // In a tank: how high it swims over the floor (height units), and the
@@ -453,6 +457,9 @@ public:
     double chaseStart = 0;
     int mauling = -1;
     bool hidden = false;
+    // The member of staff a loose predator's after (cPrey 9500-9502, 9551 -
+    // the same chase, zoo.exe task 0x74; ours: apart, as their ids are)
+    int huntStaff = -1;
     // In its exhibit (zoo.exe 0x43954c, 0x4369b9, 0x4a6043): the animal it's
     // chasing (a prey it lists, or one of its own kind at play - tag), since
     // when; the one it's running from; caught (frozen under the dust ball,
@@ -484,11 +491,10 @@ public:
     // Darted by a keeper (asleep), crated (waiting to be put in an
     // exhibit), the keeper after it
     bool tranquilised = false, boxed = false;
-    // Its crate put down in this game, not read from a save: only such a
-    // crate holds its tiles' quarter slots - measured 11-29, the Lab's Play
-    // original, Dinosaur Island Research Lab: two smilodon crates held their
-    // tiles when the original gave them, none when it loaded them from a
-    // save (esthetics 1811 over 519 tiles, then 517). Never saved
+    // Its crate holds its tiles' quarter slots (zoo.exe unit +0x211): taken
+    // at its boxed check when it fits there (crateTakesTiles), let go when
+    // it's let out (0x505a85); in the .zoo's unit record. ours: not in our
+    // own save, whose crates take them again at their next check
     bool crateHolds = false;
     float boxTimer = 0;
     // A crate that stays shut: the time to its next check (cBoxedCheck), the
@@ -570,8 +576,12 @@ public:
   // The footprint-wide check (zoo.exe 0x4f7fbd) for one put down at x, y:
   // a big one's every half tile on the map and in the zoo, no fence or
   // cliff inside it (and, from its crate, more: see Animals.cpp)
+  // `crate`: this crate, where it stands, in place of the one in hand
   bool footprintFits(int type, float x, float y, const WorldMap &map, const Fences &fences,
-                     int facing = Original::placedUnitFacing, bool asEgg = false) const;
+                     int facing = Original::placedUnitFacing, bool asEgg = false,
+                     const Member *crate = nullptr) const;
+  // A crate on the ground takes its tiles' quarters (its boxed check)
+  bool crateTakesTiles(const Member &m, const WorldMap &map, const Fences &fences) const;
   // The one being adopted is an egg (a dinosaur: cLaysEggs - 0x4e2cf8)
   bool adoptsAsEgg(int type) const {
     return type >= 0 && type < static_cast<int>(this->typeList.size()) && this->typeList[type].laysEggs;
@@ -655,6 +665,7 @@ public:
   }
   // A keeper's dart (asleep where it is) and crate
   void tranquilise(int id);
+  void wakeUp(Member &m);
   void box(int id);
   // A tank taken apart: the sea animals on its tiles crated where they are
   // (zoo.exe 0x458c2b with 0: each unit of a water-living type, 0x45da65,
@@ -779,11 +790,17 @@ public:
   std::function<int(float x, float y, float radius)> findPrey;
   std::function<bool(int guest, float &x, float &y)> preyAt;
   std::function<void(int guest, const Member &by)> caughtPrey;
+  // Staff, for them too (0x43954c looks through every unit): the nearest of
+  // the types it lists within a radius; where one is; one eaten (0x588c2d)
+  std::function<int(const std::set<int> &names, float x, float y, float radius)> findStaffPrey;
+  std::function<bool(int staff, float &x, float &y, std::string *name)> staffAt;
+  std::function<void(int staff)> staffEaten;
   // (whether the guest is still in the set this one caught it into)
   std::function<bool(int guest, int animal)> guestHolds;
   // The caught guest's set's fHidePredator (zoo.exe 0x50e816) and
   // fShowPredator (0x50e6fa) on this one, its attacker
   void hidePredator(int id);
+  void startDustBall(Member &m);
   void showPredator(int id, int guest);
   // A guest taken away (zoo.exe 0x4fa78e(1) on it: fKillPrey 0x60cb3a)
   std::function<void(int guest)> takeGuestAway;
@@ -933,7 +950,10 @@ private:
   void eggTick(Member &m);
   // Rampaging: its rampage set started there and then (0x437102)
   void rampageNow(Member &m);
-  void healthTick(Member &m);
+  void healthTick(Member &m, const WorldMap &map, const Fences &fences);
+  // The angry or sick ones its habitat and the joined ones count (0x4216c5, 0x4235f1)
+  bool others(const Member &m, const WorldMap &map, const Fences &fences,
+              const std::function<bool(const Member &)> &such) const;
   void tick(Member &m, const WorldMap &map, const Fences &fences);
   void murkyWaterTick(Member &m, const WorldMap &map, const Fences &fences);
   void countGuestCrowd(Member &m, const Fences &fences);
@@ -1025,6 +1045,10 @@ private:
   void nextStep(Member &m, const WorldMap &map, const Fences &fences);
   void play(Member &m, const std::string &anim, Member::Mode mode, float seconds = 0);
   bool walkTo(Member &m, float gx, float gy, const WorldMap &map, const Fences &fences);
+  // The guest or member of staff a loose predator's after: where they are;
+  // on after them (false: gone, or no way there - given up)
+  bool personAt(const Member &m, float &x, float &y) const;
+  bool chasePerson(Member &m, const WorldMap &map, const Fences &fences);
   // Hunting in an exhibit: whether one lists another as prey (an adult
   // hunting); a set's way of moving (its fMove / fRun: anim and speed); the
   // nearest adult within reach that would hunt it, or chases it; running off

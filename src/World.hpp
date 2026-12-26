@@ -19,6 +19,7 @@
 #include "ZooReader.hpp"
 #include "Shows.hpp"
 #include "DayNightLighting.hpp"
+#include <array>
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <map>
@@ -719,11 +720,19 @@ private:
     SDL_Rect viewRect = {0, 0, 0, 0};  // empty = the whole window
     float viewScale = 1.0f;
 
-    // Minimap picture, rebuilt when the map, rotation or box size changes
+    // The small map: its picture, each tile's colour on it (ABGR), when those
+    // were worked out, and what part of the map and view it last showed
     SDL_Texture* miniMapTexture = nullptr;
     uint32_t miniMapGeneration = 0;
-    int miniMapRotation = -1, miniMapW = 0, miniMapH = 0;
-    void rebuildMiniMap(SDL_Renderer* renderer, int w, int h);
+    int miniMapW = 0, miniMapH = 0;
+    uint64_t miniMapAt = 0;
+    std::map<std::string, std::array<int, 3>> miniColour;
+    std::vector<uint32_t> miniTiles;
+    std::array<int, 7> miniMapShown{};
+    void miniMapColours();
+    void miniMapWindow(int w, int h, int &firstI, int &firstJ, int &midI, int &midJ) const;
+    bool miniTileAt(int i, int j, int &x, int &y) const;
+    std::vector<uint32_t> miniMapPicture(int w, int h, int halfW, int halfH);
 
     // Debug state
     static int keyTimer;

@@ -638,6 +638,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
       const MapTile &t = map.tiles[y][x];
       heights.push_back({t.height, t.cornerHeight[0], t.cornerHeight[1], t.cornerHeight[2], t.cornerHeight[3], t.terrainType});
     }
+  f.tilesChanged();
   f.exhibitList.clear();
   f.made = 0;
   f.updateExhibits(map, 1, 0, 1, false);
@@ -651,6 +652,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
     }
   map.touch();
   int named = 0;
+  f.tilesChanged();
   for (Fences::Exhibit &ex : f.exhibitList) {
     const ZooReader::Habitat *hab = nullptr;
     for (const ZooReader::Habitat &h : z.getHabitats())
@@ -840,6 +842,11 @@ bool SaveGame::loadOriginalWorld(World &world) {
         m.energy = static_cast<float>(o.animal.energy);
         m.food = 100 - m.hunger;
         m.boxed = o.animal.crated;
+        m.crateHolds = m.boxed && o.holdsTiles;
+        if ((o.task == 1 || o.task == 0x7c) && !m.boxed && !o.animal.egg && !m.dying) { // (Animals::chooseBehaviour)
+          m.savedX = o.taskTile[0]; m.savedY = o.taskTile[1];
+          m.savedAir = o.task == 0x7c;
+        }
         // (loose: the save's escape - its flag, or standing in no exhibit;
         // still an egg only if the save says so)
         m.escaped = o.animal.escaped || m.exhibit < 0;
@@ -934,6 +941,29 @@ bool SaveGame::loadOriginalWorld(World &world) {
       // (a keeper on its way to a habitat walks on to it: Staff::resumeVisit)
       if (o.task == 0x65 && o.taskTile[0] >= 0)
         st.resumeVisit(*m, o.taskTile[0], o.taskTile[1], map, f);
+      // (walking about: task 1 and the tile it's walking to, 0x454aaf; it's
+      // there only once that tile is its own, 0x436207)
+      else if (o.task == 1 && o.taskTile[0] >= 0 && m->job == Staff::Job::None &&
+               st.types()[type].kind != Staff::Kind::Helicopter)
+        st.findPath(*m, o.taskTile[0], o.taskTile[1], map, f, o.taskTile[0] + 0.5f, o.taskTile[1] + 0.5f);
+      // (after a loose animal: task 0x6f, the animal its target - darting it,
+      // job 0xd, or, darted, crating it, 0xf: 0x50d5dc)
+      else if (o.task == 0x6f && st.types()[type].kind != Staff::Kind::Helicopter) {
+        const Animals::Member *a = an.member(static_cast<int>(o.taskTarget));
+        if (a && a->escaped && !a->boxed && !a->dying) {
+          m->job = Staff::Job::Catch;
+          m->jobAnimal = a->id;
+          m->phase = a->tranquilised ? 1 : 0;
+          m->dutyId = m->phase ? 10309 : 10308;
+          m->dutyArg = a->name;
+          st.resumeWork(*m);
+        }
+      }
+      // (at a maintenance job: task 0x78, the job and its place - Staff::work)
+      else if (o.task == 0x78 && o.job && o.taskDest[0] >= 0) {
+        m->savedWorkX = o.taskDest[0]; m->savedWorkY = o.taskDest[1];
+        m->workCheck = 0;
+      }
     }
     staffCount++;
   }
@@ -1007,9 +1037,47 @@ bool SaveGame::loadOriginalWorld(World &world) {
       if(g.thoughts.size()==static_cast<size_t>(Original::guestInfoThoughts))break;
     }
     g.playFor = 0.5f;
+    if (o.taskTile[0] >= 0 && (o.task == 1 || o.task == 0x65)) { // (on its way: Guests::resumeWalk)
+      g.savedTask = o.task; g.savedX = o.taskTile[0]; g.savedY = o.taskTile[1];
+      g.playFor = 0;
+    }
+    if (o.task == 0x70 && o.taskLength > 0) {
+      // (0x42323d: over once the clock less its start is past its length)
+      const int64_t left = int64_t(o.taskStart) + o.taskLength - z.getAiTicks();
+      if (left > 0 && left <= int64_t(o.taskLength)) {
+        g.savedTask = o.task; g.savedX = static_cast<int>(left); g.savedY = 0;
+        g.playFor = 0;
+      }
+    }
     gs.nextId = std::max(gs.nextId, g.id + 1);
     gs.list.push_back(std::move(g));
     guestCount++;
+  }
+  // Chases and flights in progress: task 0x74, its target the prey (begin
+  // 0x4a4ef2: +0x2e4), 0x75 the one it runs from; the way there is made
+  // again (whileGoing 0x4a4d6c, 0x4a557f: none yet, one asked for). ours:
+  // one after its own kind is at tag
+  for (const ZooReader::ZooObject &o : z.getObjects()) {
+    if (!o.hasAnimal || (o.task != 0x74 && o.task != 0x75) || !o.taskTarget)
+      continue;
+    Animals::Member *m = an.member(static_cast<int>(o.id));
+    const int id = static_cast<int>(o.taskTarget);
+    if (!m || m->boxed || m->egg || m->dying)
+      continue;
+    if (const Animals::Member *p = an.member(id)) {
+      if (o.task == 0x75) {
+        m->fleeFrom = id;
+      } else {
+        m->huntAnimal = id;
+        m->huntStart = an.now;
+        m->tag = p->type == m->type;
+      }
+    } else if (o.task == 0x74 && m->escaped) {
+      if (world.staff.member(id))
+        m->huntStaff = id;
+      else if (std::any_of(gs.list.begin(), gs.list.end(), [&](const auto &g) { return g.id == id; }))
+        m->prey = id;
+    }
   }
   // Saved programs are shared by id in ZTShowMgr; habitats select one per
   // species. Rebuild schedules, while original in-flight tasks return safely.
@@ -1157,7 +1225,9 @@ std::string SaveGame::checkOriginalImport(World &world) {
   for (const auto &o : z.getObjects()) if (o.hasStaff) {
     const auto *worker = world.staff.member(int(o.id));
     // (a keeper saved going to a habitat walks on to it; the rest start afresh)
-    const bool visiting = worker && worker->job == Staff::Job::Visit && o.task == 0x65;
+    // (or on after its loose animal, task 0x6f)
+    const bool visiting = worker && ((worker->job == Staff::Job::Visit && o.task == 0x65) ||
+                                     (worker->job == Staff::Job::Catch && o.task == 0x6f));
     check("original worker " + o.name + " identity and safe task restart", worker &&
           worker->name == o.name && (worker->job == Staff::Job::None || visiting) &&
           worker->showTank < 0 && !worker->climbing && worker->tank < 0);
@@ -1178,6 +1248,7 @@ std::string SaveGame::checkOriginalImport(World &world) {
   imported.made = 0;
   imported.updateExhibits(ground, 1, 0, 1, false);
   auto markHabitats = [&](Fences &fn) {
+    fn.tilesChanged();
     for (auto &ex : fn.exhibitList) {
       bool saved = false;
       for (const auto &habitat : z.getHabitats())
@@ -1918,6 +1989,7 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
     if (p.type >= 0)
       f.edges[e] = p;
   }
+  f.tilesChanged();
   f.exhibitList.clear();
   for (uint32_t n = i.count(); n > 0 && !i.bad; n--) {
     Fences::Exhibit x;
@@ -3242,7 +3314,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     auto &a=o.animal;a.happiness=int(m.happiness);a.hunger=int(m.hunger);a.health=int(m.health);a.energy=int(m.energy);
     a.female=m.female;a.dung=int(m.dirty);a.sick=m.sick;a.sleeping=m.sleeping;
     a.life=m.life;a.grow=growToOriginal(m.grow,type.babyToAdult);a.ready=m.ready;a.egg=m.egg;a.hatchIn=m.hatchIn;
-    a.dying=m.dying;a.crated=m.boxed;a.escaped=m.escaped;a.rampaging=m.rampaging;a.rampageTicks=m.rampageTicks;
+    a.dying=m.dying;a.crated=m.boxed;o.holdsTiles=m.boxed&&m.crateHolds;a.escaped=m.escaped;a.rampaging=m.rampaging;a.rampageTicks=m.rampageTicks;
     a.lastAte=dateTime(world.animals.now-m.lastAte);a.lastSlept=dateTime(world.animals.now-m.lastSlept);
     a.checks={m.hungerCheck,m.healthCheck,m.energyCheck,m.otherCheck,a.checks[4],m.captivityCheck,
               m.habitatCheck,std::max(0,m.boredCheck),m.socialCheck,m.reproductionCheck};a.chaseCheck=m.huntCheck;

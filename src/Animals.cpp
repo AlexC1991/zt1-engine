@@ -67,6 +67,15 @@ constexpr float kSurfaceSlack = 0.03f;
 // (the original's does at its next update, every frame)
 constexpr float kLineRetry = 0.1f;
 
+// zoo.exe 0x4377fc (animalBoxedCheck; 0x505a38, 0x505ba1): a crate in an
+// exhibit opens on land only for an animal that doesn't live only underwater,
+// in a tank only when the tank is filled (+0x198) and has water depth (+0x188
+// over 0): a sea animal's crate in a drained tank or on a land exhibit stays
+// shut
+bool crateOpens(const Fences &fences, const Fences::Exhibit *e, bool onlyUnderwater) {
+  return e && (e->tank ? e->filling && fences.waterLevel(*e) > 0 : !onlyUnderwater);
+}
+
 std::string lower(std::string s) { return Utils::string_to_lower(s); }
 
 std::string stripAni(std::string p) {
@@ -662,20 +671,12 @@ void Animals::rehome(const WorldMap &map, const Fences &fences) {
     // cBoxedCheck, 2 ticks: about two seconds)
     if (m.boxed && ex >= 0) {
       if(e && e->show && m.showTank<0)continue; // A cancelled performer must be moved home before unboxing.
-      // zoo.exe 0x4377fc (animalBoxedCheck): the crate opens on land only for
-      // an animal that doesn't live only underwater, in a tank only when the
-      // tank is filled (+0x198) and has water depth (+0x188 over 0): a sea
-      // animal's crate in a drained tank or on a land exhibit stays shut
-      {
-        const bool tankHere = e && e->tank;
-        const bool opens = tankHere ? (e->filling && fences.waterLevel(*e) > 0) : !type.onlyUnderwater;
-        if (!opens) {
-          m.boxTimer = 0;
-          continue;
-        }
+      if (!crateOpens(fences, e, type.onlyUnderwater)) {
+        m.boxTimer = 0;
+        continue;
       }
       if (m.boxTimer >= 2.0f) {
-        m.boxed = false;
+        m.boxed = m.crateHolds = false; // (0x505a7e, 0x505a85)
         m.escaped = false;
         m.boxTimer = 0;
         play(m, "stand", Member::Mode::Loop, 1.0f);
@@ -895,9 +896,14 @@ void Animals::lookAtSpecies(int exhibit) {
 
 // Busy: crated, darted, carried, dying, caught, killing, in a shelter, or
 // being seen to by a keeper - not hunted, not hunting
+static bool busyWith(const Animals::Member &m, int carried) {
+  return m.boxed || m.tranquilised || m.dying || m.id == carried || m.caughtBy >= 0 || m.victim >= 0 || m.killIn > 0 ||
+         m.building >= 0 || m.inside || m.claimedBy >= 0 || (m.exhibit < 0 && !m.escaped) || m.showTank >= 0;
+}
+
+// (or loose)
 bool Animals::busy(const Member &m) const {
-  return m.boxed || m.tranquilised || m.dying || m.id == this->carried || m.caughtBy >= 0 || m.victim >= 0 ||
-         m.building >= 0 || m.inside || m.claimedBy >= 0 || m.escaped || m.exhibit < 0 || m.showTank >= 0;
+  return busyWith(m, this->carried) || m.escaped;
 }
 
 // The original's water state 4 (unit +0x258, set by 0x410857 from where it
@@ -964,7 +970,9 @@ const Animals::Member *Animals::threatTo(const Member &m, float radius) const {
   const int r = static_cast<int>(radius);
   const int mx = static_cast<int>(std::floor(m.x)), my = static_cast<int>(std::floor(m.y));
   auto threatens = [&](const Member &o) {
-    return o.exhibit == m.exhibit && !busy(o) && (o.huntAnimal == m.id || hunts(o, m));
+    // (loose ones among themselves: zoo.exe 0x436a57, the zoo's grounds -
+    // its loose list, 0x638fb0)
+    return o.exhibit == m.exhibit && !busyWith(o, this->carried) && (o.huntAnimal == m.id || hunts(o, m));
   };
   if (m.fleeFrom >= 0)
     if (const Member *o = this->member(m.fleeFrom); o && threatens(*o) &&
@@ -1067,6 +1075,46 @@ void Animals::chase(Member &m, const WorldMap &map, const Fences &fences) {
     m.huntAnimal = -1; // (no way to it: given up)
 }
 
+bool Animals::personAt(const Member &m, float &x, float &y) const {
+  return m.huntStaff >= 0 ? this->staffAt && this->staffAt(m.huntStaff, x, y, nullptr)
+                          : m.prey >= 0 && this->preyAt && this->preyAt(m.prey, x, y);
+}
+
+// The same task 0x74 as chase(), after a guest or a member of staff
+bool Animals::chasePerson(Member &m, const WorldMap &map, const Fences &fences) {
+  float x = 0, y = 0;
+  if (personAt(m, x, y)) {
+    m.stack.clear();
+    moveOf(m, "bchaseprey", m.moveAnim, m.speed);
+    if (walkTo(m, x, y, map, fences))
+      return true; // (no way there: "Stopped catching prey", 0x4a5e00)
+  }
+  m.prey = m.huntStaff = -1;
+  return false;
+}
+
+// The dust ball of a catch (bCaughtPrey's fDustBall, zoo.exe 0x588d47)
+void Animals::startDustBall(Member &m) {
+  // (by where it is - zoo.exe 0x588d47 on unit +0x258: in a tank at
+  // its surface the surface ball, under it the submerged ball; a
+  // swimmer in the water its water ball; else the dust ball - and
+  // the dust ball if it hasn't the one asked for)
+  std::string ball = "dustball";
+  if (this->tankAt && this->tankAt(m.x, m.y) >= 0) {
+    bool top = !this->tankDepth || !underwaterNow(m);
+    ball = top ? "surfaceball" : "submergedball";
+  } else if (onWater(m)) {
+    ball = "waterball";
+  }
+  if (ball != "dustball" && !this->typeList[m.type].anims[sub(m)].count(ball) &&
+      !this->typeList[m.type].anims[0].count(ball))
+    ball = "dustball";
+  float secs = std::max(1.0f, animSeconds(m, ball));
+  play(m, ball, Member::Mode::Loop, secs);
+  m.killIn = secs;
+  playSound(m, "dustball");
+}
+
 // zoo.exe fHidePredator 0x50e879 -> 0x50e816: the guest's attacker
 // (0x412259: its +0x22c, a unit not +0x143/+0x142), an animal: slot
 // 0xcc(0) - +0x13f cleared (not drawn: setupShadow 0x43f81c skips it; its
@@ -1102,20 +1150,41 @@ void Animals::showPredator(int id, int guest) {
   }
 }
 
+// zoo.exe 0x50ddc9, in Job14_RetrieveAnimal's atTarget 0x50dd6e: darted
+// (+0x393), its chase stopped (0x4a5e00), its tasks cleared (0x41332f), its
+// energy (+0x2c0) at the type's cMaxEnergy (+0x248) and the tiredness
+// countdown (+0x300) out - so its next tick asks for its bSleep (0x4384ba,
+// where a loose one may sleep if it's darted), and that over it's
+// "Refreshed after sleeping" and no longer darted (0x42645c).
+// measured: 2026-12-23, a loose zebra a keeper couldn't reach: awake 27.9 s
+// after the dart (its bSleep: lie down, 25 s, get up), and darted again
 void Animals::tranquilise(int id) {
   Member *m = this->member(id);
   if (!m)
     return;
   m->tranquilised = true;
   // (darted: the chase is over, and a mauling with it)
-  m->prey = -1;
+  m->prey = m->huntStaff = -1;
   m->mauling = -1;
   m->hidden = false;
   m->stack.clear();
   m->path.clear();
   m->pathAt = 0;
+  m->stepping = false;
+  m->nextSet.clear();
+  m->sleeping = false;
   m->energy = static_cast<float>(this->typeList[m->type].maxEnergy);
-  play(*m, "lie_down", Member::Mode::Once);
+  m->energyCheck = 0;
+}
+
+// zoo.exe 0x4384ba past its bSleep: "Refreshed after sleeping" - its energy
+// (+0x2c0) back to its least (type +0x24c, 0), no longer darted (+0x393
+// cleared, 0x42645c) nor asleep (+0x3a8), and when it last slept, now
+void Animals::wakeUp(Member &m) {
+  m.sleeping = false;
+  m.tranquilised = false;
+  m.energy = 0;
+  m.lastSlept = this->now;
 }
 
 void Animals::box(int id) {
@@ -1123,9 +1192,12 @@ void Animals::box(int id) {
   if (!m)
     return;
   m->boxed = true;
+  m->sleeping = false;
+  m->nextSet.clear();
+  m->stepping = false;
   m->tranquilised = false;
   m->escaped = false;
-  m->prey = -1;
+  m->prey = m->huntStaff = -1;
   m->mauling = -1;
   m->hidden = false;
   m->claimedBy = -1;
@@ -1493,10 +1565,13 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
 // each point's tile (0x40fa48: off the map, the point fails):
 // - from its crate only: not water unless it swims (slot 0xbc: an egg
 //   doesn't; else the type's) - water refuses the whole footprint at once;
-//   the tile's quarter under the point empty (tile +4..); things on the tile
-//   crossing its box (slot 0x24) skipped for an animal (slot 0xb4: 1); a
-//   footprint (slot 0x94) over 1 either way: the tile flat (+0x81 0) and at
-//   the first tile's height (+0x3c)
+//   the tile's quarter under the point empty (tile +4..); nothing on the
+//   tile's list but itself crossing its box (slot 0x24): slot 0xb4, which
+//   skips this, is 0 for a crate (0x414c7f), and so is its slot 0xb8, what
+//   it may stand over (0x431696). measured: 2026-12-23, the original's own
+//   code run on two crates: one over the other, or half over, refused; side
+//   by side, not. A footprint (slot 0x94) over 1 either way: the tile flat
+//   (+0x81 0) and at the first tile's height (+0x3c)
 // - in the zoo (0x40fb8d(1): +0x83 & 0x40, or editing a map)
 // - slot 0x98's footprint over 2 either way: the edges inside the
 //   footprint - toward -y (side 0) past the first two rows, +x (2) before
@@ -1510,13 +1585,14 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
 // given the view at +0x370 by 0x4df56d - the view's rotation) * 2 - 4) & 7,
 // here `facing` (World::worldFacing of the panel's); one picked up and put
 // down again keeps its own (that branch needs setPlaceItem's new-unit flag)
-// ours: the quarter is our tile index's whole tile
+// ours: the quarter is our tile index's whole tile; of what's on the tile's
+// list, the animals are looked at, not guests and staff walking by
 bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, const Fences &fences,
-                            int facing, bool asEgg) const {
+                            int facing, bool asEgg, const Member *crate) const {
   if (type < 0 || type >= static_cast<int>(this->typeList.size()))
     return false;
   const Type &t = this->typeList[type];
-  const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
+  const Member *held = crate ? crate : this->carried >= 0 ? this->member(this->carried) : nullptr;
   if (held && held->type != type)
     held = nullptr;
   const bool egg = held ? held->egg : asEgg, boxed = held && held->boxed;
@@ -1531,7 +1607,7 @@ bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, con
     fx = t.boxX, fy = t.boxY;
   if (turned)
     std::swap(fx, fy);
-  if (fx <= Original::animalFootprintCheckOver && fy <= Original::animalFootprintCheckOver)
+  if (!crate && fx <= Original::animalFootprintCheckOver && fy <= Original::animalFootprintCheckOver)
     return true; // (0x4f86fb doesn't call it)
   const int gx = turned ? age.footY : age.footX, gy = turned ? age.footX : age.footY;
   if (fx == 0 || fy == 0)
@@ -1559,6 +1635,18 @@ bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, con
       }
       if (!lenient) {
         ok = !(this->index && this->index->blocked(tx, ty));
+        for (const Member &o : this->list) {
+          if (!ok)
+            break;
+          if (&o == held || o.id == held->id || o.eaten || o.id == this->carried ||
+              std::fabs(o.x - x) > 6.0f || std::fabs(o.y - y) > 6.0f)
+            continue;
+          const auto on = mapTiles(o);
+          const auto [ox, oy] = footprint(o, false);
+          ok = std::find(on.begin(), on.end(), std::pair<int, int>{tx, ty}) == on.end() ||
+               std::fabs(o.x - x) * 4.0f >= static_cast<float>(ox + fx) ||
+               std::fabs(o.y - y) * 4.0f >= static_cast<float>(oy + fy);
+        }
         if (flatToo) {
           const bool flat = tile->cornerHeight[0] == tile->height && tile->cornerHeight[1] == tile->height &&
                             tile->cornerHeight[2] == tile->height && tile->cornerHeight[3] == tile->height;
@@ -1581,6 +1669,33 @@ bool Animals::footprintFits(int type, float x, float y, const WorldMap &map, con
           {"along x (half tiles)", gx}, {"along y", gy}, {"from its crate", boxed ? 1 : 0},
           {"verdict", ok ? "fits" : "doesn't fit"});
   return ok;
+}
+
+// zoo.exe 0x431930 (animalBoxedCheck 0x4377fc's end, for a crate that stays
+// shut, every cBoxedCheck ticks until it does): not holding its tiles
+// (+0x211 clear) and fitting where it stands (0x4f7fbd, itself skipped), it's
+// taken off the map (slot 0x78), +0x211 set and put on again (slot 0x74 ->
+// 0x412cdc -> mapPlaceObject 0x4f3e7d): every quarter its crate's footprint
+// covers, each one free, else none and +0x211 clear again. zooRatingUpdate
+// 0x41f881 counts those tiles. measured: 2026-12-23, the original's own code:
+// a crate alone took 4 quarters at its first check, two side by side 4 each,
+// two crossing none however often they tried; as counted live 11-29 in
+// Carnivore Zoo (3 of 10, those touching no other) and Arctic Zoo (6 of 6)
+bool Animals::crateTakesTiles(const Member &m, const WorldMap &map, const Fences &fences) const {
+  if (!footprintFits(m.type, m.x, m.y, map, fences, facingOf(m), false, &m))
+    return false;
+  const auto [fx, fy] = footprint(m, false);
+  for (int i = 0; i < std::max(1, fx); i++)
+    for (int j = 0; j < std::max(1, fy); j++) {
+      const float px = m.x + (1 - fx) * 0.25f + i * 0.5f, py = m.y + (1 - fy) * 0.25f + j * 0.5f;
+      const int tx = static_cast<int>(std::floor(px)), ty = static_cast<int>(std::floor(py));
+      const int quarter = (px - tx >= 0.5f ? 1 : 0) + (py - ty >= 0.5f ? 2 : 0);
+      if (this->index && (this->index->quarterMask(tx, ty) >> quarter & 1))
+        return false;
+    }
+  ZT_STEP("0x431930", "A crate on the ground takes its tiles", {"species", this->typeList[m.type].key},
+          {"half tiles", fx * fy});
+  return true;
 }
 
 // The facing +0x12c (0 to 7: 0 N, 2 E, 4 S, 6 W, as the original's and
@@ -1913,7 +2028,7 @@ void Animals::stopEating(Member &m) {
 // which 0x4378df adds, capped at cMaxEnergy) - none while it waits to sleep
 void Animals::tirednessCheck(Member &m) {
   const Type &t = this->typeList[m.type];
-  const bool chasing = m.prey >= 0 || m.huntAnimal >= 0;
+  const bool chasing = m.prey >= 0 || m.huntStaff >= 0 || m.huntAnimal >= 0;
   if (mayRest(m) && !(m.escaped && !m.tranquilised) && !chasing && m.energy >= t.energyThreshold) {
     if (requestSet(m, "bsleep")) {
       m.sleeping = true;
@@ -2053,6 +2168,60 @@ const Animals::Member *Animals::playmateFor(const Member &m) const {
 // down, it goes to eat; worn out, it sleeps
 void Animals::chooseBehaviour(Member &m) {
   const Type &t = this->typeList[m.type];
+  // Darted (zoo.exe startBehaviour 0x437143, +0x393): it starts nothing; the
+  // tiredness check asks for its bSleep (ours: asked for here at once, its
+  // tick no later than the next; one loaded asleep, its bSleep again). Its
+  // bSleep over, nothing till that check wakes it
+  if (m.tranquilised) {
+    if (m.sleeping && m.energy > 0 && this->set(m, "bsleep"))
+      pushSet(m, "bsleep");
+    else if (!m.sleeping)
+      tirednessCheck(m);
+    if (m.stack.empty() && m.nextSet.empty())
+      play(m, m.anim, Member::Mode::Loop, kLineRetry);
+    return;
+  }
+  // Loaded on a walk about: on to its tile. Its task state (0x454aaf) comes
+  // back with task 1 and the tile it's walking to but no route; it's there
+  // only once that tile is its own (0x436207), so it walks on - loose or
+  // rampaging too, its rampage set begun over the walk (animalUpdate
+  // 0x43777c). measured: 2026-12-26, the Lab's Play original, 19 loose or
+  // rampaging animals of a saved zoo: 12 on their tile within 14 s, those
+  // rampaging with bHabitatRampage or bEscapedRampage running meanwhile
+  if (m.savedX >= 0 && !m.savedAir) {
+    const int tx = m.savedX, ty = m.savedY;
+    m.savedX = m.savedY = -1;
+    if (this->mapRef && this->fencesRef && m.nextSet.empty() &&
+        standable(tx, ty, t, m.exhibit, *this->mapRef, *this->fencesRef)) {
+      const char *rs = m.escaped ? "bescapedrampage" : "bhabitatrampage";
+      if (m.rampaging && this->set(m, rs))
+        pushSet(m, rs);
+      m.moveAnim = "walk";
+      m.speed = t.forAge(m.baby).slow;
+      if (walkTo(m, tx + 0.5f, ty + 0.5f, *this->mapRef, *this->fencesRef)) {
+        ZT_STEP("0x454aaf", "Loaded on a walk about: on to its tile", {"x", tx}, {"y", ty});
+        return;
+      }
+    }
+  }
+  // Chasing or running from one (startBehaviour starts nothing: +0x3a4,
+  // +0x24c, tasks 0x74 and 0x75): its way walked out, on at once after it
+  // where it is now, or to the next tile away (their whileGoing 0x4a4d6c,
+  // 0x4a557f). measured: 2026-12-23 (the Lab's Play original, a loose
+  // lioness and three zebras): neither ever stands in a chase
+  if (this->mapRef && this->fencesRef && m.nextSet.empty() && !busyWith(m, this->carried) && !standingOff(m)) {
+    if (m.fleeFrom >= 0) {
+      if (const Member *threat = threatTo(m, 7.0f); threat && threat->id == m.fleeFrom)
+        runFrom(m, *threat, *this->mapRef, *this->fencesRef);
+    } else if (const Member *p = this->member(m.huntAnimal);
+               p && !m.tag && !p->boxed && p->exhibit == m.exhibit && p->caughtBy < 0) {
+      chase(m, *this->mapRef, *this->fencesRef);
+    } else if (m.prey >= 0 || m.huntStaff >= 0) {
+      chasePerson(m, *this->mapRef, *this->fencesRef);
+    }
+    if (m.pathAt < m.path.size())
+      return;
+  }
   // Avoiding a playmate (zoo.exe chooseTask 0x436f5c, +0x24c set): still
   // after it at play, task 0x75 - it runs ("Started avoiding"); else
   // "Stopping Avoiding"
@@ -2307,8 +2476,13 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
     // unit update 0x435cfb: no set running, +0xdc empty -> startBehaviour,
     // class slot 0x48; else 0x43c6c5 starts +0xdc and setBehaviourSet puts
     // "" back, replaceable)
+    const bool wasWalking = m.savedX >= 0 && !m.savedAir;
     if (m.nextSet.empty())
       chooseBehaviour(m);
+    // (loaded on a walk and rampaging: its set is begun, but the walk goes
+    // on first - its lines run once it's there)
+    if (wasWalking && m.savedX < 0 && !m.stack.empty() && m.pathAt < m.path.size())
+      return;
     if (m.stack.empty() && !m.nextSet.empty()) {
       const std::string next = m.nextSet;
       m.nextSet.clear();
@@ -2329,11 +2503,14 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
       if(m.stack.back().first=="beat" && !m.mealTaken)consumeFood(m);
       // (bSleep over: "Refreshed after sleeping" - its energy back to its
       // least, type +0x24c, 0 - and when it last slept, now: zoo.exe
-      // 0x4384ba)
-      if(m.stack.back().first=="bsleep" && m.sleeping) {
-        m.sleeping=false;
-        m.energy=0;
-        m.lastSlept=this->now;
+      // 0x4384ba. A darted one at its next status tick: startBehaviour
+      // 0x437143 starts nothing for it, that check neither. measured:
+      // 2026-12-23 (the Lab's Play original, a zebra darted again and
+      // again): 28.06 s from dart to dart, its bSleep's plays 26.99)
+      if(m.stack.back().first=="bsleep" && m.sleeping && m.tranquilised)
+        m.energy = 0; // (ours: slept out - chooseBehaviour's mark for it)
+      else if(m.stack.back().first=="bsleep" && m.sleeping) {
+        wakeUp(m);
         ZT_STEP("0x4384ba", "Refreshed after sleeping", {"energy", 0.0});
       }
       m.stack.pop_back();
@@ -2350,7 +2527,13 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
       m.swimTo = this->tankTargetHeight(m, "surface");
       m.moveAnim = "walk";
       m.speed = this->typeList[m.type].forAge(m.baby).slow;
-      if (walkSomewhere(m, map, fences)) {
+      // (loaded on its way up: to the same tile, 0x454aaf)
+      const int sx = m.savedX, sy = m.savedY;
+      if (m.savedAir)
+        m.savedX = m.savedY = -1, m.savedAir = false;
+      if ((sx >= 0 && standable(sx, sy, this->typeList[m.type], m.exhibit, map, fences) &&
+           walkTo(m, sx + 0.5f, sy + 0.5f, map, fences)) ||
+          walkSomewhere(m, map, fences)) {
         ZT_STEP("0x498cf5", "Going to surface for air", {"breath", m.breath});
         return;
       }
@@ -2720,6 +2903,8 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
         faceToward(m, target->x, target->y);
       else if (m.prey >= 0 && preyAt) {
         float x, y; if (preyAt(m.prey, x, y)) faceToward(m, x, y);
+      } else if (m.huntStaff >= 0 && staffAt) {
+        float x, y; if (staffAt(m.huntStaff, x, y, nullptr)) faceToward(m, x, y);
       } else if (objects) {
         if (const auto *target = objectById(m.rampageBuilding >= 0 ? m.rampageBuilding : m.building))
           faceToward(m, target->x, target->y);
@@ -3546,8 +3731,8 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
       int ex = fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
       m.boxTimer = ex >= 0 ? m.boxTimer + seconds : 0;
       // zoo.exe 0x4377fc (animalUpdate's boxed check, each cBoxedCheck ticks):
-      // a crate that doesn't open (here: one outside every exhibit) rattles
-      // with chance cRattleChance - bRattle = fPlayWithSound(box_used,
+      // a crate that doesn't open (outside every exhibit, or a sea animal's
+      // with no water) rattles with chance cRattleChance - bRattle = fPlayWithSound(box_used,
       // placesound). ours: the crate in an exhibit opens at rehome's timer
       if (m.rattleLeft > 0) {
         m.rattleLeft -= seconds;
@@ -3556,7 +3741,10 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
       m.boxCheck += seconds;
       if (m.boxCheck >= kBoxedCheck) {
         m.boxCheck -= kBoxedCheck;
-        if (ex < 0 && std::uniform_int_distribution<int>(0, 99)(this->rng) < kRattleChance && art(m, "box_used", false)) {
+        const bool shut = !crateOpens(fences, ex >= 0 ? fences.exhibit(ex) : nullptr, this->typeList[m.type].onlyUnderwater);
+        if (shut && !m.crateHolds && m.id != this->carried)
+          m.crateHolds = crateTakesTiles(m, map, fences);
+        if (shut && std::uniform_int_distribution<int>(0, 99)(this->rng) < kRattleChance && art(m, "box_used", false)) {
           play(m, "box_used", Member::Mode::Once);
           m.rattleLeft = animSeconds(m, "box_used");
           ++m.rattles;
@@ -3577,17 +3765,22 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
     // in water; a shark's, fDustBall then fPlaySetTank(bAcsurf, bAcsub), its
     // after-the-catch at the surface or under it (the dust ball itself was
     // this catch's: fDustBall is passed over). No bCaughtPrey: bAfterCaught
-    if (m.victim >= 0) {
+    if (m.victim >= 0 || m.killIn > 0) {
       m.killIn -= seconds;
       if (m.killIn <= 0) {
         ZT_STEP("0x588d47", "The dust ball's over: its prey is gone", {"prey",
                 this->member(m.victim) ? this->member(m.victim)->name : std::string("?")});
-        this->kills.push_back(m.victim);
+        if (m.victim >= 0) // (a member of staff is gone already)
+          this->kills.push_back(m.victim);
         m.victim = -1;
         m.stack.clear();
         m.stepping = false;
         const char *after = this->set(m, "bcaughtprey") ? "bcaughtprey" : "baftercaught";
-        if (this->set(m, after))
+        // (loose, no more of it: 0x437295 - a loose animal's tick starts its
+        // bEscaped there and then, 0x50cf01, whatever set it's in. measured:
+        // 2026-12-23 (the Lab's Play original, a loose lioness): bEscaped 0.5 s
+        // after the catch, and running off again as the ball and a stand end)
+        if (!m.escaped && this->set(m, after))
           pushSet(m, after);
       }
       continue;
@@ -3599,7 +3792,7 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
     // 0x4a4dd2 asks 0x50e4e8 first: no catch while its set is bCaughtGuest,
     // bCaughtPrey or bCaughtEgg, nor of a guest whose slot 0x260 says no -
     // ours: its chase is over once it catches, huntAnimal -1)
-    if (m.huntAnimal >= 0 && !busy(m) && !standingOff(m)) {
+    if (m.huntAnimal >= 0 && !busyWith(m, this->carried) && !standingOff(m)) {
       Member *p = this->member(m.huntAnimal);
       bool contact=p && bodyDistance(m,m.x,m.y,bodyHeight(m,m.x,m.y,m.swimZ),*p,p->x,p->y,
                        bodyHeight(*p,p->x,p->y,p->swimZ)) <= 1.08f;
@@ -3658,24 +3851,7 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
           m.path.clear();
           m.pathAt = 0;
           m.stack.clear();
-          // (by where it is - zoo.exe 0x588d47 on unit +0x258: in a tank at
-          // its surface the surface ball, under it the submerged ball; a
-          // swimmer in the water its water ball; else the dust ball - and
-          // the dust ball if it hasn't the one asked for)
-          std::string ball = "dustball";
-          if (this->tankAt && this->tankAt(m.x, m.y) >= 0) {
-            bool top = !this->tankDepth || !underwaterNow(m);
-            ball = top ? "surfaceball" : "submergedball";
-          } else if (onWater(m)) {
-            ball = "waterball";
-          }
-          if (ball != "dustball" && !this->typeList[m.type].anims[sub(m)].count(ball) &&
-              !this->typeList[m.type].anims[0].count(ball))
-            ball = "dustball";
-          float secs = std::max(1.0f, animSeconds(m, ball));
-          play(m, ball, Member::Mode::Loop, secs);
-          m.killIn = secs;
-          playSound(m, "dustball");
+          startDustBall(m);
           continue;
         }
       }
@@ -3719,10 +3895,34 @@ void Animals::update(float seconds, double simSeconds, const WorldMap &map, cons
         continue;
       }
     }
-    if (m.tranquilised) {
-      if (m.animTime >= m.playFor && m.anim != "sleep" && m.anim != "lie_idle")
-        play(m, this->typeList[m.type].anims[0].count("sleep") ? "sleep" : "lie_idle", Member::Mode::Loop, 3600.0f);
-      continue;
+    // Caught up with a member of staff (0x4a6043, no guest: 0x588b2e): its
+    // bCaughtPrey, whose fDustBall has the prey eaten there and then
+    // (0x588d47 -> 0x588c2d -> animalEatenMessage 0x50e648: 11002 "%1s has
+    // been eaten by %2s.", in red, the predator its unit; unitMarkRemoved
+    // 0x4fa78e). measured: 2026-12-23 (the Lab's Play original, a T. rex let
+    // loose by a keeper and a guide): gone 0.2 s after the catch
+    if (m.huntStaff >= 0 && this->staffAt && !m.tranquilised && !m.boxed) {
+      float px = 0, py = 0;
+      std::string name;
+      if (this->staffAt(m.huntStaff, px, py, &name) && Pathfinder::arrived(m.x, m.y, px, py, 0.6f)) {
+        ZT_STEP("0x588c2d", "Catches a member of staff", {"staff", name}, {"chased for (s)", this->now - m.chaseStart});
+        const int staff = m.huntStaff;
+        m.huntStaff = -1;
+        m.path.clear();
+        m.pathAt = 0;
+        m.stack.clear();
+        startDustBall(m);
+        if (this->rm) {
+          std::string text = this->rm->getString(11002);
+          for (const auto &[key, value] : {std::pair<const char *, std::string>{"%1s", name}, {"%2s", m.name}})
+            if (size_t at = text.find(key); at != std::string::npos)
+              text.replace(at, 3, value);
+          this->notices.push_back({text, 2, m.id});
+        }
+        if (this->staffEaten)
+          this->staffEaten(staff);
+        continue;
+      }
     }
     // Over the fence it's crossing: the moment it's on the far side, the
     // fence is broken if it bashed (or jumped with any bash strength) its
@@ -5258,9 +5458,8 @@ std::vector<std::pair<int, int>> Animals::fleeRing(int x, int y, int fromX, int 
 // band's happiness and health change; then, for one not at its show (slot
 // 0x22c), the water's level (tank +0x188) outside cDepthMin..cDepthMax (when
 // they differ), cDepthChange; and the wrong water (0x4936df, as the rating's
-// saltWrong), cSalinityChange and cSalinityHealthChange. The depth one is
-// also skipped by the original when the tank's +4 is set - not worked out;
-// not asked here
+// saltWrong), cSalinityChange and cSalinityHealthChange. No depth one in a
+// show tank (0x439024: the tank's +4, its show)
 void Animals::murkyWaterTick(Member &m, const WorldMap &map, const Fences &fences) {
   (void)map;
   if (m.murkyCheck-- != 0)
@@ -5279,7 +5478,7 @@ void Animals::murkyWaterTick(Member &m, const WorldMap &map, const Fences &fence
       m.health += t.murkyHealthChange[band];
       break;
     }
-  if (m.showTank < 0 && t.depthMin != t.depthMax) {
+  if (m.showTank < 0 && !ex->show && t.depthMin != t.depthMax) {
     const int level = fences.waterLevel(*ex);
     if (level < t.depthMin || t.depthMax < level)
       m.pending += t.depthChange;
@@ -5338,7 +5537,7 @@ void Animals::breathTick(Member &m) {
 // maybe caught it; now and then ill anyway. An egg runs it too
 // (animalUpdate 0x437620: animalEggTick, then this - its illness rolls
 // passed over)
-void Animals::healthTick(Member &m) {
+void Animals::healthTick(Member &m, const WorldMap &map, const Fences &fences) {
   const Type &t = this->typeList[m.type];
   if (--m.healthCheck >= 0)
     return;
@@ -5382,7 +5581,7 @@ void Animals::healthTick(Member &m) {
   // chasing (+0x3a4): where it may lie down (0x440a37), bSick asked for
   // next (0x4301b7 - not taken while it's in its bSick or another set is
   // asked for, and then nothing more); "Not feeling well" and cSickChange
-  if (m.health * 100 <= t.pctHits * t.maxHits && !m.escaped && m.prey < 0 && m.huntAnimal < 0 &&
+  if (m.health * 100 <= t.pctHits * t.maxHits && !m.escaped && m.prey < 0 && m.huntStaff < 0 && m.huntAnimal < 0 &&
       (!mayRest(m) || requestSet(m, "bsick"))) {
     float was = m.pending;
     m.pending += t.sickChange;
@@ -5394,13 +5593,9 @@ void Animals::healthTick(Member &m) {
   // and its joined habitats (habitatSickCount 0x440d0e(h, 1) - the count
   // kept at the last rating, +0xa0), taken down to the habitat's animals
   // (animalHabitatAnimalCount 0x440cf6, habitatAnimalCount 0x412167) when
-  // above it, less itself when sick; any left. ours: counted now, not at
-  // the last rating; joined habitats (+0x8) not modelled, as for the angry
-  // ones below
+  // above it, less itself when sick; any left: others()
   if (!m.egg) {
-    bool othersSick = false;
-    for (const Member &o : this->list)
-      othersSick = othersSick || (o.id != m.id && o.exhibit == m.exhibit && o.exhibit >= 0 && o.sick);
+    const bool othersSick = others(m, map, fences, [](const Member &o) { return o.sick; });
     // (the illness rolls: 0x42373d, ill to cMinHits as above - 0x430fa3,
     // 0x5daadd)
     std::uniform_int_distribution<int> pct(0, 99);
@@ -5436,12 +5631,81 @@ void Animals::healthTick(Member &m) {
     this->notices.push_back({this->unitText(m, 10010), 2, -1});
 }
 
+// Any other such animal its habitat counts (zoo.exe animalCountAngryNeighbours
+// 0x4216c5, animalCountSickNeighbours 0x4235f1): its habitat's (slot 0x24c)
+// count and the joined ones' (0x42179a(1), 0x440d0e(h, 1): the +0x8 set - a
+// tank's lands, a land's tanks), less one for itself. Each habitat's count is
+// over its list (habitatAnimalList 0x446436, from animalRateExhibit at
+// 0x4452e3), and a land's takes in the amphibious ones in its joined tanks:
+// one of those is on both lists, so it counts itself once over - copied as it
+// is. ours: counted now, not at the last rating
+bool Animals::others(const Member &m, const WorldMap &map, const Fences &fences,
+                     const std::function<bool(const Member &)> &such) const {
+  if (m.exhibit < 0)
+    return false;
+  // (the tank it's in, when it counts as being on that tank's land)
+  auto tankOf = [&](const Member &o) {
+    const int at = fences.exhibitAt(static_cast<int>(std::floor(o.x)), static_cast<int>(std::floor(o.y)));
+    const Fences::Exhibit *e = at >= 0 && at != o.exhibit ? fences.exhibit(at) : nullptr;
+    return e && e->tank ? at : -1;
+  };
+  auto joined = [&](int a, int b) {
+    const Fences::Exhibit *ea = fences.exhibit(a), *eb = fences.exhibit(b);
+    if (!ea || !eb || ea->tank == eb->tank)
+      return false;
+    const std::vector<int> lands = fences.joinedLands(ea->tank ? a : b, map);
+    return std::find(lands.begin(), lands.end(), ea->tank ? b : a) != lands.end();
+  };
+  for (const Member &o : this->list) {
+    if (o.exhibit < 0 || !such(o))
+      continue;
+    const int tank = tankOf(o);
+    if (o.id == m.id ? tank >= 0 && joined(tank, m.exhibit)
+                     : o.exhibit == m.exhibit || tank == m.exhibit || joined(o.exhibit, m.exhibit) ||
+                           (tank >= 0 && joined(tank, m.exhibit)))
+      return true;
+  }
+  return false;
+}
+
 void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
   // (an egg only waits to hatch - and its health is checked: animalUpdate
   // 0x437620 runs animalEggTick, then animalCheckHealth 0x4389aa)
   if (m.egg) {
     eggTick(m);
-    healthTick(m);
+    healthTick(m, map, fences);
+    // The rest of an egg's tick: animalUpdate 0x437620 runs every check on an egg
+    // too. Hunger, drinking, water and the fence test pass it over (+0x395); the
+    // others go on. What they find waits (+0x2ac, +0x2c4: 0x4378df adds nothing
+    // to an egg, 0x4cb159) and is the baby's at its first tick - its captivity
+    // (0x439952), angry neighbours (0x421726) and tiredness (0x4215dc: an egg
+    // can't lie down). It grows (0x438663) and ages (0x4385e5) in the egg, and
+    // its company countdown runs out there for good (0x4386a9, below).
+    // measured: 2026-12-23, each check run 65 times on a copy of the original's
+    // memory, on an animal and on the same one as an egg
+    // (ours: tiredness goes straight on its energy, nothing reads an egg's)
+    const Type &t = this->typeList[m.type];
+    if (--m.captivityCheck < 0) {
+      m.captivityCheck = kCaptivityCheck - 1;
+      m.pending -= t.captivity;
+    }
+    if (--m.otherCheck < 0) {
+      m.otherCheck = kOtherCheck - 1;
+      if (t.otherAnimalAngryChange < 0 &&
+          others(m, map, fences, [](const Member &o) { return o.happiness <= -81; }))
+        m.pending += t.otherAnimalAngryChange;
+    }
+    if (--m.energyCheck < 0) {
+      m.energyCheck = kEnergyCheck - 1;
+      tirednessCheck(m);
+    }
+    if (t.babyToAdult > 0)
+      m.grow++;
+    if (--m.reproductionCheck < 0) {
+      m.reproductionCheck = 19;
+      m.life -= 20;
+    }
+    m.socialCheck--;
     return;
   }
   ZT_FN("0x4378df", "Its status tick (once a second)");
@@ -5500,7 +5764,13 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     ZT_STEP("0x4378df", "Captivity (every 20)", {"cCaptivity", t.captivity}, {"pending", was, m.pending});
   }
   countGuestCrowd(m, fences);
-  if (--m.socialCheck < 0) {
+  // (due in an egg - above - or while it's busy in a show, slot 0x22c,
+  // the check's passed over with its countdown left at -1 - 0x421c7c - and
+  // it asks for exactly 0: such an animal never minds its company again.
+  // measured: 2026-12-23, 0x4386a9 itself run on a copy of the original's
+  // memory, the animal made an egg, or its slot 0x22c saying yes, for 10
+  // ticks: no change ever after)
+  if (m.socialCheck-- == 0 && m.showTank < 0) {
     m.socialCheck = kSocialCheck - 1;
     float was = m.pending;
     int kind, kindAdults, adults, tiles;
@@ -5545,16 +5815,13 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     // zoo.exe animalCheckAngryNeighbours 0x438e70 (0x4216c5): its habitat's
     // animals with +0x3aa - happiness -81 or below, animalUpdateHappiness
     // 0x437a10 - counted by animalRateExhibit 0x444827 (+0x98), less itself;
-    // none on zoo ground (habitat +0x2c: not in an exhibit). ours: counted
-    // now, not at the last rating; joined habitats (+0x8) not modelled
-    if (t.otherAnimalAngryChange < 0 && m.exhibit >= 0)
-      for (const Member &o : this->list)
-        if (o.id != m.id && o.exhibit == m.exhibit && o.happiness <= -81) {
-          float was = m.pending;
-          m.pending += t.otherAnimalAngryChange;
-          ZT_STEP("0x4378df", "Another here is very angry", {"other", o.name}, {"pending", was, m.pending});
-          break;
-        }
+    // none on zoo ground (habitat +0x2c: not in an exhibit): others()
+    if (t.otherAnimalAngryChange < 0 &&
+        others(m, map, fences, [](const Member &o) { return o.happiness <= -81; })) {
+      float was = m.pending;
+      m.pending += t.otherAnimalAngryChange;
+      ZT_STEP("0x4378df", "Another here is very angry", {"pending", was, m.pending});
+    }
   }
   // "Not enough keepers" (zoo.exe animalCheckKeepers 0x438d31, from
   // animalUpdate 0x437620 every cKeeperCheck, 30): the animal's +0x378 under
@@ -5584,15 +5851,16 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
       std::any_of(m.stack.begin(), m.stack.end(), [](const auto &f) { return f.first == "beat"; }))
     consumeFood(m);
   if (m.eating) {
-    // animalEatFood 0x4fd951: loose (+0x3a3) or none left of its food
-    // (0x4fdb3a) - animalStopEating. Else, with units still left after the
+    // animalEatFood 0x4fd951: loose (+0x3a3), none left of its food
+    // (0x4fdb3a) or on a lake tile (tile +0x83 & 3) - animalStopEating. Else, with units still left after the
     // mouthful (0x4fdbc9 returns the food's +0x154), bEat asked for next -
     // forced over whatever was asked, and not replaceable (setBehaviourSet
     // 0x4300f6 with 0, 1), so a bSleep or bSick asked for during the meal
     // isn't taken - unless bEat is asked already or it can't lie down here
     // (0x440a37). (A cKeepMoving kind never gets here: eating isn't set)
     const auto *food = this->items ? this->items->item(m.foodItem) : nullptr;
-    if (m.escaped || !food || food->units <= 0) {
+    if (m.escaped || !food || food->units <= 0 ||
+        isWater(map, static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)))) {
       stopEating(m);
     } else if (m.nextSet != "beat" && mayRest(m)) {
       m.nextSet = "beat";
@@ -5667,7 +5935,7 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
   }
   murkyWaterTick(m, map, fences);
   breathTick(m);
-  healthTick(m);
+  healthTick(m, map, fences);
   // Tiredness (0x4384ba, every cEnergyCheck 30): not while it sleeps; else
   // cEnergyIncrement x animal +0x2d8 more (measured: +0x2d8 is 1 on every
   // animal sampled in the running original, 2026-11-16), no more than
@@ -5678,11 +5946,9 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
   // in its bSleep - cut short, it's refreshed as if it had woken)
   if (m.sleeping) {
     m.energyCheck = kEnergyCheck - 1;
-    if (!m.stack.empty() && m.nextSet != "bsleep" &&
+    if ((m.tranquilised || !m.stack.empty()) && m.nextSet != "bsleep" &&
         std::none_of(m.stack.begin(), m.stack.end(), [](const auto &f) { return f.first == "bsleep"; })) {
-      m.sleeping = false;
-      m.energy = 0;
-      m.lastSlept = this->now;
+      wakeUp(m);
       ZT_STEP("0x4384ba", "Refreshed after sleeping (its bSleep cut short)", {"energy", 0.0});
     }
   } else if (--m.energyCheck < 0) {
@@ -5803,8 +6069,11 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
   // from an adult that hunts them within 7 (or from one chasing them at
   // play); an adult hunter goes after the nearest animal it lists within 5
   // (cPreyRadius) - no chance, no hunger - unless one that hunts it is near,
-  // or it's busy with itself (0x420fed: sick, asleep, eating...)
-  if (!busy(m)) {
+  // or it's busy with itself (0x420fed: sick, asleep, eating...). Loose, the
+  // same among those on the zoo's grounds. measured: 2026-12-23 (the Lab's
+  // Play original, a lioness and three zebras loose): it hunted one, caught
+  // it, and went straight after the next as it ran
+  if (!busyWith(m, this->carried)) {
     if (--m.huntCheck <= 0) {
       m.huntCheck = 2;
       // (standing its ground in a stand-off: no running till it's over)
@@ -5837,7 +6106,7 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
         // 0x431834, the task's end)
         m.fleeFrom = -1;
       }
-      if (m.fleeFrom < 0 && (m.huntAnimal < 0 || m.tag) && !m.baby && !occupied(m) &&
+      if (m.fleeFrom < 0 && m.prey < 0 && m.huntStaff < 0 && m.mauling < 0 && (m.huntAnimal < 0 || m.tag) && !m.baby && !occupied(m) &&
           (!t.preyIds[sub(m)].empty() || t.eatsEggs)) {
         const Member *best = nullptr;
         float bestD = 1e30f;
@@ -5901,35 +6170,49 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
     m.huntAnimal = -1;
     m.fleeFrom = -1;
   }
-  // A loose predator hunts (cEscapedCheck 2 ticks; cPreyRadius 5): the
-  // nearest man in reach, chased at its run (cFastRate), given up after
-  // cChaseTimeOut 10 s. (a young one only with cBabiesAttack, type +0x3d4:
-  // the prey test, slot 0x304 0x4391a2)
-  if (t.eatsPeople && m.escaped && !m.boxed && (!m.baby || t.babiesAttack) && !m.tranquilised && !m.dying &&
-      m.mauling < 0) {
-    if (m.prey >= 0) {
-      float px = 0, py = 0;
-      if (!this->preyAt || !this->preyAt(m.prey, px, py) || this->now - m.chaseStart > 10.0) {
-        m.prey = -1;
-      } else {
-        m.stack.clear();
-        m.moveAnim = "run";
-        m.speed = t.forAge(m.baby).fast;
-        walkTo(m, px, py, map, fences);
-      }
-    } else if (--m.preyCheck <= 0) {
+  // A loose predator hunts (zoo.exe 0x438514 -> 0x43954c, cEscapedCheck 2
+  // ticks; cPreyRadius 5): the nearest of what it lists, guests (men) and
+  // staff alike, outside the exhibits as it is - task 0x74, at its
+  // bChasePrey's pace, till it's caught, gone or can't be reached: there's no
+  // time limit on it (cChaseTimeOut is for one of its own kind, at play:
+  // 0x4a5508). measured: 2026-12-23 (the Lab's Play original, a T. rex by
+  // each of three staff): keeper caught after 13.4 s, guide 11.9; the
+  // maintenance worker got away, the T. rex still after it 9.4 s on, 7.6
+  // tiles off. (a young one only with cBabiesAttack, type +0x3d4: the prey
+  // test, slot 0x304 0x4391a2)
+  const std::set<int> &lists = t.preyIds[m.baby ? 2 : m.female ? 1 : 0];
+  if ((t.eatsPeople || !lists.empty()) && m.escaped && !m.boxed && (!m.baby || t.babiesAttack) && !m.tranquilised &&
+      !m.dying && m.mauling < 0 && m.victim < 0 && m.killIn <= 0 && m.fleeFrom < 0) {
+    float px = 0, py = 0;
+    // (an animal it lists that's nearer, picked just now, comes first)
+    const Member *game = this->member(m.huntAnimal);
+    if (m.prey < 0 && m.huntStaff < 0 && (!game || m.huntStart == this->now) && --m.preyCheck <= 0) {
       m.preyCheck = 2;
-      int g = this->findPrey ? this->findPrey(m.x, m.y, 5.0f) : -1;
-      float px = 0, py = 0;
-      if (g >= 0 && this->preyAt && this->preyAt(g, px, py)) {
-        m.prey = g;
+      const int guest = t.eatsPeople && this->findPrey ? this->findPrey(m.x, m.y, 5.0f) : -1;
+      const int staff = this->findStaffPrey ? this->findStaffPrey(lists, m.x, m.y, 5.0f) : -1;
+      m.prey = guest;
+      if (staff >= 0) {
+        float gx = 0, gy = 0;
+        const bool man = personAt(m, gx, gy);
+        if (this->staffAt && this->staffAt(staff, px, py, nullptr) &&
+            (!man || std::hypot(px - m.x, py - m.y) < std::hypot(gx - m.x, gy - m.y))) {
+          m.huntStaff = staff;
+          m.prey = -1;
+        }
+      }
+      if (game && personAt(m, px, py)) {
+        if (std::hypot(game->x - m.x, game->y - m.y) <= std::hypot(px - m.x, py - m.y))
+          m.prey = m.huntStaff = -1;
+        else
+          m.huntAnimal = -1;
+      }
+      if (m.prey >= 0 || m.huntStaff >= 0) {
+        ZT_STEP("0x43954c", "Loose, goes after someone it lists (cPrey, within 5: cPreyRadius)", {"guest", m.prey},
+                {"staff", m.huntStaff});
         m.chaseStart = this->now;
-        m.stack.clear();
-        m.moveAnim = "run";
-        m.speed = t.forAge(m.baby).fast;
-        walkTo(m, px, py, map, fences);
       }
     }
+    chasePerson(m, map, fences);
   }
   // A shelter or toy now and then (zoo.exe 0x438f20: every 20 ticks, a
   // cBuildingUseChance chance, with no building goal yet - 0x43735c)
@@ -5967,7 +6250,10 @@ void Animals::tick(Member &m, const WorldMap &map, const Fences &fences) {
 void Animals::rampageNow(Member &m) {
   if (!m.rampaging || m.egg || m.eaten || m.boxed || m.tranquilised || m.dying || m.id == this->carried ||
       m.claimedBy >= 0 || m.caughtBy >= 0 || m.victim >= 0 || m.showTank >= 0 || m.building >= 0 || m.inside ||
-      m.huntAnimal >= 0 || m.prey >= 0 || m.fleeFrom >= 0 || m.avoidPending >= 0 || m.tagWish)
+      m.huntAnimal >= 0 || m.prey >= 0 || m.huntStaff >= 0 || m.killIn > 0 || m.fleeFrom >= 0 || m.avoidPending >= 0 || m.tagWish)
+    return;
+  // (loaded on a walk: chooseBehaviour begins the set and keeps the walk)
+  if (m.savedX >= 0 && !m.savedAir && m.stack.empty())
     return;
   const std::string playing = m.stack.empty() ? "" : m.stack.front().first;
   if (playing == "bsleep" || playing == "bsick" || m.nextSet == "bsleep" || m.nextSet == "bsick") {

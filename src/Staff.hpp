@@ -287,6 +287,10 @@ public:
     // (keepers too: the tiles they found no way to in a habitat, emptied as
     // their duties there begin and end - zoo.exe 0x49f3ca, 0x49ebe7)
     std::vector<std::pair<int, int>> invalid;
+    // A maintenance worker at a job when the original saved the zoo: the
+    // job's tile (task 0x78's second place, 0x454aaf), taken first; -1 none.
+    // Not saved
+    int savedWorkX = -1, savedWorkY = -1;
     float invalidClear = 0;
     // Maintenance: the work list entry it holds (zoo.exe unit +0x2c0; a
     // WorkEntry's id, -1 none). Not saved: a load empties the list
@@ -367,6 +371,9 @@ public:
   Fences::Fit canPlaceMember(float x, float y, const WorldMap &map, const Fences &fences, int access = -1) const;
   int hire(int type, float x, float y, const WorldMap &map, const Fences &fences, int facing = 0);
   void fire(int id);
+  // For a loose predator (zoo.exe 0x43954c): the nearest of these types
+  // (cNameID) within a radius, outside the exhibits (-1: none)
+  int nearestPrey(const std::set<int> &names, float x, float y, float radius, const Fences &fences) const;
   // Picked up (Move Staff Member) and put down again
   void moveTo(int id, float x, float y);
   // A staff member just put down (hired, or set down again): a keeper inside an exhibit begins its duties there

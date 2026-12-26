@@ -28,7 +28,8 @@ void worldTerrainCulling(bool enabled) { cullTerrainTiles = enabled; }
 // fitted to screenshots of the original game. Terrain types
 // blend: every grid vertex mixes the terrains of the tiles around it, so a
 // transition fades across one tile on each side of the edge. Types with
-// blend=0 in tiletex.cfg (concrete, asphalt) stay hard-edged.
+// blend=0 in tiletex.cfg (concrete, asphalt) stay hard-edged, and so does the
+// ground either side of a fence, a tank's wall or a cliff (terrainNeighbours).
 //
 // Rendering runs in VIEW grid coordinates (u down-right, v down-left on
 // screen); the view rotation maps them to world tiles. Rotation 0 is the
@@ -91,14 +92,13 @@ const SDL_Color kFallbackColors[NUM_TERRAIN_TYPES] = {
 const SDL_Color kUnknownColor = {255, 0, 255, 255};
 
 // Grid line tones. The shapes come from tiles.ztd's grid bitmaps (n*.bmp
-// north edge, e*.bmp east edge: a 2 px line, upper and lower tone). The
-// colours are as the original shows them on screen, averaged over land and
-// water on Death Mountain (its display shifts the bitmaps' (84,59,49),
-// (163,115,95) and (113,79,66) darker and more orange)
-const SDL_Color kGridNorthUpper = {60, 27, 0, 255};
-const SDL_Color kGridNorthLower = {108, 75, 48, 255};
-const SDL_Color kGridEastUpper = {170, 120, 82, 255};
-const SDL_Color kGridEastLower = {84, 50, 20, 255};
+// north edge, e*.bmp east edge: a 2 px line, upper and lower tone).
+// measured: the pixels of the original's picture along a tank's ground edges
+// (12-26, Lab side by side), where it draws the same bitmaps
+const SDL_Color kGridNorthUpper = {82, 56, 41, 255};
+const SDL_Color kGridNorthLower = {106, 76, 65, 255};
+const SDL_Color kGridEastUpper = {156, 113, 90, 255};
+const SDL_Color kGridEastLower = {106, 76, 65, 255};
 
 // Ground shading, fitted to the original game: screenshots of 16 maps were
 // divided by our unlit render and regressed against our per-pixel world
@@ -579,10 +579,62 @@ void WorldRenderer::flushBuckets(SDL_Renderer *renderer) {
 // PER-MAP CACHE: vertex lighting and terrain blending (world space)
 // ============================================================================
 
+void WorldRenderer::setFencedSides(std::vector<uint8_t> sides) {
+  if (sides == fencedSides)
+    return;
+  fencedSides = std::move(sides);
+  fencedEpoch++;
+}
+
+// zoo.exe 0x4ac3f9: the terrain a neighbour counts as in a tile's blend, its
+// own where they don't blend. Both types blend (tiletex.cfg blend, type +0xc);
+// one to the side: the tile's side code there (+0x82) flat or sloped, no
+// cliff, and no fence on that side of it nor on the side of the neighbour
+// facing it (+0x14, a piece a side); one at a corner: the same all the way
+// round through one of the two tiles beside both
+void WorldRenderer::terrainNeighbours(const WorldMap &map, SpriteDatabase &spriteDB, int x, int y,
+                                      uint8_t out[8]) const {
+  static const int dx[8] = {0, 1, 1, 1, 0, -1, -1, -1}, dy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+  const int W = map.getWidth();
+  const MapTile *tile = map.getTile(x, y);
+  const uint8_t own = tile ? tile->terrainType : 0;
+  std::fill(out, out + 8, own);
+  auto blends = [&](const MapTile *t) { return t && t->terrainType < NUM_TERRAIN_TYPES && spriteDB.terrainBlends(t->terrainType); };
+  if (!blends(tile))
+    return;
+  auto fenced = [&](int tx, int ty, int side) {
+    const size_t i = static_cast<size_t>(ty) * W + tx;
+    return i < fencedSides.size() && (fencedSides[i] >> (side / 2) & 1);
+  };
+  // (from a tile over its side to the next: open, and its ground blending.
+  // ours: a cliff asked of the corners - the edges at the same heights - as
+  // the side codes are made from them, 0x45e1c2)
+  auto open = [&](int tx, int ty, int side) {
+    const int nx = tx + dx[side], ny = ty + dy[side];
+    const MapTile *t = map.getTile(tx, ty), *n = map.getTile(nx, ny);
+    if (!t || !blends(n) || fenced(tx, ty, side) || fenced(nx, ny, (side + 4) & 7))
+      return false;
+    static const int here[4][2] = {{CORNER_X0Y0, CORNER_X1Y0}, {CORNER_X1Y0, CORNER_X1Y1}, {CORNER_X0Y1, CORNER_X1Y1}, {CORNER_X0Y0, CORNER_X0Y1}};
+    static const int there[4][2] = {{CORNER_X0Y1, CORNER_X1Y1}, {CORNER_X0Y0, CORNER_X0Y1}, {CORNER_X0Y0, CORNER_X1Y0}, {CORNER_X1Y0, CORNER_X1Y1}};
+    const int k = side / 2;
+    return t->cornerHeight[here[k][0]] == n->cornerHeight[there[k][0]] &&
+           t->cornerHeight[here[k][1]] == n->cornerHeight[there[k][1]];
+  };
+  for (int side = 0; side < 8; side += 2)
+    if (open(x, y, side))
+      out[side] = map.getTile(x + dx[side], y + dy[side])->terrainType;
+  for (int corner = 1; corner < 8; corner += 2) {
+    const int a = corner - 1, b = (corner + 1) & 7;
+    if ((open(x, y, a) && open(x + dx[a], y + dy[a], b)) || (open(x, y, b) && open(x + dx[b], y + dy[b], a)))
+      out[corner] = map.getTile(x + dx[corner], y + dy[corner])->terrainType;
+  }
+}
+
 void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) {
   const int W = map.getWidth(), H = map.getHeight();
   cache.map = &map;
   cache.generation = map.getGeneration();
+  cache.fenced = fencedEpoch;
   cache.cornerLight.assign(static_cast<size_t>(W) * H * 4, 1.0f);
   cache.cornerNormal.assign(static_cast<size_t>(W) * H * 12, 0.0f);
   cache.overlayStart.assign(static_cast<size_t>(W) * H + 1, 0);
@@ -619,12 +671,14 @@ void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) 
       // this vertex at the same height (a cliff splits the vertex)
       float weights[NUM_TERRAIN_TYPES][4] = {};
       bool ownBlends = spriteDB.terrainBlends(tile->terrainType);
+      uint8_t around[8];
+      terrainNeighbours(map, spriteDB, x, y, around);
+      // (the three neighbours meeting at each corner, in the round of eight)
+      static const int atCorner[4][3] = {{6, 7, 0}, {0, 1, 2}, {2, 3, 4}, {4, 5, 6}};
       for (int c = 0; c < 4; c++) {
         int vx = x + cdx[c], vy = y + cdy[c];
         int myH = tile->cornerHeight[c];
         float nx = 0, ny = 0, nz = 0;
-        int blendCount = 0;
-        int typeCount[NUM_TERRAIN_TYPES] = {};
         for (int oy = vy - 1; oy <= vy; oy++) {
           for (int ox = vx - 1; ox <= vx; ox++) {
             const MapTile *o = map.getTile(ox, oy);
@@ -635,11 +689,6 @@ void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) 
               const float *n = &fn[(static_cast<size_t>(oy) * W + ox) * 3];
               nx += n[0]; ny += n[1]; nz += n[2];
             }
-            if (o->terrainType < NUM_TERRAIN_TYPES &&
-                spriteDB.terrainBlends(o->terrainType)) {
-              typeCount[o->terrainType]++;
-              blendCount++;
-            }
           }
         }
         cache.cornerLight[ti * 4 + c] = groundLight(nx, ny, nz);
@@ -649,9 +698,10 @@ void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) 
           cache.cornerNormal[ti * 12 + c * 3 + 1] = ny / nlen;
           cache.cornerNormal[ti * 12 + c * 3 + 2] = nz / nlen;
         }
-        if (ownBlends && blendCount > 0) {
-          for (int t = 0; t < NUM_TERRAIN_TYPES; t++)
-            weights[t][c] = typeCount[t] / float(blendCount);
+        if (ownBlends && tile->terrainType < NUM_TERRAIN_TYPES) {
+          weights[tile->terrainType][c] += 0.25f;
+          for (int k : atCorner[c])
+            weights[around[k]][c] += 0.25f;
         }
       }
 
@@ -702,7 +752,7 @@ void WorldRenderer::renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
 
   mapWidthCache = mapWidth;
   mapHeightCache = mapHeight;
-  if (cache.map != &map || cache.generation != map.getGeneration())
+  if (cache.map != &map || cache.generation != map.getGeneration() || cache.fenced != fencedEpoch)
     rebuildCache(map, spriteDB);
 
   // ours: the whole ground as it was last drawn, while nothing it's made
@@ -713,6 +763,7 @@ void WorldRenderer::renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
     key.renderer = renderer;
     key.generation = map.getGeneration();
     key.textureEpoch = spriteDB.textureEpoch();
+    key.fenced = fencedEpoch;
     key.cameraX = camera.x;
     key.cameraY = camera.y;
     key.centreX = camera.screenCenterX;
@@ -1176,7 +1227,21 @@ void WorldRenderer::renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
       // heights so it follows slopes and sits on top of cliffs. Same lines
       // as the original's tiles.ztd grid bitmaps (n*.bmp / e*.bmp): 2 px,
       // an upper and a lower tone, under any objects on the tile
-      if (gridVisible || toolGrid) {
+      // Without the grid, an edge at a drop still has its line (zoo.exe tile
+      // picture 0x4aecb2, its flags +0x2c / +0x2d set at 0x4af1fc and
+      // 0x4af452, drawn at 0x4401b5 / 0x44020d): the two edges at different
+      // heights, and the ground behind reaching under this tile's higher
+      // corner, or this edge rising toward its right end
+      auto dropEdge = [&](int du, int dv, int a, int na, int b, int nb) {
+        ViewTile n = viewTile(u + du, v + dv);
+        if (!n.tile || (h[a] == n.h[na] && h[b] == n.h[nb]))
+          return false;
+        return std::min(n.h[na], n.h[nb]) < std::max(h[a], h[b]) || h[a] < h[b];
+      };
+      const bool gridOn = gridVisible || toolGrid;
+      const bool northLine = gridOn || dropEdge(-1, 0, VL, VB, VT, VR);
+      const bool eastLine = gridOn || dropEdge(0, -1, VT, VL, VR, VB);
+      if (northLine || eastLine) {
         auto edge = [&](SDL_FPoint a, SDL_FPoint b, SDL_Color upper,
                         SDL_Color lower) {
           auto band = [&](float top, SDL_Color c) {
@@ -1190,8 +1255,10 @@ void WorldRenderer::renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
           band(-1.0f, upper);
           band(0.0f, lower);
         };
-        edge(p[VL], p[VT], kGridNorthUpper, kGridNorthLower); // n*.bmp
-        edge(p[VT], p[VR], kGridEastUpper, kGridEastLower);   // e*.bmp
+        if (northLine)
+          edge(p[VL], p[VT], kGridNorthUpper, kGridNorthLower); // n*.bmp
+        if (eastLine)
+          edge(p[VT], p[VR], kGridEastUpper, kGridEastLower);   // e*.bmp
       }
     }
     flushBuckets(renderer);

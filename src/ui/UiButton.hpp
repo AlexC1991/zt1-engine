@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include "UiElement.hpp"
+#include "../CompassDirection.hpp"
 
 // Forward declarations to avoid include cycles.
 class IniReader;
@@ -23,6 +24,11 @@ public:
 
   UiAction handleInputs(std::vector<Input> &inputs);
   void draw(SDL_Renderer *renderer, SDL_Rect *layout_rect);
+  // Whether a point is on the button: its picture's drawn pixels, not its
+  // rectangle, unless the layout says transparent=0 (zoo.exe uiHitTest
+  // 0x4420b2, its flag +0xaf on by default at 0x4d2f1e) or colorasicon=1
+  // (+0x2b9, read at 0x51040b: a colour's square, its frame hollow)
+  bool covers(int x, int y) const;
 
   // Toggle buttons: layout state 2048 (e.g. the HUD's tree/guest/building
   // view toggles, which start on, and the toolbar's panel buttons) or 4096
@@ -133,6 +139,9 @@ private:
   bool has_select_color = false;
   bool text_grey = false; // its words drawn in graycolor (greyed out)
   bool transparent = false;
+  bool pixel_hit = true;       // (transparent= not 0: covers)
+  bool art_shown = false;      // (its animation is what's drawn, in shown_state)
+  CompassDirection shown_state = CompassDirection::N;
   SDL_Rect dest_rect = {0, 0, 0, 0};
   SDL_Rect shadow_rect = {0, 0, 0, 0};
 

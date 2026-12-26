@@ -555,6 +555,32 @@ void Animation::dropSources(const std::string &direction) {
   auto slots = this->surfaces.find(direction);
   if (slots == this->surfaces.end())
     return;
+  if (!slots->second.empty()) {
+    std::vector<DrawnMask> &masks = this->drawnMasks[direction];
+    masks.assign(slots->second.size(), DrawnMask{});
+    for (size_t i = 0; i < masks.size(); i++)
+      if (const SDL_Surface *s = this->sourceFrame(direction, i)) {
+        DrawnMask &m = masks[i];
+        m.w = s->w;
+        m.h = s->h;
+        m.drawn.resize(size_t(s->w) * s->h);
+        const int bytes = SDL_BYTESPERPIXEL(s->format);
+        for (int y = 0; y < s->h; y++) {
+          const Uint8 *row = static_cast<const Uint8 *>(s->pixels) + size_t(y) * s->pitch;
+          for (int x = 0; x < s->w; x++) {
+            Uint8 r, g, b, a;
+            if (s->format == SDL_PIXELFORMAT_RGBA32) {
+              a = row[x * 4 + 3];
+            } else {
+              Uint32 pixel = 0;
+              std::memcpy(&pixel, row + size_t(x) * bytes, bytes);
+              ZT_GetRGBA(pixel, s->format, &r, &g, &b, &a);
+            }
+            m.drawn[size_t(y) * s->w + x] = a >= 32; // (as hitTestAnchored)
+          }
+        }
+      }
+  }
   for (SDL_Surface *s : slots->second)
     if (s) {
       const size_t bytes = std::min(this->src_bytes, size_t(s->pitch) * s->h);
@@ -659,6 +685,8 @@ Animation &Animation::operator=(Animation &&other) noexcept {
     // (and its packed frames, with their unpacked ones' count)
     this->packed = std::move(other.packed);
     other.packed.clear();
+    this->drawnMasks = std::move(other.drawnMasks);
+    other.drawnMasks.clear();
     this->src_used = other.src_used;
     if (other.src_bytes) {
       g_srcHolders.erase(&other);
@@ -928,6 +956,24 @@ bool Animation::drawCastShadow(SDL_Renderer *renderer, CompassDirection directio
   const int idx[6] = {0, 1, 2, 0, 2, 3};
   RenderSettings::applyArtScaleMode(texture);
   return ZT_RenderGeometry(renderer, texture, v, 4, idx, 6) == 0;
+}
+
+bool Animation::drawnAt(int x,int y,CompassDirection direction) {
+  // (UI art lets its frames go once its textures are made: by their mask)
+  const std::string made=convertCompassDirectionToExistingAnimationString(direction,this->textures);
+  const bool mirrored=this->renderer_flip==SDL_FLIP_HORIZONTAL;
+  auto masks=this->drawnMasks.find(made);
+  if(masks!=this->drawnMasks.end() && size_t(this->current_frame)<masks->second.size()) {
+    const DrawnMask &m=masks->second[size_t(this->current_frame)];
+    if(m.w>0) {
+      if(x<0 || y<0 || x>=m.w || y>=m.h)return false;
+      return m.drawn[size_t(y)*m.w+(mirrored?m.w-1-x:x)];
+    }
+  }
+  const std::string held=convertCompassDirectionToExistingAnimationString(direction,this->surfaces);
+  auto frames=this->surfaces.find(held);auto anchor=this->anchor_points.find(held);
+  if(frames==this->surfaces.end() || frames->second.empty() || anchor==this->anchor_points.end())return true; // (not known: its box)
+  return this->hitTestAnchored(x+0.5f,y+0.5f,static_cast<float>(anchor->second.x),static_cast<float>(anchor->second.y),direction);
 }
 
 bool Animation::hitTestAnchored(float px,float py,float x,float y,CompassDirection direction,int frame) {

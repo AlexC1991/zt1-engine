@@ -30,24 +30,33 @@ bool Fences::shoreAccess(const Edge &edge,const WorldMap &map,int &tank,int &lan
   if(high-low>1 || std::abs(pool->wallTop()-tile->height)>0.25f)return false;
   tank=pool->id;land=bank->id;return true;
 }
-std::vector<int> Fences::joinedLands(int id,const WorldMap &map) const {
-  std::set<int> lands;
-  const auto *ex=exhibit(id);if(!ex || !ex->tank)return {};
-  for(const auto &[edge,p]:pieces()) {
-    if(p.tank!=id && p.tank2!=id)continue;
+// ours: how many of a tank's walls are a shore to each land beside it. A
+// shore has a tile of the tank on one side and another exhibit's on the
+// other, so only those walls are looked at, not every piece in the zoo
+static std::map<int,int> shores(const Fences &f,int id,const WorldMap &map) {
+  std::map<int,int> banks;
+  const auto *ex=f.exhibit(id);if(!ex || !ex->tank)return banks;
+  auto look=[&](int nx,int ny,const Fences::Edge &edge) {
+    const int beside=f.exhibitAt(nx,ny);
+    if(beside<0 || beside==id)return;
+    const Fences::Piece *p=f.at(edge);if(!p || (p->tank!=id && p->tank2!=id))return;
     int pool=-1,land=-1;
-    if(shoreAccess(edge,map,pool,land) && pool==id)lands.insert(land);
+    if(f.shoreAccess(edge,map,pool,land) && pool==id)++banks[land];
+  };
+  for(const auto &[x,y]:ex->tiles) {
+    look(x,y-1,Fences::Edge{true,x,y});look(x,y+1,Fences::Edge{true,x,y+1});
+    look(x-1,y,Fences::Edge{false,x,y});look(x+1,y,Fences::Edge{false,x+1,y});
   }
-  return std::vector<int>(lands.begin(),lands.end());
+  return banks;
+}
+std::vector<int> Fences::joinedLands(int id,const WorldMap &map) const {
+  std::vector<int> lands;
+  for(const auto &[land,n]:shores(*this,id,map))lands.push_back(land);
+  return lands;
 }
 int Fences::habitatRoot(int id,const WorldMap &map) const {
   const auto *ex=exhibit(id);if(!ex || !ex->tank)return id;
-  std::map<int,int> banks;
-  for(const auto &[edge,p]:pieces()) {
-    if(p.tank!=id && p.tank2!=id)continue;
-    int pool=-1,land=-1;
-    if(shoreAccess(edge,map,pool,land) && pool==id)++banks[land];
-  }
+  const std::map<int,int> banks=shores(*this,id,map);
   int root=id,count=0;
   for(auto [land,n]:banks)if(n>count){root=land;count=n;}
   return root;

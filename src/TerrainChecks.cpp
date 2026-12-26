@@ -68,6 +68,54 @@ std::string runTerrainChecks(World &world, ResourceManager *rm, int &passed, int
     for (int xx = bx; xx < bx + 9; ++xx)
       map.getTileMutable(xx, yy)->edgeBits = 0;
 
+  // --- the ground's blend stops at a fence and at a cliff (0x4ac3f9) ---
+  {
+    std::vector<MapTile> kept;
+    for (int yy = cy - 1; yy <= cy + 1; ++yy)
+      for (int xx = cx - 1; xx <= cx + 1; ++xx) {
+        MapTile *t = map.getTileMutable(xx, yy);
+        kept.push_back(*t);
+        t->terrainType = 0;
+        t->height = 0;
+        for (int &h : t->cornerHeight)
+          h = 0;
+      }
+    map.getTileMutable(cx + 1, cy)->terrainType = 2;     // sand to the side
+    map.getTileMutable(cx + 1, cy + 1)->terrainType = 2; // and at the corner
+    WorldRenderer view;
+    auto shown = [&] {
+      uint8_t n[8];
+      view.terrainNeighbours(map, SpriteDatabase::get(), cx, cy, n);
+      std::string s;
+      for (uint8_t v : n)
+        s += static_cast<char>('0' + v);
+      return s;
+    };
+    const std::string openGround = shown();
+    std::vector<uint8_t> sides(static_cast<size_t>(map.getWidth()) * map.getHeight(), 0);
+    auto fenceAt = [&](int x, int y, int bit) { sides[static_cast<size_t>(y) * map.getWidth() + x] |= static_cast<uint8_t>(1 << bit); };
+    fenceAt(cx + 1, cy, 3); // (on the neighbour's side of the edge)
+    view.setFencedSides(sides);
+    const std::string oneFence = shown(); // (the corner still open round by y+1)
+    fenceAt(cx, cy, 2);
+    view.setFencedSides(sides);
+    const std::string twoFences = shown();
+    view.setFencedSides({});
+    for (int &h : map.getTileMutable(cx + 1, cy)->cornerHeight)
+      h = 1;
+    const std::string cliff = shown();
+    out << "BLEND open " << openGround << " fence " << oneFence << " two " << twoFences << " cliff " << cliff << "\n";
+    check("ground blends with the tiles round it", openGround == "00220000");
+    check("not across a fence, the corner by the other way", oneFence == "00020000");
+    check("with both ways fenced, not at all", twoFences == "00000000");
+    check("not across a cliff", cliff == "00020000");
+    size_t i = 0;
+    for (int yy = cy - 1; yy <= cy + 1; ++yy)
+      for (int xx = cx - 1; xx <= cx + 1; ++xx)
+        *map.getTileMutable(xx, yy) = kept[i++];
+    map.touch();
+  }
+
   // --- #294: Terrain Height keeps the side codes (0x45d935 -> 0x45e1c2) ---
   // Cliffs and moats, a one-tile brush raised a unit: the tile stands a unit
   // above all four neighbours - its sides 3, theirs facing it 2

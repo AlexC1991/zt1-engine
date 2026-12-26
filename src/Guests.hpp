@@ -267,6 +267,10 @@ public:
     // food in the original is inside the stand or off to eat it - Task6b),
     // so it goes to eat it at its first pick. Not saved
     bool eatAfterLoad = false;
+    // Its task in progress in a zoo the original saved, and the tile it was
+    // walking to (resumeWalk); 0 none. Not saved
+    // (task 0x70, watching: savedX the seconds left)
+    int savedTask = 0, savedX = -1, savedY = -1;
     // The slot it took at a building (zoo.exe +0x24d, guestGoToBuilding's
     // 0x42c02b), -1 none; in a building's b<name><goal><slot> set (a bench,
     // a picnic table, the swing, the ring toss ...), the line it's at (the
@@ -396,8 +400,11 @@ public:
   // sweep 0x434df7) - fKillPrey's guest. ours: out of the zoo, as drowned
   void takeAway(int guest);
   void releaseTour(int guide);
+  // At its spot on a tour, it hears the guide's talk (Task76_GuestFollowGuide)
+  void hearGuide(Guest &g, int bonus);
   void tourTalk(int guide, int bonus);
   std::function<bool(int guide)> guideSpeaking;
+  std::function<bool(int guide, float &x, float &y)> guideAt; // where it stands
   // A guest come in at the gate (zoo.exe 0x4f6e3c ends with 0x4f7ebe, the
   // special days' flyers)
   std::function<void()> onArrive;
@@ -771,6 +778,7 @@ private:
   // A guest's walk about (zoo.exe unitWalkAbout 0x43d948, its passable
   // test ZTGuest's class slot 0x168): false when no route was made
   bool walkAbout(Guest &g);
+  bool resumeWalk(Guest &g);
   // Out of the building it was in; true: gone on at once (its ride, to eat)
   bool outNow(Guest &g);
   bool forcedOut = false; // (buildingGone: put out, guestBuy 0x42d858 with 1)

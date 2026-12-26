@@ -356,6 +356,20 @@ bool World::loadFreeform(const std::string &path) {
   staff.setShows(&shows);
   animals.findPrey = [this](float x, float y, float r) { return this->guests.nearestPrey(x, y, r); };
   animals.preyAt = [this](int g, float &x, float &y) { return this->guests.preyPosition(g, x, y); };
+  animals.findStaffPrey = [this](const std::set<int> &names, float x, float y, float r) {
+    return this->staff.nearestPrey(names, x, y, r, this->fences);
+  };
+  animals.staffAt = [this](int id, float &x, float &y, std::string *name) {
+    const Staff::Member *m = this->staff.member(id);
+    if (!m)
+      return false;
+    x = m->x;
+    y = m->y;
+    if (name)
+      *name = m->name;
+    return true;
+  };
+  animals.staffEaten = [this](int id) { this->staff.fire(id); };
   animals.caughtPrey = [this](int g, const Animals::Member &by) {
     const Animals::Type &t = this->animals.types()[by.type];
     std::string key = t.file.substr(t.file.find_last_of('/') + 1);
@@ -581,6 +595,14 @@ bool World::loadFreeform(const std::string &path) {
   };
   staff.setObjects(&placedObjects);
   guests.guideSpeaking = [this](int id) { return this->staff.guideSpeaking(id); };
+  guests.guideAt = [this](int id, float &x, float &y) {
+    const Staff::Member *m = this->staff.member(id);
+    if (m) {
+      x = m->x;
+      y = m->y;
+    }
+    return m != nullptr;
+  };
   guests.guideBonusOf = [this](int id) {
     for (const Staff::Member &m : this->staff.members())
       if (m.id == id)
@@ -799,6 +821,7 @@ bool World::loadFreeform(const std::string &path) {
 // system's update with the seconds)
 void World::update(const bool *state, float deltaTime, float inputSeconds) {
   FrameProfile::Scope profile("world update");
+  fences.indexTiles();
   // Sync mouse wheel zoom (modified by InputManager) with camera
   Camera &cam = worldRenderer.getCamera();
   cam.zoom = g_ZoomLevel;
@@ -1244,6 +1267,7 @@ void World::draw(SDL_Renderer *renderer) {
 
   // Render terrain layer
   RenderSettings::relightWorld=Features::dayNightLighting;
+  worldRenderer.setFencedSides(fences.fencedSides(worldMap.getWidth(), worldMap.getHeight()));
   {FrameProfile::Scope profile("terrain");worldRenderer.renderTerrain(renderer, worldMap, SpriteDatabase::get());}
   // addition: ground shadows belong below scenery, water and animals.
   // Disabled means no collection, raycasts, allocations or extra draw calls.
@@ -1787,116 +1811,246 @@ void World::zoomStep(int direction) {
   g_ZoomLevel = cam.zoom;
 }
 
-void World::rebuildMiniMap(SDL_Renderer *renderer, int w, int h) {
-  if (miniMapTexture) {
-    SDL_DestroyTexture(miniMapTexture);
-    miniMapTexture = nullptr;
-  }
-  miniMapGeneration = worldMap.getGeneration();
-  miniMapRotation = worldRenderer.getViewRotation();
-  miniMapW = w;
-  miniMapH = h;
-  if (w <= 0 || h <= 0 || worldMap.getWidth() == 0)
-    return;
-
-  // Colours from ui/miniclr.cfg, by terrain name ([Grass], [Sand], ...)
-  auto readColour = [](IniReader *ini, const std::string &section,
-                       SDL_Color fallback) {
-    if (!ini)
-      return fallback;
-    std::vector<std::string> c = ini->getList(section, "color");
-    if (c.size() < 3)
-      return fallback;
-    return SDL_Color{(Uint8)std::atoi(c[0].c_str()), (Uint8)std::atoi(c[1].c_str()),
-                     (Uint8)std::atoi(c[2].c_str()), 255};
+// Each tile's colour on the small map (zoo.exe 0x4445ca -> 0x48ff22), named in
+// ui/miniclr.cfg (a name it hasn't is black, as Waterfall): its terrain's, or
+// its tank's (showtank, else by its salt: 0x18c); over it, first found, staff
+// of any kind (keeper), an animal, an entrance piece (fgate: tile +0x10's
+// type 6002, 6430 or 6483), a fence on the tile's own side (tile +0x14:
+// zoowall, else tankwall, else the ground 16 darker with a path, 16 lighter
+// and less blue without), a path (16 darker), an exhibit's ground (32
+// greener); then 4 lighter for each height unit (tile +0x3c). Guests,
+// buildings and scenery aren't shown, though the file has colours for some.
+void World::miniMapColours() {
+  const int W = worldMap.getWidth(), H = worldMap.getHeight();
+  if (this->miniColour.empty())
+    if (IniReader *ini = resourceManager->getIniReader("ui/miniclr.cfg")) {
+      auto read = [&](const std::string &name) {
+        const std::vector<std::string> v = ini->getList(name, "color");
+        this->miniColour[name] = v.size() < 3 ? std::array<int, 3>{0, 0, 0}
+                                              : std::array<int, 3>{std::atoi(v[0].c_str()), std::atoi(v[1].c_str()),
+                                                                   std::atoi(v[2].c_str())};
+      };
+      for (const char *n : {"fgate", "zoowall", "tankwall", "animal", "keeper", "freshtank", "salttank", "showtank", "ScreenView"})
+        read(n);
+      for (int t = 0; t < 32; t++)
+        if (const std::string n = SpriteDatabase::get().getTerrainName(t); !n.empty())
+          read(n);
+      delete ini;
+    }
+  enum { Keeper = 1, AnimalOn = 2, Gate = 4, ZooWall = 8, TankWall = 16, AnyFence = 32 };
+  std::vector<uint8_t> on(static_cast<size_t>(W) * H, 0);
+  auto mark = [&](int x, int y, int what) {
+    if (x >= 0 && y >= 0 && x < W && y < H)
+      on[static_cast<size_t>(y) * W + x] |= static_cast<uint8_t>(what);
   };
-  IniReader *colours = resourceManager->getIniReader("ui/miniclr.cfg");
-  SDL_Color terrain[32];
-  for (int t = 0; t < 32; t++) {
-    std::string name = SpriteDatabase::get().getTerrainName(t);
-    if (name == "Waterfall")
-      name = "FreshWater";
-    terrain[t] = readColour(colours, name, SDL_Color{0, 0, 0, 255});
+  for (const Staff::Member &m : this->staff.members())
+    if (m.id != this->staff.carried)
+      mark(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)), Keeper);
+  for (const Animals::Member &m : this->animals.members())
+    if (m.id != this->animals.carried)
+      for (const auto &[x, y] : this->animals.mapTiles(m))
+        mark(x, y, AnimalOn);
+  for (const PlacedObjects::Object &o : this->placedObjects.objects()) {
+    if (o.fence || !this->fences.isZooGate(o.typeName))
+      continue;
+    std::pair<int, int> fp = this->placedObjects.footprintOf(o);
+    if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+      std::swap(fp.first, fp.second);
+    const float hx = std::max(fp.first, 1) / 4.0f, hy = std::max(fp.second, 1) / 4.0f;
+    for (int y = static_cast<int>(std::floor(o.y - hy + 0.01f)); y <= static_cast<int>(std::floor(o.y + hy - 0.01f)); y++)
+      for (int x = static_cast<int>(std::floor(o.x - hx + 0.01f)); x <= static_cast<int>(std::floor(o.x + hx - 0.01f)); x++)
+        mark(x, y, Gate);
   }
-  SDL_Color pathColour = readColour(colours, "path", SDL_Color{231, 232, 167, 255});
-  delete colours;
+  for (const auto *list : {&this->fences.pieces(), &this->fences.piecesBehind()})
+    for (const auto &[e, p] : *list) {
+      const auto &t = this->fences.types()[p.type];
+      mark(p.ownerX, p.ownerY, AnyFence | (t.zooWall ? ZooWall : 0) | (t.tank ? TankWall : 0));
+    }
+  using Colour = std::array<int, 3>;
+  Colour ground[32];
+  for (int t = 0; t < 32; t++)
+    ground[t] = this->miniColour[SpriteDatabase::get().getTerrainName(t)];
+  const Colour keeper = this->miniColour["keeper"], animal = this->miniColour["animal"], gate = this->miniColour["fgate"],
+               zooWall = this->miniColour["zoowall"], tankWall = this->miniColour["tankwall"],
+               show = this->miniColour["showtank"], salt = this->miniColour["salttank"], fresh = this->miniColour["freshtank"];
+  this->miniTiles.assign(static_cast<size_t>(W) * H, 0);
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      const MapTile *tile = worldMap.getTile(x, y);
+      const Fences::Exhibit *ex = this->fences.exhibit(this->fences.exhibitAt(x, y));
+      Colour col = ex && ex->tank ? (ex->show ? show : ex->salt ? salt : fresh) : ground[tile->terrainType & 31];
+      auto shift = [&](int r, int g, int b) {
+        const int d[3] = {r, g, b};
+        for (int k = 0; k < 3; k++)
+          col[k] = std::clamp(col[k] + d[k], 0, 255);
+      };
+      const int here = on[static_cast<size_t>(y) * W + x];
+      const bool path = worldMap.getPathType(x, y) >= 0;
+      if (here & Keeper)
+        col = keeper;
+      else if (here & AnimalOn)
+        col = animal;
+      else if (here & Gate)
+        col = gate;
+      else if (here & ZooWall)
+        col = zooWall;
+      else if (here & TankWall)
+        col = tankWall;
+      else if (path)
+        shift(-16, -16, -16);
+      else if (here & AnyFence)
+        shift(16, 16, -16);
+      else if (ex && !ex->tank)
+        shift(-32, 32, -32);
+      const int lift = tile->height * 4;
+      shift(lift, lift, lift);
+      this->miniTiles[static_cast<size_t>(y) * W + x] = 0xff000000u | (col[2] << 16) | (col[1] << 8) | col[0];
+    }
+}
 
-  // The map as a diamond filling the box, in the current view rotation:
-  // across = (u - v + V) / (U + V), down = (u + v) / (U + V)
+// Which tile of the turned map is drawn at each place on the small map, and
+// where (zoo.exe 0x4d4f0b: half as many tiles across as the box is wide, as
+// many down as it's high - 69 x 69 - the first at its left, half way down).
+// Counted along the turned map's own sides, x to the right and down, y to the
+// right and up on the small map; a turned map is one tile further along each
+// side counted backwards (0x44458a takes from the size, not size - 1), so its
+// first line there is off the map: black.
+static void miniTilePlace(int h, int firstI, int firstJ, int i, int j, int &px, int &py) {
+  px = i + j - firstI - firstJ;
+  py = (h - 1) / 2 + ((i - j) >> 1) - ((firstI - firstJ) >> 1);
+}
+bool World::miniTileAt(int i, int j, int &x, int &y) const {
+  const int r = worldRenderer.getViewRotation();
   int U, V;
   worldRenderer.getViewSize(U, V);
-  SDL_Surface *surf = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32);
-  if (!surf)
-    return;
-  SDL_FillSurfaceRect(surf, nullptr, ZT_MapRGBA(surf->format, 0, 0, 0, 0));
-  uint32_t *px = static_cast<uint32_t *>(surf->pixels);
-  int pitch = surf->pitch / 4;
-  float span = static_cast<float>(U + V);
-  for (int py = 0; py < h; py++) {
-    for (int pxi = 0; pxi < w; pxi++) {
-      float diff = (pxi + 0.5f) / w * span - V; // u - v
-      float sum = (py + 0.5f) / h * span;        // u + v
-      int u = static_cast<int>(std::floor((sum + diff) * 0.5f));
-      int v = static_cast<int>(std::floor((sum - diff) * 0.5f));
-      int x, y;
-      if (!worldRenderer.viewTileToWorld(u, v, x, y))
-        continue;
-      SDL_Color c = worldMap.getPathType(x, y) >= 0
-                        ? pathColour
-                        : terrain[worldMap.getTile(x, y)->terrainType & 31];
-      px[py * pitch + pxi] = ZT_MapRGBA(surf->format, c.r, c.g, c.b, 255);
-    }
-  }
-  miniMapTexture = SDL_CreateTextureFromSurface(renderer, surf);
-  SDL_DestroySurface(surf);
+  return worldRenderer.viewTileToWorld(i - (r == 1 || r == 2 ? 1 : 0), V - 1 - (j - (r == 3 || r == 2 ? 1 : 0)), x, y);
+}
+
+// The small map's first tile shown (zoo.exe 0x4aff88): the view's middle in
+// its middle, held at the map's sides
+void World::miniMapWindow(int w, int h, int &firstI, int &firstJ, int &midI, int &midJ) const {
+  const int r = worldRenderer.getViewRotation();
+  int U, V;
+  worldRenderer.getViewSize(U, V);
+  float u, v;
+  worldRenderer.getViewCentre(u, v);
+  midI = static_cast<int>(std::floor(u)) + (r == 1 || r == 2 ? 1 : 0);
+  midJ = V - 1 - static_cast<int>(std::floor(v)) + (r == 3 || r == 2 ? 1 : 0);
+  const int across = w / 2, down = h;
+  firstJ = std::max(0, std::min(midJ, V - across / 2 - 1) - across / 2);
+  firstI = std::max(0, std::min(midI, U - down / 2 - 1) - down / 2);
 }
 
 void World::drawMiniMap(SDL_Renderer *renderer, const SDL_Rect &box) {
-  if (worldMap.getWidth() == 0)
+  if (worldMap.getWidth() == 0 || box.w <= 0 || box.h <= 0)
     return;
-  if (!miniMapTexture || miniMapGeneration != worldMap.getGeneration() ||
-      miniMapRotation != worldRenderer.getViewRotation() || miniMapW != box.w ||
-      miniMapH != box.h)
-    rebuildMiniMap(renderer, box.w, box.h);
+  int firstI, firstJ, midI, midJ;
+  this->miniMapWindow(box.w, box.h, firstI, firstJ, midI, midJ);
+  // What is on screen: the view's size in tiles (its pixels / 64 and 32,
+  // halved zoomed in and doubled zoomed out - zoo.exe 0x4aff88), a box in
+  // the [ScreenView] colour. ours: never bigger than at the original's
+  // furthest zoom out (the mouse wheel goes to a tenth)
+  const Camera &cam = worldRenderer.getCamera();
+  const float zoom = std::max(cam.zoom > 0 ? cam.zoom : 1.0f, 0.5f);
+  const int halfW = static_cast<int>(static_cast<int>(outputW / this->viewScale / 64) / zoom) / 2;
+  const int halfH = static_cast<int>(static_cast<int>(outputH / this->viewScale / 32) / zoom) / 2;
+  // The colours are worked out again whenever the view moves (zoo.exe
+  // 0x4aff88) and on a timer (0x491120, every [UI] minimapUpdate ms). ours:
+  // the timer's second - no zoo.ini has minimapUpdate and nothing sets it
+  // first, so the original's is whatever was in memory (measured: 19 days)
+  const uint64_t now = SDL_GetTicks();
+  const std::array<int, 7> shown = {firstI, firstJ, midI, midJ, halfW, halfH, worldRenderer.getViewRotation()};
+  const bool stale = shown != this->miniMapShown || this->miniTiles.size() != static_cast<size_t>(worldMap.getWidth()) * worldMap.getHeight() ||
+                     miniMapGeneration != worldMap.getGeneration() || now - this->miniMapAt >= 1000;
+  if (stale) {
+    this->miniMapColours();
+    this->miniMapAt = now;
+    miniMapGeneration = worldMap.getGeneration();
+  }
+  if (miniMapTexture && (miniMapW != box.w || miniMapH != box.h)) {
+    SDL_DestroyTexture(miniMapTexture);
+    miniMapTexture = nullptr;
+  }
+  if (stale || !miniMapTexture) {
+    miniMapW = box.w;
+    miniMapH = box.h;
+    this->miniMapShown = shown;
+    const std::vector<uint32_t> px = this->miniMapPicture(box.w, box.h, halfW, halfH);
+    if (!miniMapTexture) {
+      miniMapTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, box.w, box.h);
+      if (miniMapTexture) {
+        SDL_SetTextureBlendMode(miniMapTexture, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(miniMapTexture, SDL_SCALEMODE_NEAREST);
+      }
+    }
+    if (miniMapTexture)
+      SDL_UpdateTexture(miniMapTexture, nullptr, px.data(), box.w * 4);
+  }
   if (miniMapTexture)
     ZT_RenderCopy(renderer, miniMapTexture, nullptr, &box);
-
-  // What is on screen, as a rectangle (the original's [ScreenView] colour)
-  int U, V;
-  worldRenderer.getViewSize(U, V);
-  float span = static_cast<float>(U + V);
-  float cu, cv;
-  worldRenderer.getViewCentre(cu, cv);
-  const Camera &cam = worldRenderer.getCamera();
-  // The box is never bigger than at the original's furthest zoom out
-  // (half size): zoomed out further (the mouse wheel goes to a tenth) it
-  // keeps that size, centred on the view, like the original's box
-  const float kOriginalMinZoom = 0.5f;
-  float zoom = std::max(cam.zoom > 0 ? cam.zoom : 1.0f, kOriginalMinZoom) *
-               this->viewScale;
-  float halfDiff = outputW / zoom * 0.5f / (worldRenderer.getTileWidth() * 0.5f);
-  float halfSum = outputH / zoom * 0.5f / (worldRenderer.getTileHeight() * 0.5f);
-  float d = cu - cv, s = cu + cv;
-  auto toX = [&](float diff) { return box.x + (diff + V) / span * box.w; };
-  auto toY = [&](float sum) { return box.y + sum / span * box.h; };
-  SDL_Rect view = {static_cast<int>(toX(d - halfDiff)), static_cast<int>(toY(s - halfSum)),
-                   static_cast<int>(toX(d + halfDiff) - toX(d - halfDiff)),
-                   static_cast<int>(toY(s + halfSum) - toY(s - halfSum))};
-  // Near the map's edge the box stops at the minimap's edges (all four
-  // sides showing) rather than running off it
-  SDL_Rect shown;
-  if (!SDL_GetRectIntersection(&view, &box, &shown))
-    return;
-  SDL_SetRenderDrawColor(renderer, 255, 223, 115, 255);
-  ZT_RenderDrawRect(renderer, &shown);
 }
 
-void World::miniMapClick(float fx, float fy) {
-  int U, V;
+// The small map's pixels (zoo.exe 0x490c95): a pixel for each tile of the
+// window, those on the view's box's lines in its colour. A side of the box
+// with no tile of the map along it isn't drawn (0x4aff88).
+std::vector<uint32_t> World::miniMapPicture(int w, int h, int halfW, int halfH) {
+  std::vector<uint32_t> px(static_cast<size_t>(w) * h, 0);
+  int firstI, firstJ, midI, midJ, U, V;
+  this->miniMapWindow(w, h, firstI, firstJ, midI, midJ);
   worldRenderer.getViewSize(U, V);
-  float span = static_cast<float>(U + V);
-  float diff = fx * span - V, sum = fy * span;
-  worldRenderer.centreViewOn((sum + diff) * 0.5f, (sum - diff) * 0.5f);
+  // (sides in tiles from the map's first: across i + j, down i - j)
+  const int mid = midI + midJ, drop = midI - midJ;
+  auto across = [&](int s) { return s >= 0 && s <= U + V - 2; };
+  auto down = [&](int d) { return d > -V && d < U; };
+  int left = mid - 2 * halfW, right = mid + 2 * halfW, top = drop - 2 * halfH, bottom = drop + 2 * halfH;
+  const bool hasLeft = across(left), hasRight = across(right), hasTop = down(top), hasBottom = down(bottom);
+  const std::array<int, 3> &sv = this->miniColour["ScreenView"];
+  const uint32_t line = 0xff000000u | (sv[2] << 16) | (sv[1] << 8) | sv[0];
+  top >>= 1, bottom >>= 1;
+  for (int a = 0; a < std::min(h, U); a++)
+    for (int b = 0; b < std::min(w / 2, V); b++) {
+      const int i = firstI + a, j = firstJ + b;
+      int x, y, sx, sy;
+      miniTilePlace(h, firstI, firstJ, i, j, sx, sy);
+      if (sx < 0 || sy < 0 || sx >= w || sy >= h)
+        continue;
+      uint32_t c = 0xff000000u;
+      if (this->miniTileAt(i, j, x, y))
+        c = this->miniTiles[static_cast<size_t>(y) * worldMap.getWidth() + x];
+      const int s = i + j, d = (i - j) >> 1;
+      const bool inDown = (!hasTop || d >= top) && (!hasBottom || d <= bottom);
+      const bool inAcross = (!hasLeft || s >= left) && (!hasRight || s <= right);
+      if ((((hasLeft && s == left) || (hasRight && s == right)) && inDown) ||
+          (((hasTop && d == top) || (hasBottom && d == bottom)) && inAcross))
+        c = line;
+      px[static_cast<size_t>(sy) * w + sx] = c;
+    }
+  return px;
+}
+
+// A click on the small map: the view's middle to the tile drawn there, none
+// off its diamond (zoo.exe 0x59bb5c)
+void World::miniMapClick(float fx, float fy) {
+  const int w = miniMapW, h = miniMapH;
+  int firstI, firstJ, midI, midJ, U, V;
+  this->miniMapWindow(w, h, firstI, firstJ, midI, midJ);
+  worldRenderer.getViewSize(U, V);
+  const int cx = std::min(static_cast<int>(fx * w), w - 1), cy = std::min(static_cast<int>(fy * h), h - 1);
+  for (int a = 0; a < std::min(h, U); a++) {
+    const int b = cx - a;
+    int sx, sy, x, y;
+    if (b < 0 || b >= std::min(w / 2, V))
+      continue;
+    miniTilePlace(h, firstI, firstJ, firstI + a, firstJ + b, sx, sy);
+    if (sy != cy)
+      continue;
+    if (this->miniTileAt(firstI + a, firstJ + b, x, y)) {
+      const int r = worldRenderer.getViewRotation();
+      worldRenderer.centreViewOn(firstI + a - (r == 1 || r == 2 ? 1 : 0) + 0.5f,
+                                 V - 1 - (firstJ + b - (r == 3 || r == 2 ? 1 : 0)) + 0.5f);
+    }
+    return;
+  }
 }
 
 // ============================================================================

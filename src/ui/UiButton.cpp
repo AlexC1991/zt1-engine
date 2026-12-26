@@ -18,6 +18,8 @@ UiButton::UiButton(IniReader *ini_reader, ResourceManager *resource_manager,
   this->layer = ini_reader->getInt(name, "layer", 1);
   this->anchor = ini_reader->getInt(name, "anchor", 0);
   this->transparent = ini_reader->getInt(name, "transparent", 0) != 0;
+  this->pixel_hit = ini_reader->getInt(name, "transparent", 1) != 0 &&
+                    ini_reader->getInt(name, "colorasicon", 0) == 0;
   this->action_type = ini_reader->getInt(name, "action", 0);
   this->action_target = ini_reader->getInt(name, "target", 0);
   // Buttons that open a panel start off (the panel closed)
@@ -58,6 +60,20 @@ UiButton::~UiButton() {
 std::function<void()> UiButton::clickSound;
 std::function<void(int)> UiButton::clickObserver;
 
+bool UiButton::covers(int x, int y) const {
+  const SDL_Rect &d = this->dest_rect;
+  if (x < d.x || x >= d.x + d.w || y < d.y || y >= d.y + d.h)
+    return false;
+  if (!this->pixel_hit || !this->art_shown || !this->animation)
+    return true;
+  // (a picture drawn at another size than its own - a mod's - by its box)
+  int w = 0, h = 0;
+  this->animation->queryTexture(this->shown_state, &w, &h);
+  if (w != d.w || h != d.h)
+    return true;
+  return this->animation->drawnAt(x - d.x, y - d.y, this->shown_state);
+}
+
 UiAction UiButton::handleInputs(std::vector<Input> &inputs) {
   UiAction action = UiAction::NONE;
 
@@ -85,15 +101,7 @@ UiAction UiButton::handleInputs(std::vector<Input> &inputs) {
       continue;
     }
 
-    if (input.position.x < this->dest_rect.x ||
-        input.position.x > this->dest_rect.x + this->dest_rect.w) {
-      this->selected_updated = true;
-      this->selected = false;
-      continue;
-    }
-
-    if (input.position.y < this->dest_rect.y ||
-        input.position.y > this->dest_rect.y + this->dest_rect.h) {
+    if (!this->covers(input.position.x, input.position.y)) {
       this->selected_updated = true;
       this->selected = false;
       continue;
@@ -323,6 +331,7 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   }
 
   // DRAWING LOGIC
+  this->art_shown = has_valid_animation && !(this->is_static && is_nav_button);
 
   if (this->is_static && is_nav_button) {
     // Defer drawing until size is calculated
@@ -341,6 +350,8 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
       state = CompassDirection::G;
     else if (this->selected && this->animation->hasFrames(CompassDirection::H))
       state = CompassDirection::H;
+
+    this->shown_state = state;
 
     // Buttons like the cash spinners have no dx/dy in the layout; they are
     // as big as their animation frame

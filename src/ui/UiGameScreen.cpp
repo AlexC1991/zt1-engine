@@ -3332,11 +3332,11 @@ std::string UiGameScreen::tooltipText() const {
   std::function<void(const UiElement *)> search = [&](const UiElement *e) {
     if (e->isHidden())
       return;
-    bool button = dynamic_cast<const UiButton *>(e) != nullptr;
+    const UiButton *const button = dynamic_cast<const UiButton *>(e);
     if (button || dynamic_cast<const UiImage *>(e) || dynamic_cast<const UiStatusImage *>(e)) {
       SDL_Rect r = e->getLastRect();
       int help = e->helpId();
-      if (r.w > 0 && SDL_PointInRect(&p, &r) && help > 0 &&
+      if (r.w > 0 && (button ? button->covers(p.x, p.y) : SDL_PointInRect(&p, &r)) && help > 0 &&
           (button || !this->resource_manager->getString(30000 + help).empty()))
         found = e;
     }
@@ -3415,11 +3415,14 @@ void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   const int oneLine = width(text) + 2;
   const int wrapWidth = oneLine <= maxWidth ? oneLine : std::min(maxWidth, oneLine * 3 / 5);
   std::vector<std::string> lines;
-  std::string line, word;
+  // (the spaces between words as they're written: "Staff List.  View lists
+  // of zoo staff." has two, dropped only where the line breaks)
+  std::string line, word, gap;
   auto flush = [&] {
     if (word.empty())
       return;
-    std::string tryLine = line.empty() ? word : line + " " + word;
+    std::string tryLine = line.empty() ? word : line + gap + word;
+    gap.clear();
     if (!line.empty() && width(tryLine) > wrapWidth) {
       lines.push_back(line);
       line = word;
@@ -3429,10 +3432,12 @@ void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     word.clear();
   };
   for (char ch : text) {
-    if (ch == ' ')
+    if (ch == ' ') {
       flush();
-    else
+      gap += ch;
+    } else {
       word += ch;
+    }
   }
   flush();
   if (!line.empty())
@@ -3448,7 +3453,7 @@ void UiGameScreen::drawTooltip(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   box.y = this->mouseY + 30;
   box.x = std::clamp(box.x, layout_rect->x, layout_rect->x + layout_rect->w - box.w);
   if (box.y + box.h > layout_rect->y + layout_rect->h)
-    box.y = this->mouseY - 8 - box.h;
+    box.y = this->mouseY - box.h; // (its foot at the cursor: zoo.exe 0x442e0b, 0x412392)
   this->shownTip = box;
   SDL_SetRenderDrawColor(renderer, 255, 227, 85, 255);
   ZT_RenderFillRect(renderer, &box);

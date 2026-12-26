@@ -21,6 +21,10 @@
 //   save <file.zoo>                 saved shared, for the original
 //   ui sell <x> <y>                 the bulldozer on that tile (cash after)
 //   tank <x> <y> salt|fresh|drain    that tank filled or drained
+//   dung|dinodung|litter <x> <y>    a pile or a piece of litter put down
+//   fill <x> <y> <units>            the trash can on that tile that full
+//   health <x> <y> <units>          the animal nearest there that healthy
+//   wear <x> <y> x|y <life>         that side of the tile's fence that worn
 #include <array>
 #include <SDL3/SDL.h>
 
@@ -797,6 +801,38 @@ int runLiveScene(World &world, ZooSim &sim, const std::string &script,
                 y, px, py, ok ? "shown" : "not shown", world.ghostXOf(), world.ghostYOf(),
                 world.ghostFits() ? "fits" : "doesn't fit", world.fitMessage);
       }
+    } else if (cmd == "dung" || cmd == "dinodung" || cmd == "litter") {
+      float x = 0, y = 0;
+      words >> x >> y;
+      const int in = fences.exhibitAt(static_cast<int>(x), static_cast<int>(y));
+      ok = (cmd == "litter" ? world.getItems().add(ZooItems::Kind::Litter, in, x, y)
+                            : world.getItems().addDung(in, x, y, cmd == "dinodung", 0)) >= 0;
+    } else if (cmd == "fill") {
+      int x = 0, y = 0, units = 0;
+      words >> x >> y >> units;
+      ok = false;
+      for (PlacedObjects::Object &o : const_cast<std::vector<PlacedObjects::Object> &>(world.getObjects().objects()))
+        if (o.trashCan && static_cast<int>(o.x) == x && static_cast<int>(o.y) == y)
+          o.fill = units, ok = true;
+    } else if (cmd == "health") {
+      float x = 0, y = 0, units = 0, best = 1e9f;
+      words >> x >> y >> units;
+      int near = -1;
+      for (const Animals::Member &m : animals.members())
+        if (const float d = std::hypot(m.x - x, m.y - y); d < best)
+          best = d, near = m.id;
+      if (Animals::Member *m = animals.member(near))
+        m->health = units;
+      ok = near >= 0;
+    } else if (cmd == "wear") {
+      int x = 0, y = 0;
+      std::string along;
+      float life = 1;
+      words >> x >> y >> along >> life;
+      const Fences::Edge e{along == "x", x, y};
+      ok = fences.at(e) != nullptr;
+      if (ok)
+        fences.setLife(e, life);
     } else if (cmd == "fences") {
       int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
       words >> x0 >> y0 >> x1 >> y1;

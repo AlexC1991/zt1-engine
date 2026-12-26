@@ -45,6 +45,14 @@ public:
   // Render terrain layer
   void renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
                      SpriteDatabase &spriteDB);
+  // The sides of each tile a fence or a tank's wall stands on, a bit a side
+  // (0 y-1, 1 x+1, 2 y+1, 3 x-1), a row at a time: the ground doesn't blend
+  // across them (terrainNeighbours). Changed, the blends are made afresh
+  void setFencedSides(std::vector<uint8_t> sides);
+  // The terrain each of a tile's eight neighbours shows as in its blend
+  // (zoo.exe 0x4ac3f9, from 0 at y-1 round by x+1), its own where the ground
+  // doesn't blend with it
+  void terrainNeighbours(const WorldMap &map, SpriteDatabase &spriteDB, int x, int y, uint8_t out[8]) const;
   // Some tiles' ground again, over what's been drawn since (a tank's pit
   // hidden by the ground in front of it)
   void renderTerrainTiles(SDL_Renderer *renderer, const WorldMap &map, SpriteDatabase &spriteDB,
@@ -207,13 +215,15 @@ private:
   };
   struct TerrainCache {
     const WorldMap *map = nullptr;
-    uint32_t generation = 0;
+    uint32_t generation = 0, fenced = 0;
     std::vector<float> cornerLight;      // 4 per tile, per TileCorner
     std::vector<float> cornerNormal;     // 4 x (x, y, z) per tile, unit
     std::vector<uint32_t> overlayStart;  // per tile, into overlays (+1 end)
     std::vector<TileOverlay> overlays;   // terrain blends painted on top
   } cache;
   void rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB);
+  std::vector<uint8_t> fencedSides; // (setFencedSides)
+  uint32_t fencedEpoch = 0;         // (counts its changes)
 
   // Triangles for one draw diagonal, grouped so each texture is drawn once:
   // layer 0 = cliffs and surfaces, 1 = terrain blends, 2 = paths, 3 = grid
@@ -255,7 +265,7 @@ private:
   struct TerrainReplayKey {
     const WorldMap *map = nullptr;
     SDL_Renderer *renderer = nullptr;
-    uint32_t generation = 0, textureEpoch = 0;
+    uint32_t generation = 0, textureEpoch = 0, fenced = 0;
     int cameraX = 0, cameraY = 0, centreX = 0, centreY = 0;
     float zoom = 0, unitPx = 0;
     int tileWidth = 0, tileHeight = 0, rotation = 0, mapWidth = 0, mapHeight = 0, drawDistance = 0, shadingMode = 0;

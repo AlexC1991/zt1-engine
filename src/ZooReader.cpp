@@ -1,5 +1,6 @@
 #include "ZooReader.hpp"
 #include "OriginalConstants.hpp"
+#include <cstdlib>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -224,29 +225,37 @@ int movement(Cursor &r) {
 void baseUnit(Cursor &r, ZooReader::ZooObject &o) {
   const uint32_t v = r.v;
   r.skip(2 + 10);
-  // (the task state, zoo.exe 0x454aaf: +0x14 its task, +0x18 its target,
+  // (the task state, zoo.exe 0x454aaf: +0x14 its task, +0x18 its job,
   // +0x1c the target's id, +0x20; then two places, x and y - and from
   // version 86 a third value each)
-  o.task = r.i32(); r.skip(12);
+  o.task = r.i32(); o.job = r.i32(); o.taskTarget = r.u32(); r.skip(4);
+  // (tiles; from version 86 on places in 64ths, 0x456d5b -> 0x413c2b: read
+  // back to their tile)
   for (auto *at : {&o.taskTile, &o.taskDest}) {
     (*at)[0] = r.i32(); (*at)[1] = r.i32();
-    if (v > 85) (*at)[2] = r.i32();
+    if (v > 85) {
+      (*at)[2] = r.i32();
+      for (int k : {0, 1})
+        if ((*at)[k] >= 0)
+          (*at)[k] /= 64;
+    }
   }
   r.skip(2);
-  if (v >= 53)
-    r.skip(8);
+  if (v >= 53) { // (the task's timer: its start and length, 0x454ca6)
+    o.taskStart = r.u32(); o.taskLength = r.u32();
+  }
   if (v >= 72)
     r.skip(8);
   r.skip(4);
   r.skip(v <= 74 ? 8 : 12);
   r.skip(4);
-  r.str(); // (0x454d93)
-  r.skip(1);
+  o.behaviour = r.str(); // (0x454d93)
+  o.behaviourByte = r.u8();
   r.skipList(v <= 83 ? 8 : 12);
   if (v >= 46)
     r.skip(1);
   if (v >= 62)
-    r.skip(1);
+    o.holdsTiles = r.u8() != 0; // (+0x211, UnitBase::load 0x454a5c)
   if (v >= 84) {
     r.skip(4);
     o.movementMode = movement(r);
@@ -896,7 +905,7 @@ struct ZooFields {
 // original's own saves hold these all 0, from the constructor 0x4f578d, or
 // all -1, never a mix; a guest's path cost cNonPathCost, ZTGuest::clearGoal
 // 0x422763; the others' 1, the constructor's), then UnitBase::save 0x478252
-void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCost) {
+void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCost, bool holdsTiles) {
   auto zero = [&](size_t n) { w.zeros(n); };
   auto position = [&](int n) { for (int i=0;i<n;++i) w.put(int32_t(-1)); };
   if (v <= 57) zero(1);
@@ -912,7 +921,7 @@ void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCo
   w.put(uint32_t(4)); position(v <= 74 ? 2 : 3); zero(4);
   w.text(""); w.put(uint8_t(1)); w.put(uint32_t(0));
   if (v >= 46) zero(1);
-  if (v >= 62) zero(1);
+  if (v >= 62) w.put(uint8_t(holdsTiles)); // (+0x211, UnitBase::save 0x47843b)
   if (v >= 84) {
     zero(4);
     // The movement object is rebuilt by zoo.exe, not a saved route into an
@@ -1038,7 +1047,7 @@ bool zooBodyOut(ZooOut &w,const ZooReader::ZooObject &o,uint32_t v,int32_t guest
   else if(c=="objects"||c=="food"||c=="paths"||c=="fences"||c=="tankwall"||c=="filter"||c=="rubble"||c=="building")
     w.put(int32_t(o.food));
   else return false;
-  if(unit)zooUnitOut(w,v,o.hasGuest,o.movementMode,guestPathCost);
+  if(unit)zooUnitOut(w,v,o.hasGuest,o.movementMode,guestPathCost,o.holdsTiles);
   w.put(o.x);w.put(o.y);w.put(o.z);w.put(o.direction);w.put(o.id);w.text(o.name);
   if(v<=62)w.text("");
   w.put(uint8_t(1));w.put(uint32_t(0));if(v>=58)w.put(uint8_t(0));
@@ -1292,6 +1301,13 @@ bool ZooReader::load(const AssetBuffer &buffer) {
     startCameraY = std::clamp(startCameraY, 0, mapHeight - 1);
     SDL_Log("[ZooReader]   Read in the original's order: %zu habitats, %zu entities (%d decoded)",
             habitats.size(), objects.size(), decoded);
+    // ours: ZT_ZOO_TASKS=1: each unit's work as saved
+    if (std::getenv("ZT_ZOO_TASKS"))
+      for (const ZooObject &o : objects)
+        if (o.task || o.job || !o.behaviour.empty())
+          SDL_Log("[ZooTask] %s %s id %u task 0x%x job %d target %u at %d,%d first %d,%d second %d,%d set %s:%d", o.className.c_str(),
+                  o.subClass.c_str(), o.id, o.task, o.job, o.taskTarget, o.tileX(), o.tileY(), o.taskTile[0],
+                  o.taskTile[1], o.taskDest[0], o.taskDest[1], o.behaviour.c_str(), o.behaviourByte);
   } else {
     SDL_Log("[ZooReader]   Not read in the original's order (%s): the old search instead", why.c_str());
     objects.clear();thoughts.clear();

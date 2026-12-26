@@ -260,7 +260,10 @@ private:
   std::map<std::string, Colouring *> colourings; // per file (null: none)
   // Footprints (cFootprintX / Y, half-tiles) by file
   std::map<std::string, std::pair<int, int>> footprints;
+public:
   std::pair<int, int> footprintOf(const Object &o);
+
+private:
   // (each colour scheme's art, by file and picks)
   std::unordered_map<std::string, Animation *> paintedArt;
   Animation *paintedArtOf(const Object &o, const std::string &layer = "idle");

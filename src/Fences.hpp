@@ -245,6 +245,9 @@ public:
   // The pieces standing behind another on the same edge (wallBehind): the
   // original keeps both as entities, so both count where it counts fences
   const std::map<Edge, Piece> &piecesBehind() const { return this->wallBehind; }
+  // The sides of each tile a fence stands on, for the ground's blends
+  // (WorldRenderer::setFencedSides)
+  std::vector<uint8_t> fencedSides(int width, int height) const;
 
   // Where fence can go: inside the main zoo wall (the original: "Zoo
   // objects can only be placed inside the main zoo wall"), not on water.
@@ -475,6 +478,12 @@ public:
   void setPurity(int tank, float purity);
   // The (named) exhibit a tile is in, or a piece walls (-1: none)
   int exhibitAt(int x, int y) const;
+  // ours: exhibitAt's answers kept by tile (its search through every exhibit
+  // was most of a big zoo's update). Made by indexTiles, on the main thread
+  // at each update's start; whatever changes an exhibit's tiles, its named
+  // or the list calls tilesChanged, and exhibitAt searches until the next
+  void indexTiles();
+  void tilesChanged() { this->tileIndexed = false; }
   int exhibitOf(const Edge &e) const;
   // The tile past an exhibit's gate, outside it (false: no gate)
   bool pastGateTile(int exhibit, int &x, int &y) const;
@@ -702,6 +711,9 @@ private:
   // each); edges keeps the last, so the piece behind it is kept here (the
   // inside of the zoo and saved zoos see it)
   std::map<Edge, Piece> wallBehind;
+  // The piece behind an edge's is the edge's own where the tank it walls is
+  // on that one's side
+  void ownWallFirst(const Exhibit &ex);
   // ours: the shared wall's portal location depends on topology, not the
   // animation tick. Filling, water height and show classification stay live.
   mutable std::map<std::pair<int,int>, Edge> sharedPortalCache;
@@ -716,6 +728,9 @@ private:
   double upkeepOwed = 0;
   float filterGround(const Filter &f, const WorldMap &map) const;
   std::vector<Exhibit> exhibitList;
+  std::vector<int> tileExhibit; // (indexTiles: from tileX0, tileY0, tileW wide)
+  int tileX0 = 0, tileY0 = 0, tileW = 0, tileH = 0;
+  bool tileIndexed = false;
   std::vector<std::set<std::pair<int, int>>> lostTanks;
   std::vector<int> murkyTanks;
   std::vector<std::string> fillRefusals;

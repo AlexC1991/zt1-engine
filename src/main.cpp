@@ -1771,39 +1771,20 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
         // footprint the crate's, cBoxFootprint, with no bonus of its own.
         // Measured 11-29, the Lab's Play original, Arctic Zoo: the six donated
         // crates by the gate, its esthetics 1632 over 283 tiles, ours 277.
-        // Crates put down over one another hold nothing - measured 11-29,
-        // Carnivore Zoo: of its ten donated crates only the three that touch
-        // no other held their tiles, each spinosaurus crate (4 wide) and the
-        // ones under it none; how the original comes to that isn't read yet)
+        // Which crates do: Animals::crateTakesTiles)
         {
-          std::vector<std::set<std::pair<int, int>>> crateQuarters;
           for (const Animals::Member &m : an.members()) {
-            if (!m.boxed || !m.crateHolds)
+            if (!m.boxed || !m.crateHolds || m.id == an.carried)
               continue;
             auto [fx, fy] = an.footprint(m, false);
             fx = std::max(1, fx), fy = std::max(1, fy);
             const float hx = fx / 4.0f, hy = fy / 4.0f;
-            std::set<std::pair<int, int>> quarters;
             for (int qy = static_cast<int>(std::floor((m.y - hy) * 2)); qy <= static_cast<int>(std::floor((m.y + hy) * 2)); qy++)
               for (int qx = static_cast<int>(std::floor((m.x - hx) * 2)); qx <= static_cast<int>(std::floor((m.x + hx) * 2)); qx++) {
                 const float mx = qx * 0.5f + 0.25f, my = qy * 0.5f + 0.25f;
                 if (mx > m.x - hx && mx <= m.x + hx && my > m.y - hy && my <= m.y + hy)
-                  quarters.insert({qx, qy});
+                  tiles.insert({static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my))});
               }
-            crateQuarters.push_back(std::move(quarters));
-          }
-          for (size_t a = 0; a < crateQuarters.size(); a++) {
-            bool overlaps = false;
-            for (size_t b = 0; b < crateQuarters.size() && !overlaps; b++)
-              if (b != a)
-                for (const auto &q : crateQuarters[a])
-                  if (crateQuarters[b].count(q)) {
-                    overlaps = true;
-                    break;
-                  }
-            if (!overlaps)
-              for (const auto &[qx, qy] : crateQuarters[a])
-                tiles.insert({static_cast<int>(std::floor(qx * 0.5f + 0.25f)), static_cast<int>(std::floor(qy * 0.5f + 0.25f))});
           }
         }
         // (dung: the original's piles are scenery - objects/other/poo, or
@@ -4263,8 +4244,6 @@ static void setupGoals(ResourceManager *rm) {
         m->grow = 0;
       }
     an.box(id); // (it comes in its crate: 0x505941)
-    if (Animals::Member *m = an.member(id))
-      m->crateHolds = true;
     // (a crate bigger than a tile - cBoxFootprint 4, the spinosaurus's -
     // ends on the tile found, its middle on that tile's corner: at the tile
     // + 1 - footprint / 4. Measured 11-29, the Lab's Play original,
@@ -5631,6 +5610,113 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                       std::to_string(sixOrMore) + " 6 or more, " + std::to_string(fiveOrLess) + " 5 or less)",
                   equalsFive == five && sixOrMore == atLeastSix && fiveOrLess == atMostFive);
           }
+          // Every animal goal shown on a scenario's page (rules 4, 5 and 6) can
+          // be met: some species counts for it. And rules 5 and 6 by family
+          // on the maps' own exhibits: met at the best one's suitability, not
+          // one above it; rule 4 by habitat and location against a count
+          {
+            int goalsSeen = 0, exhibitsSeen = 0, pairsSeen = 0;
+            std::string nothing, wrong;
+            for (int i = 0; const ScenarioInfo *info = sm->getScenario(i); i++) {
+              if (!startScenario(rm, *info) || !g_world)
+                continue;
+              Animals &an = g_world->getAnimals();
+              auto counts = [](int by, int want, int second, const Animals::Type &t) {
+                switch (by) {
+                case 0: return t.family == want;
+                case 1: return t.genus == want;
+                case 2: return t.nameId == want;
+                case 3: return t.location == want;
+                case 4: return t.habitatKind == want;
+                case 9: return t.habitatKind == want && t.location == second;
+                case 19: return t.expansionId == want;
+                default: return false;
+                }
+              };
+              for (const Goals::Goal &goal : g_goals.all()) {
+                if (goal.hidden || !goal.text || goal.rulea < 4 || goal.rulea > 6)
+                  continue;
+                goalsSeen++;
+                int species = 0;
+                for (const Animals::Type &t : an.types()) {
+                  const int want = goal.rulea == 6 ? goal.argb : goal.arga;
+                  if (goal.rulea == 4)
+                    species += counts(goal.ruleb, goal.arga, goal.argb, t) ? 1 : 0;
+                  else // (0 any animal, 1 family, 2 genus, 3 species, 4 location, 5 era, 6 habitat)
+                    species += goal.ruleb == 0   ? 1
+                               : goal.ruleb == 5 ? t.era == want
+                               : goal.ruleb == 6 ? t.habitatKind == want
+                                                 : counts(goal.ruleb - 1, want, 0, t);
+                }
+                if (species == 0)
+                  nothing += " " + info->scenarioPath + "[" + goal.name + "]";
+              }
+              // (the zoo's first tick: each exhibit's animals counted)
+              g_world->setPaused(false);
+              {
+                static const bool noKeys[SDL_SCANCODE_COUNT] = {};
+                g_world->update(noKeys, 1.0f / 30.0f);
+              }
+              Goals::Goal g;
+              std::map<int, std::pair<int, int>> families; // (a family's best and worst exhibit)
+              for (const Fences::Exhibit &ex : g_world->getFences().exhibits())
+                if (ex.animals > 0)
+                  for (const Animals::Type &t : an.types()) {
+                    const int s = an.exhibitSuitability(
+                        ex.id, [&](const Animals::Member &m) { return an.types()[m.type].family == t.family; });
+                    if (s < 0)
+                      continue;
+                    auto [it, first] = families.insert({t.family, {s, s}});
+                    if (!first)
+                      it->second = {std::max(it->second.first, s), std::min(it->second.second, s)};
+                  }
+              for (const auto &[family, s] : families) {
+                auto measured = [&](int rule, int value) {
+                  g.rulea = rule, g.ruleb = 1, g.value = value;
+                  g.arga = rule == 5 ? family : 1;
+                  g.argb = rule == 5 ? 0 : family;
+                  return g_goals.getHooks().measure(g);
+                };
+                exhibitsSeen++;
+                if ((s.first > 0 && measured(6, s.first) != s.first) || measured(6, s.first + 1) != 0 ||
+                    (s.second > 0 && measured(5, s.second) != s.second) || measured(5, s.second + 1) != 0)
+                  wrong += " " + info->scenarioPath + " family " + std::to_string(family);
+              }
+              std::map<std::pair<int, int>, int> pairs;
+              for (const Animals::Member &m : an.members())
+                pairs[{an.types()[m.type].habitatKind, an.types()[m.type].location}]++;
+              for (const auto &[pair, n] : pairs) {
+                g.rulea = 4, g.ruleb = 9, g.arga = pair.first, g.argb = pair.second;
+                pairsSeen++;
+                if (g_goals.getHooks().measure(g) != n)
+                  wrong += " " + info->scenarioPath + " habitat " + std::to_string(pair.first);
+              }
+            }
+            check("every animal goal of the scenarios has a species that counts for it (" + std::to_string(goalsSeen) + " goals;" +
+                      (nothing.empty() ? " none without" : nothing) + ")",
+                  goalsSeen > 0 && nothing.empty());
+            check("rules 5 and 6 by family (" + std::to_string(exhibitsSeen) + " on the maps) and 4 by habitat and location (" +
+                      std::to_string(pairsSeen) + "): met at their value and not above it" + wrong,
+                  exhibitsSeen > 0 && pairsSeen > 0 && wrong.empty());
+          }
+          // Rule 0, row 14, the net income since the start (every booking of the
+          // original's adds to it, 0x42dfa4 and the rest): Free Admission's goal
+          if (const ScenarioInfo *free = find("scenario/scn34/scn34.scn")) {
+            startScenario(rm, *free);
+            int before = -1, short1 = -1, at = -1;
+            for (Goals::Goal &goal : g_goals.mutableAll())
+              if (goal.rulea == 0 && goal.ruleb == 14) {
+                const double now = g_goals.getHooks().measure(goal);
+                before = g_goals.stateNow(goal);
+                g_sim.earn(ZooSim::Donations, goal.value - now - 1);
+                short1 = g_goals.stateNow(goal);
+                g_sim.earn(ZooSim::Donations, 2);
+                at = g_goals.stateNow(goal);
+              }
+            check("Free Admission's net income goal is met at its $50,000 and not $1 below (" + std::to_string(before) + ", " +
+                      std::to_string(short1) + ", " + std::to_string(at) + ")",
+                  before == 0 && short1 == 0 && at == 1);
+          }
           startScenario(rm, *small);
           drain(nullptr);
         }
@@ -6651,7 +6737,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           for (const Animals::Member &an : world->getAnimals().members()) {
             const std::string set = an.egg                                   ? "bhatch"
                                     : !an.stack.empty()                       ? an.stack.front().first
-                                    : an.huntAnimal >= 0 || an.prey >= 0      ? "bchaseprey"
+                                    : an.huntAnimal >= 0 || an.prey >= 0 || an.huntStaff >= 0 ? "bchaseprey"
                                     : an.fleeFrom >= 0                        ? "brunfrompredator"
                                                                               : "";
             if (std::string &was = animalSet[an.id]; was != set) {
@@ -6672,10 +6758,36 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             std::ostringstream at;
             at << crew.types()[static_cast<size_t>(sm.type)].key << " " << sm.dutyId << " " << static_cast<int>(sm.job) << " "
                << (sm.anim.empty() ? "-" : sm.anim) << " " << std::floor(sm.x) << " " << std::floor(sm.y);
+            const bool flying = sm.heliStage != Staff::HeliStage::Parked;
+            if (flying)
+              at << " flying";
             if (std::string &was = staffAt[sm.id]; was != at.str()) {
               was = at.str();
-              staffLog << now * 12 << " " << sm.id << " " << was << " " << sm.x << " " << sm.y << "\n";
+              staffLog << now * 12 << " " << sm.id << " " << was << " " << (flying ? sm.heliX : sm.x) << " "
+                       << (flying ? sm.heliY : sm.y) << "\n";
             }
+          }
+        }
+        // (each guest on a tour: its guide, where it's sent, there or not, the
+        // talk heard: toursets.txt)
+        if (logSets) {
+          static std::ofstream tourLog(outDir + "/toursets.txt");
+          static std::map<int, std::string> tourAt;
+          for (const Guests::Guest &g : world->getGuests().guests()) {
+            std::ostringstream at;
+            if (g.guide >= 0) {
+              at << "guide " << g.guide << " ";
+              if (g.path.empty())
+                at << "there";
+              else
+                at << "to " << std::floor(g.path.back().first) << "," << std::floor(g.path.back().second);
+              at << " state " << static_cast<int>(g.state) << " heard " << g.tourHeard << " " << g.anim;
+            }
+            auto was = tourAt.find(g.id);
+            if (was == tourAt.end() ? g.guide < 0 : was->second == at.str())
+              continue;
+            tourAt[g.id] = at.str();
+            tourLog << now * 12 << " g" << g.id << " " << (g.guide >= 0 ? at.str() : "off") << " at " << g.x << "," << g.y << "\n";
           }
         }
         for (const Guests::Guest &g : world->getGuests().guests()) {
@@ -6817,6 +6929,19 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
       world->draw(renderer);
       SDL_RenderPresent(renderer);
+      // (exhibitAt's answers kept by tile against its search)
+      {
+        std::vector<int> kept, searched;
+        for (int y = 0; y < smap.getHeight(); y++)
+          for (int x = 0; x < smap.getWidth(); x++)
+            kept.push_back(sf.exhibitAt(x, y));
+        sf.tilesChanged();
+        for (int y = 0; y < smap.getHeight(); y++)
+          for (int x = 0; x < smap.getWidth(); x++)
+            searched.push_back(sf.exhibitAt(x, y));
+        if (kept != searched)
+          finding("the exhibits kept by tile aren't the search's");
+      }
       const double mb = workingSet();
       if (firstMb == 0)
         firstMb = mb;
@@ -8732,6 +8857,16 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       world->setPaused(false);
       world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
       std::ofstream(outDir + "/guides.txt") << watchGuides(*world, std::max(1, std::atoi(guides)));
+      return 0;
+    }
+    // ours: ZT_VIEW_WALKS: the zoo run a minute, each saved walk followed
+    // (watchSavedWalks); <out>/walks.txt
+    if (std::getenv("ZT_VIEW_WALKS")) {
+      extern std::string watchSavedWalks(World &);
+      world->edgeScroll = false;
+      world->setPaused(false);
+      world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
+      std::ofstream(outDir + "/walks.txt") << watchSavedWalks(*world);
       return 0;
     }
     // ZT_VIEW_TERRAIN=<type>: a 2 x 2 patch inside the zoo painted with that
@@ -13982,6 +14117,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             bool firstOk = false, secondOk = false;
             if (house >= 0) {
               g_hud->showBuilding(house);
+              capture("house_info"); // (drawn first: a tab not yet drawn has no place to click)
               click(4678);
               g_hud->handleInputs(none);
               capture("house_programs");
@@ -13996,7 +14132,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                       snakes = &pp;
               if (snakes) {
                 snakes->done = true;
-                g_hud->handleInputs(none);
+                // (its button shown and drawn, as a player waits to see it)
+                for (int k = 0; k < 5 && b2 && (b2->isHidden() || b2->getLastRect().w <= 0); k++) {
+                  capture("house_snakes");
+                  g_hud->handleInputs(none);
+                }
                 click(4632);
                 g_hud->handleInputs(none);
                 capture("house_programs2");
@@ -15141,8 +15281,17 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             if (man) {
               Guests::Guest &gg = const_cast<Guests::Guest &>(*man);
               int manId = gg.id;
-              gg.x = b->x + 1.5f;
-              gg.y = b->y;
+              // (beside it, on its side of the fences: one with no way to
+              // him isn't chased, 0x4a5e00)
+              const int bearIn = fnc.exhibitAt(static_cast<int>(b->x), static_cast<int>(b->y));
+              const float beside[4][2] = {{1.5f, 0}, {-1.5f, 0}, {0, 1.5f}, {0, -1.5f}};
+              for (auto &at : beside) {
+                gg.x = b->x + at[0];
+                gg.y = b->y + at[1];
+                if (fnc.exhibitAt(static_cast<int>(gg.x), static_cast<int>(gg.y)) == bearIn &&
+                    fnc.exhibitAt(static_cast<int>(b->x + at[0] / 2), static_cast<int>(b->y + at[1] / 2)) == bearIn)
+                  break;
+              }
               gg.path.clear();
               gg.pathAt = 0;
               // (standing there through the chase: no pick of its own - one
