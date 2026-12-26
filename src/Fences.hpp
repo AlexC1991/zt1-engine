@@ -371,8 +371,8 @@ public:
   }
   const std::vector<Exhibit> &exhibits() const { return this->exhibitList; }
   // Names a new exhibit and puts its gate in (the fence's g piece where its
-  // staff access check's walk settles, accessWalk); the gate's price
-  int finishExhibit(int id, const std::string &name, WorldMap &map);
+  // staff access check's walk settles, accessWalk), which costs nothing
+  void finishExhibit(int id, const std::string &name, WorldMap &map);
   // zoo.exe exhibitAccessCheck 0x44e4eb's walk round an exhibit's boundary
   // pairs (inside tile, outside tile) from the piece that shut it off: where
   // its gate goes and the code it ends with (0 accessible, 1 / 3 "The
@@ -395,11 +395,20 @@ public:
   int exhibitCount() const { return this->made; }
   // The number in a new exhibit's default name ("Exhibit 1"): the habitat
   // manager's counter (+0x68), handed out and then counted on (zoo.exe
-  // 0x44e9f9, from habitatDefaultName 0x44df34) - 1 again after any zoo is
-  // loaded (worldLoad reads it, then sets 1) and by a scenario's
-  // resethabitats=, so the first exhibit made in a loaded zoo is "Exhibit 1"
-  // whatever it has already
+  // 0x44e9f9, from habitatDefaultName 0x44df34). A zoo loaded: 1 (habitatMgrLoad
+  // 0x4c7e6c), then each of its exhibits takes one as it is made again (the
+  // habitat's constructor calls habitatDefaultName, 0x44ded0), so the
+  // next is one more than it has - measured 12-27, the Lab's Play original, a
+  // saved Free Admission with four: the counter 5, "Exhibit 5" and "Tank 5"
+  // offered; ours offered "Exhibit 1", a name it had. A scenario's
+  // resethabitats= sets 1 again
   int nextExhibitNumber() { return this->nameCounter++; }
+  void countLoadedNames() {
+    this->nameCounter = 1;
+    for (const Exhibit &ex : this->exhibitList)
+      this->nameCounter += ex.pocket ? 0 : 1;
+  }
+  void resetExhibitNumber() { this->nameCounter = 1; }
   // zoo.exe 0x4ca4fa (a scenario's resetfences=): every fence and tank wall
   // piece made new (fenceStartCondition 0x5b391c: its cLife back, its own
   // decay time drawn again)
@@ -463,6 +472,8 @@ public:
   bool canAdjustBase(int id, int step) const;
   void adjustBase(int id, int step);
   int fillCost(int id, bool salt) const;
+  // Tank Adjustment's changes, as Undo takes them back (World::tankChanged)
+  enum class TankChange { Wall, Base, Fill, Drain };
   // The exhibit a tank wall piece belongs to (-1: none)
   int tankOf(const Edge &e) const;
   // Tanks taken apart since last asked (their tiles): the sea animals in

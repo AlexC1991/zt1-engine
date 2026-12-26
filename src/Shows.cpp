@@ -1118,7 +1118,7 @@ bool Shows::pickShow(Guests::Guest &g) {
   auto *stand=world->placedObjects.byId(best);if(!stand)return false;
   const auto &objects=world->placedObjects.all();
   for(auto [x,y]:guests.doorTiles(*stand)) {
-    if(!guests.walkable(x,y))continue;
+    if(!guests.fleeGround(x,y))continue; // (a path or open ground: measured, the Lab's Play original 12-26)
     const bool at=gx==x && gy==y;
     if(!at && !guests.walkTo(g,x,y,guests.typeList[g.type].speed))continue;
     if(at){g.path.clear();g.pathAt=0;}

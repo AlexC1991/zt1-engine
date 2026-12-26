@@ -367,10 +367,19 @@ public:
     // everything done since the last click on the map, undone newest
     // first, with exactly the money it took or gave back
     struct UndoMoney {
-      float construction = 0, animals = 0, wages = 0, recycling = 0;
+      float construction = 0, animals = 0, recycling = 0;
+      bool tankNotEmpty = false; // (a filling not undone: 10551, animals in the tank)
     };
     bool canUndo() const { return !this->undoSteps.empty(); }
     UndoMoney undo();
+    // The terraforming paid for (its price; nothing changed: 0), and a tank
+    // changed on Tank Adjustment (what it was before, what it cost): each
+    // empties Undo's list and goes on it alone - zoo.exe terraformPay
+    // 0x4da252, tankModBuy 0x4691cd, tankBaseBuy 0x46937e, tankFillBuy
+    // 0x6115f2, tankDrainClick 0x611487: undoListClear 0x4f16f0(1), then
+    // undoRecord 0x5b32de
+    int acceptTerrain();
+    void tankChanged(Fences::TankChange what, int tank, int before, double paid);
     // The bulldozer over something: its name (for the tooltip)
     const std::string &bulldozeName() const { return bulldozeTip; }
     // What the cursor's tool would cost there, and where (for its label)
@@ -412,7 +421,10 @@ public:
 
 private:
     struct UndoStep {
-      enum class Kind { Object, Animal, Staff, Path, Fence, RemovedObject, RemovedPath, RemovedFence } kind;
+      enum class Kind {
+        Object, Animal, Path, Fence, RemovedObject, RemovedPath, RemovedFence,
+        Terrain, TankWall, TankBase, TankFill, TankDrain // (id: the tank, x: what it was before)
+      } kind;
       int id = -1, x = 0, y = 0;
       std::string pathType;          // the tile's path before (Path, RemovedPath)
       int terrain = -1;              // (Path: the lake it was, painted dirt)
@@ -435,6 +447,11 @@ private:
         this->undoFresh = false;
       }
       this->undoSteps.push_back(std::move(step));
+    }
+    // (zoo.exe 0x4f16f0(1): nothing left to undo)
+    void clearUndo() {
+      this->undoSteps.clear();
+      this->undoFresh = false;
     }
     ResourceManager* resourceManager;
 

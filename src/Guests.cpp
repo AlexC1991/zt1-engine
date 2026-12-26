@@ -1065,7 +1065,7 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
           buildingPoint(o, px, py, ex, ey);
           const int tx = static_cast<int>(std::floor(ex)), ty = static_cast<int>(std::floor(ey));
           const float d2 = (ex - g.x) * (ex - g.x) + (ey - g.y) * (ey - g.y);
-          if (walkable(tx, ty) && d2 < nearest) {
+          if (fleeGround(tx, ty) && d2 < nearest) { // (on a path or not: below)
             nearest = d2;
             slotAt = static_cast<int>(k);
             sx = tx;
@@ -1100,17 +1100,20 @@ bool Guests::seekBuilding(Guest &g, const std::string &need, int radius, bool cr
         for (int x = x0; x <= x1; x++)
           doors.push_back({x, y});
     }
-    for (const auto &[x, y] : doors)
-      if (walkable(x, y)) {
-        if (!nearer(d))
-          break;
-        bestD = d;
-        best = static_cast<int>(i);
-        bx = x;
-        by = y;
-        bestSlot = -1;
-        break;
-      }
+    // (its door needn't be on a path: Task67's route to it is over the open
+    // ground too, cNonPathCost a step - guestTileCost 0x43a8fb with the goal
+    // off the paths. measured: the Lab's Play original 12-26, guests left the
+    // path for a gift stand and for show grandstands on bare ground)
+    auto door = std::find_if(doors.begin(), doors.end(), [&](const auto &t) { return walkable(t.first, t.second); });
+    if (door == doors.end())
+      door = std::find_if(doors.begin(), doors.end(), [&](const auto &t) { return fleeGround(t.first, t.second); });
+    if (door != doors.end() && nearer(d)) {
+      bestD = d;
+      best = static_cast<int>(i);
+      bx = door->first;
+      by = door->second;
+      bestSlot = -1;
+    }
   }
   ZT_STEP("", "Looks for a building for a need", {"need", need}, {"search radius", radius},
           {"found", best >= 0 ? "yes" : full ? "all full" : "none in reach"}, {"distance", best >= 0 ? bestD : 0.0f});

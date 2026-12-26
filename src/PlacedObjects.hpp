@@ -90,6 +90,8 @@ public:
     // the zoo freezes shopkeepers, smoke, rides and customer-use sequences.
     double animTime = 0, useTime = 0;
     bool wasInUse = false;
+    // A click opens its Building Information (its file's cSelectable)
+    bool selectable = false;
     // Decorative eruptions use their definition's timed use cycle, without guests.
     bool randomUse = false, randomActive = false, randomStarted = false;
     float minUsePeriod = 20, maxUsePeriod = 60;

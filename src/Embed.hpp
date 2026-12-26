@@ -15,7 +15,9 @@
 //   snap   (the screen as drawn with its tooltip, tooltip.bmp)
 //   elements   (every element on screen - id, name, where in the window's
 //               pixels - into the log: [Elements] lines, for driving the
-//               game and the original by the same clicks)
+//               game and the original by the same clicks; then a [View] line,
+//               where three tile corners are, and a [Goals] line, how a
+//               scenario stands)
 //   terrain <x0> <y0> <x1> <y1>   (each tile's terrain type in that
 //               rectangle of tiles, a row a line - [Terrain] lines)
 //   shot <file.bmp>   (the next frame as drawn, saved there - the same line

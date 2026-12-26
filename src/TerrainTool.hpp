@@ -79,6 +79,9 @@ public:
   // back as it was
   int accept();
   void undo();
+  // The last account paid for put back as it was (the Undo button: zoo.exe
+  // undoLastAction 0x4de527's kind 3, 0x482978, from the map's list +0x4c)
+  void undoAccepted();
   bool changed() const { return !this->baseline.empty() && this->cost() != 0; }
   // A lake tile (its terrain's water key set: zoo.exe tile +0x83 & 3)
   bool isWater(int x, int y) const;
@@ -116,6 +119,7 @@ private:
     int height;
   };
   std::map<std::pair<int, int>, Saved> baseline;
+  std::map<std::pair<int, int>, Saved> accepted; // (the tiles as they were before the last Accept)
   std::map<std::pair<int, int>, int> flags; // corners moved this step (a bit each)
 
   void setBrush(int tx, int ty);

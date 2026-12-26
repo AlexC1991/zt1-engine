@@ -3761,6 +3761,15 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
          <<cheap<<" of 100 (cItemCheap "<<e.itemCheap<<", cItemExpensive "<<e.itemExpensive<<")\n";
       check("of two stands as many whole tiles away one at random, else the nearer (0x4290f3)",alike>25&&alike<75&&near==100);
       check("a dear stand counts as further, a cheap one as nearer (0x429406)",dear==0&&cheap==100);
+      // (their doors on the grass, the guest on the path below: off the path
+      // to one of them - 0x43a8fb; measured, the Lab's Play original 12-26,
+      // guests walked over bare ground to a gift stand)
+      for(auto [x,y]:laid)if(y<=hi)map.setPath(x,y,"");
+      world.reindex();
+      guest.x=at+4.9f;guest.y=hi+1.5f;guest.state=Guests::State::Walking;guest.building=-1;guest.path.clear();guest.pathAt=0;
+      const bool overGrass=g.seekBuilding(guest,"food",1000)&&!guest.path.empty()&&g.walkable(static_cast<int>(std::floor(guest.x)),static_cast<int>(std::floor(guest.y)))&&
+        !g.walkable(static_cast<int>(std::floor(guest.path.back().first)),static_cast<int>(std::floor(guest.path.back().second)));
+      check("a stand with no path at its door is walked to over the open ground (Task67's route: 0x42a0ab, 0x43a8fb)",overGrass);
       guest.building=-1;guest.path.clear();
     }
     for(auto [x,y]:laid)map.setPath(x,y,"");
@@ -4842,6 +4851,47 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     check("an idle pair really is standing on each other first",together<1.0f);
     check("the idle animal plans a step off the other",a.list[0].pathAt<a.list[0].path.size());
     out<<"IDLE together="<<together<<" steps="<<a.list[0].path.size()<<"\n";
+    // A walk never ends on a rock's tile (zoo.exe 0x414b13: 20, no way), with
+    // Smooth walking on or off; and at play it runs at its playmate, however
+    // near - a T. rex backed through a rock and a tree into a corner it could
+    // never leave (12-26)
+    {
+      const bool smoothWas=Features::smoothRoutes;
+      PlacedObjects &things=world.objectsMutable();
+      int bx=-1,by=-1;
+      for(int y=8;y<60&&bx<0;++y)for(int x=8;x<60&&bx<0;++x) {
+        bool clear=true;
+        for(int yy=y-1;yy<=y+1&&clear;++yy)for(int xx=x-3;xx<=x+1&&clear;++xx)
+          clear=f.exhibitAt(xx,yy)==f.exhibitAt(x,y)&&a.standable(xx,yy,a.typeList[a.list[0].type],f.exhibitAt(x,y),map,f)&&
+                !map.isPath(xx,yy)&&(!a.tankAt||a.tankAt(xx+0.5f,yy+0.5f)<0);
+        if(clear&&world.objectFit("scenery/other/lrock1.ai",x+0.5f,y+0.5f,0)==Fences::Fit::Ok)bx=x,by=y;
+      }
+      const bool put=bx>=0&&things.add("scenery/other/lrock1.ai",bx+0.5f,by+0.5f,0);
+      const int rock=put?things.last()->id:-1;
+      world.reindex();
+      bool refused=put,beside=put;
+      for(bool smooth:{true,false}) {
+        Features::smoothRoutes=smooth;
+        for(int near:{1,0}) {
+          Animals::Member &m=a.list[0];
+          m.exhibit=f.exhibitAt(bx,by);m.x=bx-1.5f;m.y=by+0.5f;m.path.clear();m.pathAt=0;m.showTank=-1;
+          const bool went=a.walkTo(m,bx+0.5f-near,by+0.5f,map,f);
+          (near?beside:refused)=(near?beside&&went:refused&&!went);
+        }
+      }
+      Features::smoothRoutes=true;
+      Animals::Member &m=a.list[0],&mate=a.list[1];
+      mate.exhibit=m.exhibit;mate.x=bx-1.5f;mate.y=by+0.5f;mate.path.clear();mate.pathAt=0;
+      m.x=bx-0.7f;m.y=by+0.5f;m.path.clear();m.pathAt=0;m.tag=true;m.huntAnimal=mate.id;
+      a.chase(m,map,f);
+      const float ends=m.path.empty()?1000.0f:std::hypot(m.path.back().first-mate.x,m.path.back().second-mate.y);
+      Features::smoothRoutes=smoothWas;
+      out<<"ROCK at "<<bx<<","<<by<<" put "<<put<<" refused "<<refused<<" beside "<<beside<<" at play ends "<<ends<<" from its playmate\n";
+      check("a walk never ends on a rock's tile, smooth walking on or off (0x414b13); the one beside it does",refused&&beside);
+      check("an animal at play runs at its playmate, never away past a rock",put&&ends<0.8f);
+      if(rock>=0)things.remove(things.indexOf(rock));
+      world.reindex();
+    }
   }
   // zoo.exe 0x4377fc (animalUpdate's boxed check): a crate that stays shut -
   // here on open ground - rattles with chance cRattleChance (20) every
@@ -6321,6 +6371,25 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       check("something in front of the gate: \"The entrance to Parity paddock is blocked...\" (11001, 0x4e8537)",
             !went2&&told2.size()==1&&told2[0].text.find("Parity paddock")!=std::string::npos&&
             told2[0].text.find(name)==std::string::npos);
+      for(int id:cans)for(size_t i=0;i<objects.objects().size();++i)
+        if(objects.objects()[i].id==id){objects.remove(static_cast<int>(i));break;}
+      // ... and something right inside the gate, the way to it open: the same
+      // (measured 2026-12-27, a shelter behind a pen's gate)
+      cans.clear();
+      for(int side=0;side<4;++side){
+        const int sx=ox+(side==0)-(side==1),sy=oy+(side==2)-(side==3);
+        if(f.exhibitAt(sx,sy)==land)can(sx,sy);
+      }
+      world.reindex();
+      km=st.member(k);
+      if(km){km->job=Staff::Job::None;km->visit=-1;km->phase=0;km->path.clear();km->pathAt=0;}
+      st.takeNotices();
+      const bool went3=km&&st.findWork(*km,map,f);
+      const auto told3=st.takeNotices();
+      out<<"STAFF keeper blocked inside the gate ("<<cans.size()<<") says "<<(told3.empty()?"(nothing)":told3[0].text)<<"\n";
+      check("something right inside the gate: \"The entrance to Parity paddock is blocked...\" too (11001, 0x4e8537)",
+            !cans.empty()&&!went3&&told3.size()==1&&told3[0].text.find("Parity paddock")!=std::string::npos&&
+            told3[0].text.find(name)==std::string::npos);
       for(int id:cans)for(size_t i=0;i<objects.objects().size();++i)
         if(objects.objects()[i].id==id){objects.remove(static_cast<int>(i));break;}
       if(k>=0)st.fire(k);

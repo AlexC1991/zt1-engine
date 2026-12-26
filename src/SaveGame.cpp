@@ -772,6 +772,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
       return !owns(a) && owns(b);
     });
   }
+  f.countLoadedNames();
   const int filterMisses = restoreOriginalFilters(z, f, map);
   // Food and dung down where they lie, with what's left of them
   ZooItems &items = world.items;
@@ -2037,7 +2038,7 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
     f.exhibitList.push_back(x);
   }
   i.get(f.made);
-  f.nameCounter = 1; // (loaded: 1 again - zoo.exe worldLoad, 0x44e9f9's counter)
+  f.countLoadedNames();
   i.get(f.placed);
   i.get(f.filtersMade);
   f.filterList.clear();

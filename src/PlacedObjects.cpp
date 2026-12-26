@@ -194,6 +194,8 @@ void PlacedObjects::loadLayers(Object &o) {
       // three were added to the map's own; ours counted only those put down)
       if (o.nameId == 0)
         o.nameId = ai->getInt(ints, "cnameid", 0);
+      // (cSelectable, default 0: zoo.exe sceneryTypeLoad 0x4ba5b0, type +0x128)
+      o.selectable = ai->getInt(ints, "cselectable", 0) == 1;
       o.onWater=ai->getInt(ints,"csurface",0)!=0;
       // (a thing that stands half in the water: its underidle is the part below
       // the surface, idle the part on it)

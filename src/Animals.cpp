@@ -804,6 +804,12 @@ bool Animals::breakOut(Member &m, const WorldMap &map, const Fences &fences) {
   m.crossAnim = jump ? "jump_high" : climb ? "climb_up" : "";
   m.crossAt = static_cast<int>(m.path.size()) - 1;
   m.breaks = !broken && age.bash > 0 && !climb;
+  // At its bRun's pace, whatever line it was on (zoo.exe
+  // walkOnWhenRouteDone 0x43e440: with a way out taken, +0x391, the set
+  // "bRun" (0x639598) is played - 0x47d5e2)
+  moveOf(m, "brun", m.moveAnim, m.speed);
+  m.moveAnimLeft = -1;
+  setAnimRate(m, 2);
   return true;
 }
 
@@ -1056,7 +1062,9 @@ void Animals::chase(Member &m, const WorldMap &map, const Fences &fences) {
     // (to its tile, where the original's catch is: 0x42f9de)
     if (tankAt && tankAt(m.x, m.y) >= 0)
       m.swimTo = p->swimZ;
-  } else {
+  } else if (!m.tag) {
+    // (at play it runs at its playmate itself: they're caught by their boxes,
+    // closer than a big one's edge, which would be behind it)
     // Approach the body's edge; the catch starts at contact, not inside it.
     float dx=m.x-p->x,dy=m.y-p->y,d=std::hypot(dx,dy);
     float spacing=bodyRadius(m)+bodyRadius(*p)+0.12f;
@@ -1071,7 +1079,8 @@ void Animals::chase(Member &m, const WorldMap &map, const Fences &fences) {
   m.moveAnim = anim;
   m.speed = speed;
   setAnimRate(m, -1); // (bChasePrey's fMove(prey,0,run,76): no 5th, 100 - 0x425533)
-  if (!walkTo(m, gx, gy, map, fences))
+  // (its edge on a rock's or a tree's tile: to where the prey is)
+  if (!walkTo(m, gx, gy, map, fences) && (!Features::smoothRoutes || !walkTo(m, p->x, p->y, map, fences)))
     m.huntAnimal = -1; // (no way to it: given up)
 }
 
@@ -2311,6 +2320,21 @@ void Animals::chooseBehaviour(Member &m) {
       return;
     }
   }
+  // A way out: it's gone, whatever its mood. Each new set starts at task 0,
+  // which becomes task 1 (Task1::tick 0x436244 at 0x43ece0), whose first tick
+  // walks it about - a way out first (walkOnWhenRouteDone 0x43e440 ->
+  // unitWalkAbout 0x43d948 -> animalTryEscape 0x43e363), its bRun taking the
+  // place of the set its happiness picked. measured: 2026-12-27, the Lab's
+  // Play original: four black leopards and two llamas (jumpers) adopted at
+  // happiness 60 behind a low chain-link fence all ran on their first tick
+  // and were over it within seconds; four tapirs, with no way out, went
+  // straight to their bCalm. (a leopard's calm sets hold no walk: ours sat
+  // there for good). ours: not one asleep, not looked at there
+  if (!m.sleeping && !m.escaped && !busyWith(m, this->carried) && this->mapRef && this->fencesRef &&
+      breakOut(m, *this->mapRef, *this->fencesRef)) {
+    ZT_STEP("0x43e363", "Chooses: a way out of its exhibit, at a run", {"behaviour", "brun"}, {"happiness", m.happiness});
+    return;
+  }
   // Asleep with no bSleep running or asked for (a loaded zoo - ours: the
   // asked-for set isn't saved): its bSleep
   if (m.sleeping && !m.escaped && mayRest(m) && this->set(m, "bsleep")) {
@@ -3250,7 +3274,9 @@ bool Animals::walkTo(Member &m, float gx, float gy, const WorldMap &map, const F
     m.stepping = true;
     return true;
   }
-  if (!Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, tx, ty, pass, step, tiles, 4000))
+  // (nor ends on a tile it can't stand on, a rock's or a tree's: the same
+  // rule as tile by tile, zoo.exe 0x414b13's 20 - find() lets its goal be one)
+  if (!pass(tx, ty) || !Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, tx, ty, pass, step, tiles, 4000))
     return false;
   std::vector<std::pair<float, float>> points;
   points.push_back({m.x, m.y});

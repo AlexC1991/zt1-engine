@@ -310,6 +310,10 @@ public:
 
   // The exhibits (Exhibit/Show List, ui/mulhab.lyt)
   void setFences(Fences *fences, std::function<void(float, float)> centreOn);
+  // A tank changed with Tank Adjustment's buttons: what it was before (the
+  // walls' height, the base's step, the water's purity) and what it cost,
+  // for Undo
+  std::function<void(Fences::TankChange what, int tank, int before, double paid)> onTankChange;
   // The buy panels list again (a new month unlocked things), keeping what
   // is picked
   void refreshCatalog();

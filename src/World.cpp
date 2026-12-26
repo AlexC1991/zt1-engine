@@ -5490,10 +5490,10 @@ World::ToolResult World::mouseDown(int x, int y) {
       this->staff.placed(id, this->worldMap, this->fences);
       r.wage = this->staff.types()[this->staffTool].salary;
       r.staff = id;
-      UndoStep u{UndoStep::Kind::Staff};
-      u.id = id;
-      u.money = r.wage;
-      this->recordUndo(u);
+      // (zoo.exe placeObject 0x4d9088: someone hired - its class staff - or a
+      // DRT base, 8031, isn't put on Undo's list but empties it, 0x4f16f0(1);
+      // measured 2026-12-20: a scientist hired, Undo grey)
+      this->clearUndo();
     }
     this->mouseMove(x, y);
     return r;
@@ -5533,7 +5533,12 @@ World::ToolResult World::mouseDown(int x, int y) {
       // A building bought: its Building Information
       if (r.staff < 0 && r.animal < 0 && r.guest < 0) {
         int o = this->placedObjects.pick(lx, ly, worldRenderer, worldMap);
-        if (o >= 0 && !this->placedObjects.objects()[o].label.empty())
+        // (its type's cSelectable: a shelter, a tree or a bench answers no
+        // click. measured: 2026-12-27, the Lab's Play original, a saved zoo:
+        // a restroom and stands open their panel; a pine, a lean-to, a wood
+        // shelter, a bench, a trash can and a rock nothing. Ours went by the
+        // name alone, and everything in a loaded zoo has one)
+        if (o >= 0 && !this->placedObjects.objects()[o].label.empty() && this->placedObjects.objects()[o].selectable)
           r.building = this->placedObjects.objects()[o].id;
       }
       c.zoom = saved;
@@ -5624,6 +5629,10 @@ World::ToolResult World::mouseUp(int x, int y) {
   if (this->wallDrag.tank >= 0) {
     this->mouseMove(x, y);
     r.tankWalls = this->wallDragPrice();
+    // (zoo.exe 0x489fcd: let go at another height, on Undo's list as the
+    // Adjust Wall buttons)
+    if (const Fences::Exhibit *ex = this->fences.exhibit(this->wallDrag.tank); ex && this->wallDrag.steps)
+      this->tankChanged(Fences::TankChange::Wall, ex->id, ex->wallSub - this->wallDrag.steps, r.tankWalls);
     this->wallDrag = {};
     this->hoverPrice = -1;
     return r;
@@ -5772,6 +5781,28 @@ std::string World::pathTypeAt(int x, int y) const {
   return t >= 0 && t < static_cast<int>(types.size()) ? types[t] : std::string();
 }
 
+int World::acceptTerrain() {
+  const int charge = this->terrain.accept();
+  if (charge != 0) {
+    this->clearUndo();
+    UndoStep u{UndoStep::Kind::Terrain};
+    u.money = static_cast<float>(charge);
+    this->recordUndo(u);
+  }
+  return charge;
+}
+
+void World::tankChanged(Fences::TankChange what, int tank, int before, double paid) {
+  static constexpr UndoStep::Kind kinds[] = {UndoStep::Kind::TankWall, UndoStep::Kind::TankBase,
+                                             UndoStep::Kind::TankFill, UndoStep::Kind::TankDrain};
+  this->clearUndo();
+  UndoStep u{kinds[static_cast<int>(what)]};
+  u.id = tank;
+  u.x = before;
+  u.money = static_cast<float>(paid);
+  this->recordUndo(u);
+}
+
 World::UndoMoney World::undo() {
   UndoMoney m;
   bool fences = false;
@@ -5792,10 +5823,42 @@ World::UndoMoney World::undo() {
         m.animals += u.money;
       }
       break;
-    case UndoStep::Kind::Staff:
-      if (this->staff.member(u.id)) {
-        this->staff.fire(u.id);
-        m.wages += u.money;
+    case UndoStep::Kind::Terrain:
+      this->terrain.undoAccepted();
+      m.construction += u.money;
+      break;
+    case UndoStep::Kind::TankWall:
+      // (kind 4: the walls set back to their height, 0x5af39e)
+      if (const Fences::Exhibit *ex = this->fences.exhibit(u.id)) {
+        const int step = u.x > ex->wallSub ? 1 : -1;
+        while (ex->wallSub != u.x && this->fences.canAdjustWall(u.id, step))
+          this->fences.adjustWall(u.id, step);
+        m.construction += u.money;
+      }
+      break;
+    case UndoStep::Kind::TankBase:
+      // (kind 3, as the terrain: the tank's floor where it was)
+      this->fences.adjustBase(u.id, u.x);
+      m.construction += u.money;
+      break;
+    case UndoStep::Kind::TankFill:
+      // (kind 8, 0: drained again, as the Drain button - 0x6064ed; still full,
+      // no money back)
+      if (this->fences.exhibit(u.id)) {
+        if (const int refusal = this->fences.drainRefusal(u.id)) {
+          m.tankNotEmpty = refusal == 1;
+        } else {
+          this->fences.drainExhibit(u.id);
+          m.construction += u.money;
+        }
+      }
+      break;
+    case UndoStep::Kind::TankDrain:
+      // (kinds 8, 1 and 7: filled again, 0x459d94, its purity as it was,
+      // 0x49340d; draining was free)
+      if (const Fences::Exhibit *ex = this->fences.exhibit(u.id)) {
+        this->fences.fillExhibit(u.id, ex->salt);
+        this->fences.setPurity(u.id, static_cast<float>(u.x));
       }
       break;
     case UndoStep::Kind::Path:

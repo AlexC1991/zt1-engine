@@ -618,9 +618,15 @@ void UiGameScreen::setupBuyPanels() {
     // panel's facing - zoo.exe buyobj_Objects_click 0x4e40f4: the tab's
     // pick by index and type, 0x63bb88 and 0x63bb70, 0x4e4289, 0x4e42f9,
     // setPlaceItem 0x4f189a, 0x4df56d with 0x63bba8)
+    // (and the bulldozer put away: setPlaceItem's bulldozeToolOff 0x443b60,
+    // at 0x4f190c, with a thing to place - buldhab 0x4daabb, buya 0x4e2ed0,
+    // buyobj 0x4e426e, personel 0x4e6a59. Ours kept it out, and the thing
+    // picked couldn't be put down)
     p.region->onSelect = [this, self](int index) {
-      if (index >= 0 && index < (int)self->items.size())
+      if (index >= 0 && index < (int)self->items.size()) {
         self->picked[self->category] = self->items[index]->file;
+        this->bulldozerOff();
+      }
       // An animal picked: ready to put down at once, the gender last chosen
       // (male to start; the gender buttons change it)
       if (self->id == 3) {
@@ -754,6 +760,7 @@ void UiGameScreen::refreshBuyPanel(BuyPanel &p) {
       category = tab->getStringData();
   if (category.empty() || category == p.category)
     return;
+  const bool tabChanged = !p.category.empty(); // (emptied: the same tab filled again)
   p.category = category;
   // The panel's title is the chosen tab's name ("Creatures", "Buildings"),
   // as each tab's click sets it: Adopt's Animals by the content filter's
@@ -797,6 +804,10 @@ void UiGameScreen::refreshBuyPanel(BuyPanel &p) {
         pick = i;
   p.region->setSelected(pick);
   this->showItem(p, pick);
+  // (another tab's pick is in hand at once, the bulldozer put away for it:
+  // setPlaceItem 0x4f189a, bulldozeToolOff 0x443b60)
+  if (tabChanged && pick >= 0 && this->isPanelOpen(p.id))
+    this->bulldozerOff();
   // (and then handed to the zoo view: adoptListFill ends with
   // buya_Animals_click 0x4e2cf8 on it, so the animal is ready to put down
   // as Adopt Animals opens - measured 11-23, the Lab's Play original,
@@ -1374,13 +1385,24 @@ void UiGameScreen::setupTerraform() {
       if (this->terraformCommand)
         this->terraformCommand(false);
     };
+  // (the terrain tools put the bulldozer away too, uiTurnOff 0x404: a page
+  // or a terrain picked 0x4dca8f, 0x4dc970; a height tool 0x4dd5e3,
+  // 0x4dd613; the brush's size 0x4497f7)
+  for (int id : {3315, 3316, 3317, 3318})
+    if (UiButton *b = dynamic_cast<UiButton *>(t.panel->getElementById(id)))
+      b->onClick = [this] { this->bulldozerOff(); };
+  for (UiButton *b : {t.typesTab, t.heightTab})
+    if (b)
+      b->onClick = [this] { this->bulldozerOff(); };
   if (t.plus)
     t.plus->onClick = [this] {
+      this->bulldozerOff();
       if (this->terraform.brushIndex + 1 < (int)this->terraform.brushes.size())
         this->terraform.brushIndex++;
     };
   if (t.minus)
     t.minus->onClick = [this] {
+      this->bulldozerOff();
       if (this->terraform.brushIndex > 0)
         this->terraform.brushIndex--;
     };
@@ -1415,7 +1437,10 @@ void UiGameScreen::setupTerraform() {
       cells.push_back({terrain.icon, terrain.name});
     t.region->setItems(cells);
     t.region->setSelected(t.terrains.empty() ? -1 : 0);
-    t.region->onSelect = [this](int index) { this->terraform.selected = index; };
+    t.region->onSelect = [this](int index) {
+      this->terraform.selected = index;
+      this->bulldozerOff();
+    };
   }
   this->refreshTerraform();
 }
@@ -4443,7 +4468,11 @@ void UiGameScreen::setupExhibits() {
           this->showMessage(this->resource_manager->getString(10551));
         return;
       }
+      const Fences::Exhibit *ex = this->fences->exhibit(this->shownExhibit);
+      const int purity = ex ? static_cast<int>(ex->purity) : 0;
       this->fences->drainExhibit(this->shownExhibit);
+      if (this->onTankChange)
+        this->onTankChange(Fences::TankChange::Drain, this->shownExhibit, purity, 0);
     };
   for (int id : {4869, 4870}) // salt, fresh: fill it again, for the water
     if (UiButton *fill = dynamic_cast<UiButton *>(z->getElementById(id)))
@@ -4460,6 +4489,8 @@ void UiGameScreen::setupExhibits() {
         this->fences->fillExhibit(this->shownExhibit, salt);
         if (this->sim && cost > 0)
           this->sim->spend(ZooSim::Construction, cost);
+        if (this->onTankChange)
+          this->onTankChange(Fences::TankChange::Fill, this->shownExhibit, 0, cost);
       };
   // The wall down / up, the base recessed / exposed: a step each click
   const struct {
@@ -4489,12 +4520,15 @@ void UiGameScreen::setupExhibits() {
           this->showMessage(this->resource_manager->getString(10002));
           return;
         }
+        const int before = s.wall ? (ex ? ex->wallSub : 0) : -s.step;
         if (s.wall)
           this->fences->adjustWall(id, s.step);
         else
           this->fences->adjustBase(id, s.step);
         if (this->sim && cost != 0)
           this->sim->spend(ZooSim::Construction, cost);
+        if (this->onTankChange)
+          this->onTankChange(s.wall ? Fences::TankChange::Wall : Fences::TankChange::Base, id, before, cost);
       };
 }
 

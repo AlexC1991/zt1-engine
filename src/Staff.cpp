@@ -2308,9 +2308,13 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
       int bx = e.x, by = e.y;
       bool aIn = fences.exhibitAt(ax, ay) == ex;
       int ox = aIn ? bx : ax, oy = aIn ? by : ay, ix = aIn ? ax : bx, iy = aIn ? ay : by;
-      // (something standing in front of the gate: 0x4e8537's 3; ours
-      // doesn't test the tile inside)
-      if (!walkable(ox, oy, map, fences)) {
+      // (something standing on either side of the gate: 0x4e8537's 3, or a
+      // tile staff can't step on, its 4. The inside one for land only: a
+      // tank's keeper goes to the tile outside, 0x49e19f. measured:
+      // 2026-12-27, the Lab's Play original, a shelter right behind a tiger
+      // pen's gate: "The entrance to Exhibit 6 is blocked...", its tigers
+      // unfed, where ours went in and had trouble getting to the dung)
+      if (!walkable(ox, oy, map, fences) || (!fences.exhibit(ex)->tank && !walkable(ix, iy, map, fences, ex))) {
         blocked = true;
         continue;
       }

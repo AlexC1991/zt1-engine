@@ -71,6 +71,8 @@ private:
 
   int columns() const;
   int visibleRows() const;
+
+public:
   SDL_Rect cellRect(int index) const; // in the last drawn rect
 };
 

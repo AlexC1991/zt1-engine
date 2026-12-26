@@ -153,8 +153,31 @@ float TerrainTool::cost() const {
 
 int TerrainTool::accept() {
   int c = static_cast<int>(this->cost());
+  // (zoo.exe terraformPay 0x4da252 -> 0x4891d3: paid for, the tiles as they
+  // were are kept for Undo)
+  if (c != 0)
+    this->accepted = this->baseline;
   this->baseline.clear();
   return c;
+}
+
+// zoo.exe 0x482978: each tile's terrain back where it can be painted
+// (terrainCanPaint 0x4f8f0b: not water under someone who's since walked
+// there), its heights back whatever is on it
+void TerrainTool::undoAccepted() {
+  if (!this->map)
+    return;
+  for (const auto &[pos, o] : this->accepted)
+    if (MapTile *t = this->map->getTileMutable(pos.first, pos.second)) {
+      if (canPaint(pos.first, pos.second, o.terrain))
+        t->terrainType = static_cast<uint8_t>(o.terrain);
+      for (int c = 0; c < 4; c++)
+        t->cornerHeight[c] = o.corner[c];
+      t->height = o.height;
+    }
+  sideCodes();
+  this->accepted.clear();
+  touch();
 }
 
 void TerrainTool::undo() {

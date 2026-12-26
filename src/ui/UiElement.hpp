@@ -138,8 +138,18 @@ protected:
 
   UiAction handleInputChildren(std::vector<Input> &inputs) {
     UiAction action = UiAction::NONE;
+    // ours: one that was hidden as the click came doesn't take it (the
+    // original gives a click to the one control under the pointer). A show's
+    // frequency button brings up its list, a later child, right under the
+    // pointer: the same click then picked its first row, Never
+    std::vector<bool> shown;
+    for (UiElement * child : this->children)
+      shown.push_back(!child->hidden);
+    size_t index = 0;
     for (UiElement * child : this->children) {
-      if (child->hidden)
+      const bool was = index < shown.size() && shown[index];
+      index++;
+      if (child->hidden || !was)
         continue;
       UiAction new_action = child->handleInputs(inputs);
       if (new_action != UiAction::NONE) {

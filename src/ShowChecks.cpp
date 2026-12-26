@@ -231,6 +231,23 @@ int runShowChecks(World &world,UiGameScreen &hud,ZooSim &sim,const std::string &
           std::to_string(unlocked)+", arrows off at their limits "+std::to_string(atMost)+std::to_string(atLeast)+" (0x6156da, 0x615794, 0x468865)",
           freq && freq->getItemCount()==4 && picked[0]==-1 && picked[1]==2 && picked[2]==1 && picked[3]==0 && locked && unlocked && atMost && atLeast);
   }
+  // One click on the frequency's button brings its list up and picks nothing
+  // (measured 2026-12-27, the Lab's Play original: Frequent, a click on its
+  // arrow, the list up with Frequent marked; ours took the list's first row
+  // with the same click - Never, the shows quietly stopped)
+  {
+    shows.setFrequency(tank,1);hud.refreshShow();capture("show_script_tricks");
+    auto *button=hud.getElementById(11108);auto *drop=hud.getElementById(44);
+    const SDL_Rect r=button?button->getLastRect():SDL_Rect{0,0,0,0};
+    Input in{};in.type=InputType::POSITIONED;in.event=InputEvent::LEFT_CLICK;
+    in.position={r.x+r.w-12,r.y+r.h/2};in.x=in.position.x;in.y=in.position.y;
+    std::vector<Input> inputs={in};hud.handleInputs(inputs);
+    const int after=shows.show(tank)->frequency;const bool up=drop && !drop->isHidden();
+    capture("show_frequency_list");
+    check("a click on Show Frequency brings its list up and picks nothing (frequency "+std::to_string(after)+", list up "+std::to_string(up)+")",
+          r.w>0 && up && after==1);
+    if(drop)drop->setHidden(true);
+  }
   shows.setAdmission(tank,5.5);shows.setFrequency(tank,2);
   hud.showPanel(0,"");
   check("grandstand placed",world.objectsMutable().add("scenery/building/gstand.ai",55.5f,29.5f,6));
@@ -1160,7 +1177,9 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
   const int other=rectangle(24,44,10,10,f.typeIndex("tankwal3"));run(5);
   int stands[3]={-1,-1,-1};
   for(int i=0;i<3;++i) {
-    const float x=i==2?37.5f:55.5f,y=i==2?49.5f:i==0?25.5f:31.5f;
+    // (four tiles long: its middle on a tile's edge, as the game places it -
+    // half a tile off it stood over its own door's tile)
+    const float x=i==2?37.0f:55.0f,y=i==2?49.5f:i==0?25.5f:31.5f;
     if(objects.add("scenery/building/gstand.ai",x,y,6))stands[i]=objects.last()->id;
   }
   world.reindex();shows.refresh();
@@ -1233,6 +1252,34 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
       within=within&&g.guest(qid)->showTank==tank;
     }
     shows.maxDistToGoToShow=maxWas;
+    // (its door on the grass, the guest on a path a few tiles off: over the
+    // open ground to it - measured, the Lab's Play original 12-26: guests
+    // left the path and stood before the stands on bare ground)
+    bool overGrass=false;
+    {
+      std::vector<std::pair<int,int>> laid;
+      for(int y=gy-12;y<=gy+12;++y)for(int x=gx-20;x<=gx+20;++x)if(map.isPath(x,y))laid.push_back({x,y});
+      std::vector<std::string> kind;for(auto [x,y]:laid)kind.push_back(map.getPathTypes()[map.getPathType(x,y)]);
+      for(auto [x,y]:laid)map.setPath(x,y,"");
+      world.reindex();
+      int px=-1,py=-1;
+      for(int r=3;r<=8&&px<0;++r)for(int dy=-r;dy<=r&&px<0;++dy)for(int dx=-r;dx<=r&&px<0;++dx)
+        if(std::max(std::abs(dx),std::abs(dy))==r&&g.fleeGround(gx+dx,gy+dy)&&world.canLayPath(gx+dx,gy+dy)){px=gx+dx;py=gy+dy;}
+      if(px>=0) {
+        map.setPath(px,py,"path");world.reindex();
+        s->phase=Shows::Phase::Gathering;
+        Guests::Guest &q=place();q.x=px+0.5f;q.y=py+0.5f;g.decide(q);
+        const Guests::Guest &p=*g.guest(qid);
+        overGrass=p.showTank==tank&&!p.path.empty()&&
+          !g.walkable(static_cast<int>(std::floor(p.path.back().first)),static_cast<int>(std::floor(p.path.back().second)));
+        map.setPath(px,py,"");
+      }
+      out<<"SHOW OVER GRASS door "<<gx<<","<<gy<<" open "<<g.fleeGround(gx,gy)<<" in the zoo "<<f.insideZoo(gx,gy)<<", from "<<px<<","<<py
+         <<", picked "<<(g.guest(qid)->showTank==tank)<<", way "<<g.guest(qid)->path.size()<<"\n";
+      for(size_t k=0;k<laid.size();++k)map.setPath(laid[k].first,laid[k].second,kind[k]);
+      world.reindex();
+    }
+    check("a grandstand with no path at its door is walked to over the open ground (0x5a2cd5, 0x43a8fb)",overGrass);
     if(shows.show(other))shows.show(other)->phase=otherWas;
     out<<"SHOW PICK nearest "<<nearest<<" tiles: closed "<<closed<<", gathering "<<gathering<<", performing "<<performing
        <<", seen "<<seen<<", past maxDistToGoToShow "<<beyond<<", within "<<within<<" (maxDistToGoToShow "<<maxWas<<")\n";

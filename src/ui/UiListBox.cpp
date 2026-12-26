@@ -341,6 +341,21 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
     // No outline: border= is only the inset (the original's map, filter and
     // research lists have none)
 
+    // Wide icons with no miniconheight: drawn their own size, the rows as tall
+    // as they are (measured 2026-12-27, the Lab's Play original: the Show
+    // Script's tricks and Zoo Status' completed research, both miniconwidth 50,
+    // icons 44 x 32 on rows 32 px apart; ours squeezed them into 30)
+    if (minicon_width >= 30 && minicon_height == 0 && !toggle_select)
+        for (ListBoxItem& item : items) {
+            if (item.iconPath.empty() || item.iconPath.find('.') != std::string::npos) continue;
+            if (!item.iconArt) item.iconArt = resource_manager->getAnimation(item.iconPath);
+            int iw = 0, ih = 0;
+            if (item.iconArt) item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
+            if (ih <= item_height || ih > dy) continue;
+            item_height = ih;
+            visible_items = std::max(1, (dy - border * 2) / item_height);
+        }
+
     int item_y = cached_rect.y + border;
     int max_items = std::min(visible_items, (int)items.size() - scroll_offset);
 
@@ -463,6 +478,9 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             SDL_Rect iconRect;
             if (anchorsIcons()) {
                 iconRect = anchoredIcon(item.iconArt, item_rect.y, item_height, iw, ih);
+            } else if (minicon_width >= 30 && minicon_height == 0 && ih >= item_height) {
+                // (its own size, from the list's edge: the rows made for it above)
+                iconRect = {cached_rect.x, item_rect.y + (item_height - ih) / 2, iw, ih};
             } else {
             float fit = std::min(1.0f,std::min((column-6.0f)/std::max(1,iw),(item_height-4.0f)/std::max(1,ih)));
             iw = std::max(1,static_cast<int>(iw*fit));ih = std::max(1,static_cast<int>(ih*fit));

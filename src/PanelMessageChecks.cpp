@@ -9,6 +9,7 @@
 #include "Features.hpp"
 #include "OriginalConstants.hpp"
 #include "ResourceManager.hpp"
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 #include <string>
@@ -66,6 +67,13 @@ std::string runPanelMessageChecks(World &world, ResourceManager *rm, int &passed
   const int padId = rectangle(bx + 5, by, 3, 3, f.typeIndex("chainlnk"), "Panel paddock");
   world.reindex();
   Fences::Exhibit *tank = f.exhibit(tankId);
+  {
+    const auto &list = f.exhibits();
+    const int real = static_cast<int>(std::count_if(list.begin(), list.end(), [](const auto &ex) { return !ex.pocket; }));
+    f.countLoadedNames();
+    check("a loaded zoo's next exhibit is numbered one past those it has (0x44ded0, 0x44e9f9)",
+          f.nextExhibitNumber() == real + 1 && f.nextExhibitNumber() == real + 2);
+  }
   check("#238: the fixture's 2 x 2 tank and paddock", tank && tank->tank && f.exhibit(padId));
   if (tank) {
     const double step = f.wallStepCost(tankId);
@@ -127,6 +135,35 @@ std::string runPanelMessageChecks(World &world, ResourceManager *rm, int &passed
     a.clear();
     while (f.canAdjustWall(tankId, 1) && tank->wallSub < 5)
       f.adjustWall(tankId, 1);
+    // Undo takes back the tank's last change alone, with its price (zoo.exe
+    // undoLastAction 0x4de527, kinds 3, 4, 7 and 8; each buying empties the
+    // list first, 0x4f16f0(1))
+    f.adjustWall(tankId, 1);
+    world.tankChanged(Fences::TankChange::Wall, tankId, 5, step);
+    World::UndoMoney back = world.undo();
+    check("Undo: the walls down again, their price back, and nothing more to undo (0x4de527 kind 4)",
+          tank->wallSub == 5 && std::abs(back.construction - step) < 0.01 && !world.canUndo());
+    f.adjustWall(tankId, 1);
+    world.tankChanged(Fences::TankChange::Wall, tankId, 5, step);
+    const int floorWas = tank->floorHeight;
+    f.adjustBase(tankId, -1);
+    world.tankChanged(Fences::TankChange::Base, tankId, 1, 32);
+    back = world.undo();
+    check("Undo: the base alone back, not the walls raised before it (0x46937e, 0x4f16f0)",
+          tank->floorHeight == floorWas && tank->wallSub == 6 && back.construction == 32 && !world.canUndo());
+    f.adjustWall(tankId, -1);
+    const bool salt = tank->salt;
+    f.drainExhibit(tankId);
+    world.tankChanged(Fences::TankChange::Drain, tankId, 40, 0);
+    back = world.undo();
+    check("Undo: a drained tank fills again, its water as dirty as it was (kinds 8 and 7)",
+          tank->filling && tank->salt == salt && tank->purity == 40 && back.construction == 0);
+    f.setPurity(tankId, 100);
+    world.tankChanged(Fences::TankChange::Fill, tankId, 0, 30);
+    back = world.undo();
+    check("Undo: a filled tank drains, the water's price back (kind 8)", !tank->filling && back.construction == 30);
+    f.fillExhibit(tankId, salt);
+    f.takeMurkyTanks();
   }
   // #239: a female's message from the number + 30000 (zoo.exe 0x49cfeb).
   // (English has the same words for most; the first number whose + 30000

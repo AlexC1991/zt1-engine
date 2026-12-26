@@ -1450,11 +1450,11 @@ static std::vector<Fences::Edge> boundaryOf(const Fences::Exhibit &ex) {
   return out;
 }
 
-int Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
+void Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   (void)map;
   Exhibit *ex = this->exhibit(id);
   if (!ex)
-    return 0;
+    return;
   ex->name = name;
   if (!ex->named) // (the shows ask this of every named tank each second)
     this->tilesChanged();
@@ -1463,11 +1463,11 @@ int Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   for (const Edge &e : boundaryOf(*ex)) {
     auto it = this->edges.find(e);
     if (it != this->edges.end() && it->second.gate) {
-      if(!ex->tank)return 0;
+      if(!ex->tank)return;
       const int ax=e.alongX?e.x:e.x-1,ay=e.alongX?e.y-1:e.y;
       const bool aIn=ex->tiles.count({ax,ay})!=0;
       const int ox=aIn?e.x:ax,oy=aIn?e.y:ay;
-      if(this->exhibitAt(ox,oy)<0 && (!this->platformBlocked || !this->platformBlocked(ox,oy)))return 0;
+      if(this->exhibitAt(ox,oy)<0 && (!this->platformBlocked || !this->platformBlocked(ox,oy)))return;
       it->second.gate=false; // A neighbouring tank or building covered its approach.
     }
   }
@@ -1480,13 +1480,16 @@ int Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   // corner, the next pair of the walk
   const Access acc = this->accessWalk(id, map, this->gateCross, this->gateRoute);
   if (!acc.gate)
-    return 0;
+    return;
   auto it = this->edges.find(acc.edge);
   // (0x4666c5: not a fence there, no gate - code 7)
   if (it == this->edges.end() || it->second.gate)
-    return 0;
+    return;
+  // (fenceMakeGate 0x46600c only changes the piece's type: nothing is booked.
+  // measured 12-27, the Lab's Play original, Free Admission: seven Post and
+  // Rail pieces that closed an exhibit cost $630, seven times $90, and a 2 x 2
+  // tank $1,040, eight walls; ours charged one piece more for the gate)
   it->second.gate = true;
-  return this->typeList[it->second.type].gateCost;
 }
 
 // zoo.exe exhibitAccessCheck 0x44e4eb, its walk: from the pair (inside,

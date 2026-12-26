@@ -729,7 +729,7 @@ static int g_snapshot = 0;
 // Undo: the last thing done (since the last click on the map) undone, its
 // money back (or a bulldozing's refund taken back) - zoo.exe
 // main_SingleUndo_click 0x4de9ce -> undoLastAction 0x4de527
-static void undoAndBook() {
+static void undoAndBook(ResourceManager *rm) {
   if (!g_world || !g_world->canUndo())
     return;
   World::UndoMoney m = g_world->undo();
@@ -737,10 +737,11 @@ static void undoAndBook() {
     g_sim.spend(ZooSim::Construction, -m.construction);
   if (m.animals)
     g_sim.spend(ZooSim::AnimalPurchase, -m.animals);
-  if (m.wages)
-    g_sim.spend(ZooSim::Wages, -m.wages);
   if (m.recycling)
     g_sim.earn(ZooSim::Recycling, m.recycling);
+  // (a filling undone with animals in the tank: refused, 10551 - 0x6064ed)
+  if (m.tankNotEmpty && g_hud)
+    g_hud->showMessage(rm->getString(10551));
 }
 
 static void createHud(ResourceManager *rm, World *world, int startingCash) {
@@ -775,7 +776,7 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
     // Undo: the last thing done (since the last click on the map) undone,
     // its money back (or a bulldozing's refund taken back) - zoo.exe
     // main_SingleUndo_click 0x4de9ce -> undoLastAction 0x4de527
-    undo->onClick = [] { undoAndBook(); };
+    undo->onClick = [rm] { undoAndBook(rm); };
   }
   if (UiElement *scenario = g_hud->getElementById(4107))
     scenario->setDisabled(true);
@@ -849,12 +850,15 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
         return true;
     return false;
   };
+  g_hud->onTankChange = [world](Fences::TankChange what, int tank, int before, double paid) {
+    world->tankChanged(what, tank, before, paid);
+  };
   // The terraform page's Accept and Undo
   g_hud->terraformCommand = [world, rm](bool accept) {
     TerrainTool &tt = world->getTerrainTool();
     float c = tt.cost();
     if (accept && c > 0 && g_sim.canAfford(c)) {
-      g_sim.spend(ZooSim::Construction, tt.accept());
+      g_sim.spend(ZooSim::Construction, world->acceptTerrain());
       updateHudClock(rm);
     } else if (!accept) {
       tt.undo();
@@ -1072,8 +1076,7 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
       const Fences::Exhibit *ex = g_world->getFences().exhibit(id);
       if (!ex)
         continue;
-      // "Exhibit 1", "Tank 2": the habitat manager's counter, 1 again since
-      // the zoo was loaded (zoo.exe habitatDefaultName 0x44df34, counter
+      // "Exhibit 1", "Tank 2": the habitat manager's counter (zoo.exe habitatDefaultName 0x44df34, counter
       // 0x44e9f9; the name asked, habitatNameAsk 0x44e43e). measured 11-23,
       // the Lab's Play original, Tutorial 2: its first exhibit is "Exhibit
       // 1" beside the two the zoo came with; ours said "Exhibit 3"
@@ -1088,9 +1091,7 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
         if (n.empty())
           if (const Fences::Exhibit *e = g_world->getFences().exhibit(id))
             n = e->name;
-        int gate = g_world->getFences().finishExhibit(id, n, g_world->getMap());
-        if (gate > 0)
-          g_sim.spend(ZooSim::Construction, gate);
+        g_world->getFences().finishExhibit(id, n, g_world->getMap());
         // (then its staff access check: zoo.exe 0x44e4eb)
         g_world->getStaff().exhibitAccess(id, g_world->getMap(), g_world->getFences());
       });
@@ -1114,7 +1115,7 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
           nameThem(made);
         },
         [rm] {
-          undoAndBook();
+          undoAndBook(rm);
           updateHudClock(rm);
         });
   } else {
@@ -1325,7 +1326,7 @@ static void settleTerrain(ResourceManager *rm) {
   if (!g_sim.canAfford(c)) {
     tt.undo();
     g_hud->tell(rm->getString(3363));
-  } else if (int charge = tt.accept(); charge > 0) {
+  } else if (int charge = g_world->acceptTerrain(); charge > 0) {
     g_sim.spend(ZooSim::Construction, charge);
   }
   g_world->getAnimals().markDirty();
@@ -1395,8 +1396,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
     return;
   // Undo greyed out with nothing to undo, and while a scenario keeps it so
   // (measured 2026-12-20, the Lab's Play original, the Dinosaur Digs
-  // tutorial, whose [2000] greys 1075 and never lights it again: a scientist
-  // hired - undoRecord 0x5b32de - and Undo stayed grey; ours lit it each frame)
+  // tutorial, whose [2000] greys 1075 and never lights it again)
   if (UiElement *undo = g_hud->getElementById(1075))
     undo->setDisabled(!g_world->canUndo() || g_hud->scenarioDisabled(1075));
   // The view toggles: foliage, buildings, guests hidden
@@ -5079,6 +5079,13 @@ static bool startScenario(ResourceManager *rm, const ScenarioInfo &info) {
       const bool all = scn->getInt("start", "reset", 0) > 0;
       if (all || scn->getInt("start", "resetdate", 0) > 0) {
         g_sim.clearHistory();
+        // (0x4c9f13: the month count back to 1, +0x14c, and the 31 running
+        // totals from +0x10d4 to 0 - the zoo's members, +0x1128, among them.
+        // Ours kept the saved zoo's month, so the next look at the books took
+        // the new calendar for a month gone by and paid its donations, wages
+        // and upkeep at once: Free Admission opened with $24,150, not $20,000)
+        g_world->getFences().setMonth(1);
+        g_world->getGuests().members = 0;
         const double today = g_sim.today();
         const int month = g_world->getFences().month();
         for (const PlacedObjects::Object &o : g_world->getObjects().objects())
@@ -5109,10 +5116,12 @@ static bool startScenario(ResourceManager *rm, const ScenarioInfo &info) {
         g_world->getGuests().clear();
       // resetanimals= (0x4c9fd4): the animals' name counters to 0;
       // resethabitats= sets the habitat manager's exhibit counter (+0x68)
-      // to 1 - ours is 1 after every load already (Fences::nameCounter);
+      // to 1 (Fences::nextExhibitNumber);
       // resetfences= (0x4ca4fa, reset= doesn't imply it): every piece new
       if (all || scn->getInt("start", "resetanimals", 0) > 0)
         g_world->getAnimals().resetNameCounts();
+      if (all || scn->getInt("start", "resethabitats", 0) > 0)
+        g_world->getFences().resetExhibitNumber();
       if (scn->getInt("start", "resetfences", 0) > 0)
         g_world->getFences().renewPieces();
       delete scn;
@@ -5240,6 +5249,17 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     int count = 0, bad = 0;
     for (int i = 0; const ScenarioInfo *info = sm->getScenario(i); i++) {
       bool loaded = startScenario(rm, *info);
+      // Its first look at the books: no month's end booked on the first day
+      // (scenarioStart's reset 0x4c9f13)
+      std::string booksNote;
+      if (g_hud) {
+        const double opening = g_sim.cash();
+        booksMoved(rm);
+        if (g_sim.cash() != opening) {
+          booksNote = " [books FAILED: a month booked at the start, " + std::to_string(std::lround(g_sim.cash() - opening)) + "]";
+          loaded = false;
+        }
+      }
       int popups = 0;
       for (int k = 0; k < 40 && g_hud; k++) {
         g_goals.update(1.5f);
@@ -5295,7 +5315,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       const bool ok = loaded && g_hud && !g_goals.all().empty();
       count++;
       bad += ok ? 0 : 1;
-      rep << (ok ? "PASS " : "FAIL ") << info->scenarioPath << pageNote << ": " << g_goals.all().size() << " goals, " << composites
+      rep << (ok ? "PASS " : "FAIL ") << info->scenarioPath << booksNote << pageNote << ": " << g_goals.all().size() << " goals, " << composites
           << " composites, limit " << g_goals.durationMonths << " months (state " << g_goals.durationState << "), "
           << popups << " popups, outcome " << g_goals.outcome << ", cash " << std::lround(g_sim.cash()) << "\n";
       rep.flush();
@@ -6322,6 +6342,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
   // bathroom - as zoo.exe's guest holds them) and the thoughts in the zoo's
   // list by text number, written to <out>/days.txt: what's read from the
   // running original for the same save
+  // ZT_SOAK_KEEP=1 (with ZT_SOAK_LOAD): the zoo kept as a player would - a
+  // scientist for each dinosaur exhibit that has none, two maintenance
+  // workers and a guide, and the cash back to 100000 when a month ends
+  // under 50000 (each time logged); saved at every month's end as
+  // <out>/m<months played>.zoo, to look at a finding
   // ZT_SOAK_SHOPS=1 (with ZT_SOAK_LOAD): first a street of path laid into
   // free ground, a stand, shop or attraction of every kind put beside the
   // paths from there on, and the zoo saved
@@ -6418,6 +6443,38 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     world->reindex();
     } else {
       world->setPaused(false);
+    }
+    const bool keepWell = soakZoo && std::getenv("ZT_SOAK_KEEP");
+    if (keepWell) {
+      // (hired beside whoever stands nearest: a place staff can stand)
+      auto hireNear = [&](const char *file, float nearX, float nearY) {
+        std::vector<std::pair<float, float>> spots;
+        for (const Staff::Member &m : ss.members())
+          spots.push_back({m.x, m.y});
+        std::sort(spots.begin(), spots.end(), [&](const auto &a, const auto &b) {
+          return std::hypot(a.first - nearX, a.second - nearY) < std::hypot(b.first - nearX, b.second - nearY);
+        });
+        int id = -1;
+        for (const auto &[sx, sy] : spots)
+          for (int k = 0; k < 9 && id < 0; k++)
+            if (sf.exhibitAt(static_cast<int>(sx) + k % 3 - 1, static_cast<int>(sy) + k / 3 - 1) < 0)
+              id = ss.hire(ss.typeOfFile(file), std::floor(sx) + k % 3 - 0.5f, std::floor(sy) + k / 3 - 0.5f, smap, sf);
+        log << "hired " << file << " " << id << "\n";
+        return id;
+      };
+      std::vector<int> dinosaurs;
+      for (const Fences::Exhibit &ex : sf.exhibits())
+        if (ex.forScientist())
+          dinosaurs.push_back(ex.id);
+      for (int ex : dinosaurs) {
+        const auto tile = *sf.exhibit(ex)->tiles.begin();
+        const int id = hireNear("staff/scient.ai", tile.first + 0.5f, tile.second + 0.5f);
+        if (id >= 0)
+          ss.assign(id, ex, sf);
+      }
+      hireNear("staff/maint.ai", 0, 0);
+      hireNear("staff/maint.ai", 200, 200);
+      hireNear("staff/tour.ai", 100, 0);
     }
     log << "setup: " << sa.members().size() << " animals, " << ss.members().size() << " staff, "
         << world->getObjects().objects().size() << " objects, day/night " << (night ? "on" : "off") << ", step " << dt
@@ -6924,6 +6981,12 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       if (month == lastMonth)
         continue;
       lastMonth = month;
+      if (keepWell && g_sim.cash() < 50000) {
+        log << "cash " << std::lround(g_sim.cash()) << " -> 100000\n";
+        g_sim.setCash(100000);
+      }
+      if (keepWell)
+        SaveGame::save(outDir + "/m" + std::to_string(month - startMonth) + ".zoo", *world, g_sim, *g_hud, g_currentMapPath);
       // a month's end: look
       world->centreOn(30, 30);
       world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
@@ -9390,6 +9453,48 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     g_hud->showPanel(0, "");
   }
 
+  // Something picked from any buying list, another of its tabs or a terrain
+  // puts the bulldozer away (zoo.exe setPlaceItem 0x4f189a: bulldozeToolOff
+  // 0x443b60; the terrain page 0x4dc970)
+  if (UiButton *dozer = dynamic_cast<UiButton *>(g_hud->getElementById(1028))) {
+    struct Pick {
+      int panel;
+      const char *tab;
+      int list;
+    };
+    for (const Pick &p : {Pick{8, "fence", 3208}, Pick{3, "animals", 2019}, Pick{4, "structures", 3019},
+                          Pick{10, "", 3602}, Pick{8, "terrain", 3350}}) {
+      g_hud->showPanel(0, "");
+      g_hud->showPanel(p.panel, p.tab);
+      capture(("dozer_pick_" + std::to_string(p.list)).c_str());
+      UiScrollingRegion *list = dynamic_cast<UiScrollingRegion *>(g_hud->getElementById(p.list));
+      bool stayed = false, off = false;
+      if (list) {
+        dozer->setToggledOn(true);
+        stayed = g_hud->bulldozerOn();
+        const SDL_Rect r = list->cellRect(0);
+        Input in{};
+        in.type = InputType::POSITIONED;
+        in.event = InputEvent::LEFT_CLICK;
+        in.position = {r.x + r.w / 2, r.y + r.h / 2};
+        in.x = in.position.x;
+        in.y = in.position.y;
+        std::vector<Input> inputs = {in};
+        g_hud->handleInputs(inputs);
+        off = !g_hud->bulldozerOn();
+      }
+      check(("a pick puts the bulldozer away: list " + std::to_string(p.list)).c_str(), list && stayed && off);
+    }
+    g_hud->showPanel(0, "");
+    g_hud->showPanel(8, "fence");
+    capture("dozer_tab");
+    dozer->setToggledOn(true);
+    click(3056);
+    check("another tab puts the bulldozer away", !g_hud->bulldozerOn());
+    dozer->setToggledOn(false);
+    g_hud->showPanel(0, "");
+  }
+
   // Zoo Status: marketing + and the admission arrows
   auto textOf = [&](int id) {
     UiText *t = dynamic_cast<UiText *>(g_hud->getElementById(id));
@@ -9722,6 +9827,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     capture("fence_name_dialog");
     enter();
     note(("fence loop cost $" + std::to_string(std::lround(before - g_sim.cash()))).c_str());
+    check("a new exhibit costs its fence pieces alone, its gate nothing (0x46600c)",
+          std::abs(before - g_sim.cash() - 12 * fences.types()[fences.typeIndex("chainlnk")].cost) < 0.01);
     capture("fence_exhibit");
     before = g_sim.cash();
     auto [tx, ty] = clearSpot(2, cx, cy);
@@ -9730,6 +9837,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     enter();
     world->getFences().update(10.0f);
     note(("tank cost $" + std::to_string(std::lround(before - g_sim.cash()))).c_str());
+    check("a new tank costs its walls alone, its gate nothing (0x46600c)",
+          std::abs(before - g_sim.cash() - 8 * fences.types()[fences.typeIndex("atltank")].cost) < 0.01);
     capture("fence_tank");
     // The bulldozer over a path tile beside the tank, on each side: its red
     // shows (the tank redraws the ground round it, which once covered it)
@@ -13649,9 +13758,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     // there (its $2.00 x cPriceFactor 3 = $6 a sale, Concessions)
     {
       WorldMap &map = world->getMap();
-      // (guests go in by a building's door, which has to be on a path - a
-      // building just touching one isn't used: placed, turned each way, and
-      // kept the way its door lands on one)
+      // (placed, turned each way, and kept the way its door lands on a path:
+      // the short way in for its guests)
       auto doorOnPath = [&](const PlacedObjects::Object &o) {
         for (auto [dx, dy] : world->getGuests().doorTiles(o))
           if (map.isPath(dx, dy))
@@ -14787,8 +14895,15 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       check(("savannah painted: " + std::to_string(painted) + " tiles, $" + std::to_string((int)paintCost) +
              " to pay (a stroke $" + std::to_string(stroke) + ")").c_str(),
             painted >= 4 && paintCost == painted * 70.0f && stroke == 4 * 70);
-      int charge = tt.accept();
+      int charge = world->acceptTerrain();
       check("Accept charges it and starts again", charge == painted * 70 && tt.cost() == 0);
+      const float unpaid = world->undo().construction;
+      int left = 0;
+      for (int y = cy - 6; y <= cy + 6; y++)
+        for (int x = cx - 6; x <= cx + 6; x++)
+          left += map.getTile(x, y)->terrainType == 1 ? 1 : 0;
+      check("Undo after Accept: the ground as it was, its price back (zoo.exe 0x4de527 kind 3)",
+            left == 0 && unpaid == painted * 70 && !world->canUndo());
       // A hill: pressed and dragged 2 units up (16 px a unit)
       world->setTerrainTool(false, true, 1, 2, 0);
       world->setTerrainTool(true, false, 0, 2, 0);
@@ -14882,8 +14997,12 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       for (auto [x, y] : ex->tiles) {
         if (put)
           break;
-        if (world->objectFit(shelter, x + 1.0f, y + 0.5f, 4) == Fences::Fit::Ok)
-          put = world->objectsMutable().add(shelter, x + 1.0f, y + 0.5f, 4);
+        // (on the grid as the game places it, one tile by two, with the tile
+        // before its door - entrpos 80, a tile and a quarter from its middle -
+        // open to an animal)
+        if (world->objectFit(shelter, x + 0.5f, y + 1.0f, 4) == Fences::Fit::Ok &&
+            an.canPlace(z->type, x + 0.5f, y + 2.5f, world->getMap(), world->getFences()) == Fences::Fit::Ok)
+          put = world->objectsMutable().add(shelter, x + 0.5f, y + 1.0f, 4);
       }
       world->reindex();
       check("a lean-to in the zebra's exhibit", put);
@@ -15076,7 +15195,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                 else { ac[0] = a0->cornerHeight[CORNER_X0Y0]; ac[1] = a0->cornerHeight[CORNER_X1Y0]; bc[0] = b0->cornerHeight[CORNER_X0Y1]; bc[1] = b0->cornerHeight[CORNER_X1Y1]; }
                 flatJoin = ac[0] == bc[0] && ac[1] == bc[1];
               }
-              if (!flatJoin || world->getFences().at(e) || world->getIndex().blocked(nx, ny))
+              // (a slope that isn't plain is shut to a big animal walking tile
+              // by tile: zoo.exe 0x416523)
+              if (!flatJoin || !wmap.pathShapeOk(nx, ny) || world->getFences().at(e) || world->getIndex().blocked(nx, ny))
                 continue;
               seen.insert({nx, ny});
               open.push_back({nx, ny});
@@ -15127,6 +15248,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           }
           zt.drinkWaterChance = savedDrink;
           zt.chaseAnimalChance = savedChase;
+          if (const Animals::Member *zz = an.member(zid); zz && (!drank || wet))
+            note(("  drank " + std::to_string(drank) + ", stood in the water " + std::to_string(wet) + ", at " + std::to_string(zz->x) + "," +
+                  std::to_string(zz->y) + " anim " + zz->anim + ", water at " + std::to_string(zz->drinkX) + "," + std::to_string(zz->drinkY) +
+                  ", tiles " + std::to_string(pen.size())).c_str());
           check("a zebra drinks at the water's edge, never in it", drank && !wet);
         }
         int hippoType = an.typeOfFile("animals/hippo.ai");
@@ -15151,6 +15276,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
               break;
             }
           }
+          if (const Animals::Member *h = an.member(hippo); h && !swam)
+            note(("  hippo at " + std::to_string(h->x) + "," + std::to_string(h->y) + " anim " + h->anim + ", in the water " +
+                  std::to_string(h->waterMode)).c_str());
           ht.enterWaterChance = savedEnter;
           ht.waterNeeded = savedNeed;
           an.remove(hippo);
@@ -15393,6 +15521,33 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           }
           check(("a gazelle jumps the low fence: jumped " + std::to_string(jumped) + ", landed clear " +
                  std::to_string(clear)).c_str(), jumped && clear);
+        }
+        // A black leopard, content (happiness 60), with a fence it can jump:
+        // it runs for it at once, no calm set first (0x43e363, measured
+        // 2026-12-27)
+        {
+          const int lt = an.typeOfFile("animals/blacklep.ai");
+          int lid = -1;
+          bool sat = false, out = false;
+          float took = 0;
+          if (lt >= 0 && low.x >= 0) {
+            fnc.repair(low);
+            for (auto [tx, ty] : ex->tiles)
+              if (lid < 0)
+                lid = an.adopt(lt, false, tx + 0.5f, ty + 0.5f, world->getMap(), fnc);
+            for (; took < 30 && lid >= 0 && !out; took += 0.05f) {
+              world->update(SDL_GetKeyboardState(nullptr), 0.05f);
+              const Animals::Member *l = an.member(lid);
+              if (!l)
+                break;
+              out = l->escaped;
+              sat |= !out && !l->stack.empty();
+            }
+            if (lid >= 0)
+              an.remove(lid);
+          }
+          check(("a content black leopard is over the low fence at once: out " + std::to_string(out) + " after " +
+                 std::to_string(took) + " s, any set first " + std::to_string(sat)).c_str(), out && !sat);
         }
         // A fence laid over one replaces it (the original's way to change a
         // fence, zoo.exe 0x486965): new and full, at the new kind's price;
@@ -16983,6 +17138,29 @@ int main(int argc, char *argv[]) {
             list(c, depth + 1);
         };
         g_hud->forEachShownLayout([&](UiLayout *l) { list(l, 0); });
+        // (where tile corners are on the screen - x or y ten apart, so any
+        // corner on flat ground follows - and how the goals stand)
+        if (g_world) {
+          int px[3] = {}, py[3] = {};
+          const int cx = g_world->getMap().getWidth() / 2, cy = g_world->getMap().getHeight() / 2;
+          g_world->vertexToWindow(cx, cy, px[0], py[0]);
+          g_world->vertexToWindow(cx + 10, cy, px[1], py[1]);
+          g_world->vertexToWindow(cx, cy + 10, px[2], py[2]);
+          SDL_Log("[View] corner %d %d at %d %d, x+10 at %d %d, y+10 at %d %d", cx, cy, px[0], py[0], px[1], py[1], px[2], py[2]);
+          std::string met;
+          for (const Goals::Goal &g : g_goals.all())
+            met += g.name + "=" + std::to_string(g.state) + " ";
+          SDL_Log("[Goals] %soutcome %d, %d of %d months, cash %.0f", met.c_str(), g_goals.outcome, monthsPlayed(),
+                  g_goals.durationMonths, g_sim.cash());
+          for (const Fences::Exhibit &e : g_world->getFences().exhibits())
+            if (e.named && !e.tiles.empty()) {
+              int x0 = 1 << 20, y0 = x0, x1 = -1, y1 = -1;
+              for (auto [x, y] : e.tiles)
+                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+              SDL_Log("[Exhibit] %d '%s' tiles %d,%d to %d,%d suitability %d happiness %d", e.id, e.name.c_str(), x0, y0, x1, y1,
+                      g_world->getAnimals().exhibitSuitability(e.id), g_world->getAnimals().exhibitHappiness(e.id));
+            }
+        }
         SDL_Log("[Elements] end");
       }
       drawHud(window.renderer, &resource_manager);

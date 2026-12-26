@@ -386,6 +386,41 @@ int runFinanceChecks(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
     }
   }
 
+  // What a click opens Building Information for: its file's cSelectable
+  // (named as a loaded zoo's things all are)
+  {
+    int at = 0;
+    for (const char *file : {"scenery/building/bathroom.ai", "scenery/building/wodhous1.ai", "scenery/foliage/hpine.ai"}) {
+      centre(X + 3 * at++, Y + 9, px, py);
+      world.setObjectTool(file, 100, 0);
+      world.cash = 1000;
+      world.mouseMove(px, py);
+      const size_t before = world.getObjects().objects().size();
+      world.mouseDown(px, py);
+      world.mouseUp(px, py);
+      world.setObjectTool("", 0, 0);
+      const bool placed = world.getObjects().objects().size() == before + 1;
+      check(std::string(file) + " placed to click", placed);
+      if (!placed)
+        continue;
+      PlacedObjects::Object &o = world.objectsMutable().all().back();
+      if (o.label.empty())
+        o.label = "Named";
+      const bool own = o.selectable;
+      o.selectable = true;
+      const int hit = world.mouseDown(px, py - 6).building;
+      world.mouseUp(px, py - 6);
+      o.selectable = own;
+      const int opens = world.mouseDown(px, py - 6).building;
+      world.mouseUp(px, py - 6);
+      const bool should = at == 1;
+      check(std::string(file) + (should ? ": a click opens its panel" : ": a click opens nothing"),
+            hit == o.id && own == should && opens == (should ? o.id : -1));
+      // (the ground left as it was: the path checks below build here)
+      world.objectsMutable().remove(static_cast<int>(world.getObjects().objects().size()) - 1);
+    }
+  }
+
   // A fence dragged round an exhibit, then an animal in it
   {
     const int type = f.typeIndex("chainlnk");
@@ -744,6 +779,28 @@ int runFinanceChecks(World &world, UiGameScreen &hud, ZooSim &sim, ResourceManag
       lake->terrainType = static_cast<uint8_t>(was);
     map.touch();
     world.setPathTool("", 0);
+  }
+
+  // Someone hired can't be undone, nor anything done before (zoo.exe
+  // placeObject 0x4d9088: a hire empties Undo's list, 0x4f16f0(1))
+  {
+    int x0, y0;
+    world.setPathTool("dirtpath", 10);
+    centre(X, Y + 6, x0, y0);
+    world.mouseMove(x0, y0);
+    world.mouseDown(x0, y0);
+    world.mouseUp(x0, y0);
+    const bool could = world.canUndo();
+    map.setPath(X, Y + 6, "");
+    world.setPathTool("", 0);
+    world.setStaffTool(world.getStaff().typeOfFile("staff/keeper.ai"));
+    centre(X + 2, Y + 6, x0, y0);
+    world.mouseMove(x0, y0);
+    const World::ToolResult r = world.mouseDown(x0, y0);
+    world.setStaffTool(-1);
+    check("a keeper hired: nothing left to undo, the hire nor the path before it", could && r.staff >= 0 && !world.canUndo());
+    if (r.staff >= 0)
+      world.getStaff().fire(r.staff);
   }
 
   // Freeform's awards, donations and unlocks (awards.scn, donation.scn,
