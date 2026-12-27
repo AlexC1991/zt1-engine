@@ -62,6 +62,7 @@ struct FenceType {
   bool tank = false;    // [TankFence]
   bool showFence = false; // cIsShowFence (Marine Mania show-tank walls).
   bool seeThrough = false; // cSeeThrough: a glass wall (the tank seen through it)
+  bool noDrawWater = false; // cNoDrawWater (zoo.exe type +0x199): a solid wall, no glass on it
   // Its gate's own (g/Characteristics/Integers): cSeeThrough, cHeight - the
   // gates of see-through fences are solid (chain-link, glass: 0)
   bool gateSeeThrough = false;
@@ -293,6 +294,9 @@ public:
   int waterSubtiles(const Exhibit &ex) const;
   // The water's level over the floor in whole height units (the original's
   // tank +0x188: animals' cDepth, trick and scenery depths)
+  // The panes of glass on each of a tank's walls (tankPieces), fewest and
+  // most, for the checks
+  std::pair<int, int> glassPanes(int tank, const WorldRenderer &view) const;
   int waterLevel(const Exhibit &ex) const { return this->waterSubtiles(ex) / 2; }
   // What a tank's animals may be drawn on: its NEAR glass walls at the water
   // level and at its floor, as world points (x, y, z). A tank is seen from

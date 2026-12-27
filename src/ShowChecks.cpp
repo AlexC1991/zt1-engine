@@ -1069,28 +1069,27 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
   }
   world.setGateTool(false);
   check("the fence gate tool manually relocates a tank platform",candidate && f.at(moved) && f.at(moved)->gate);
-  // Simulate a building covering the old approach, then repair through the normal show refresh.
-  bool obstructionMoved=false,blockedManual=false;
+  // A building over the platform's outside tile leaves it where it is
+  // (measured 12-27, the Lab's Play original: a snack machine there)
+  bool obstructionStays=false,blockedManual=false;
   if(candidate && f.at(moved)->gate) {
     const int ax=moved.alongX?moved.x:moved.x-1,ay=moved.alongX?moved.y-1:moved.y;
     const bool aIn=f.exhibitAt(ax,ay)==tank;
     const int ox=aIn?moved.x:ax,oy=aIn?moved.y:ay;
     if(objects.add("scenery/building/gstand.ai",ox+0.5f,oy+0.5f,0)) {
       const int obstruction=objects.last()->id;world.reindex();shows.refresh();
-      obstructionMoved=!f.at(moved)->gate;
-      blockedManual=!f.canGate(moved);
       int gates=0;
-      for(const auto &[edge,p]:f.pieces())if(p.gate && (p.tank==tank || p.tank2==tank)) {
-        ++gates;
-        const int x=edge.alongX?edge.x:edge.x-1,y=edge.alongX?edge.y-1:edge.y;
-        const bool in=f.exhibitAt(x,y)==tank;
-        obstructionMoved &= !f.platformBlocked(in?edge.x:x,in?edge.y:y);
-      }
-      obstructionMoved &= gates==1;
-      objects.remove(objects.indexOf(obstruction));world.reindex();shows.refresh();
+      for(const auto &[edge,p]:f.pieces())if(p.gate && (p.tank==tank || p.tank2==tank))++gates;
+      obstructionStays=f.platformBlocked(ox,oy) && f.at(moved)->gate && gates==1;
+      // (moved elsewhere by hand, the covered place isn't offered again)
+      for(const auto &[edge,p]:f.pieces())if(p.tank==tank && f.canGate(edge)){f.moveGate(edge);break;}
+      blockedManual=!f.at(moved)->gate && !f.canGate(moved);
+      objects.remove(objects.indexOf(obstruction));world.reindex();
+      if(f.canGate(moved))f.moveGate(moved);
+      shows.refresh();
     }
   }
-  check("automatic platform relocation avoids a building obstructing its bank",obstructionMoved);
+  check("a building in front of a tank's platform leaves the platform where it is",obstructionStays);
   check("manual platform relocation rejects an obstructed bank",blockedManual);
   a.clear();st.clear();g.clear();
   const int first=a.adopt(a.typeOfFile("animals/orca.ai"),false,34.5f,31.5f,map,f);
@@ -1131,7 +1130,20 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
     m->showTank=m->tank=tank;m->phase=2;m->z=1;m->x=m->inX;m->y=m->inY;
     int blocker=-1;
     if(objects.add("scenery/building/gstand.ai",oldX,oldY,0))blocker=objects.last()->id;
-    world.reindex();shows.refresh();shows.update(0.05f);
+    world.reindex();shows.refresh();
+    int gateStays=0,gatesNow=0;
+    for(const auto &[edge,piece]:f.pieces())if(piece.gate && f.exhibitOf(edge)==tank) {
+      const int ax=edge.alongX?edge.x:edge.x-1,ay=edge.alongX?edge.y-1:edge.y;
+      const bool aIn=f.exhibitAt(ax,ay)==tank;
+      const int ox=aIn?edge.x:ax,oy=aIn?edge.y:ay;
+      if(f.exhibitAt(ox,oy)>=0)continue;
+      ++gatesNow;gateStays+=ox+0.5f==oldX && oy+0.5f==oldY;
+    }
+    check("a building in front of a show's platform moves neither it nor its specialist",
+      blocker>=0 && gatesNow==1 && gateStays==1 && m->showTank==tank && m->tank==tank);
+    // (moved by the gate tool: the show starts again from the new one)
+    for(const auto &[edge,piece]:f.pieces())if(piece.tank==tank && f.canGate(edge)){f.moveGate(edge);break;}
+    shows.refresh();shows.update(0.05f);
     out<<"PLATFORM MOVE portal gates passed over "<<portalGates<<", blocker "<<blocker<<" old "<<oldX<<","<<oldY<<" phase "<<static_cast<int>(s->phase)<<" showTank "<<m->showTank
        <<" z "<<m->z<<" at "<<m->x<<","<<m->y<<" in "<<f.exhibitAt(static_cast<int>(m->x),static_cast<int>(m->y))
        <<" blocked "<<f.platformBlocked(static_cast<int>(m->x),static_cast<int>(m->y))
@@ -1173,6 +1185,25 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
       // 0x49ebe7 -> habitatNextNeedingVisit 0x49e8fa, #297 - or rests: job Visit for another tank)
       movedDive && m->tank<0 && m->water==0 && (m->job==Staff::Job::None || (m->job==Staff::Job::Visit && m->visit!=tank)) &&
       std::abs(m->x-bankX)<0.01f && std::abs(m->y-bankY)<0.01f);
+    // A specialist may be put down in a tank, a zookeeper not (0x4146d4;
+    // measured 12-27, the Lab's Play original: it swims there, then climbs
+    // out at the platform)
+    {
+      const int keeperType=st.typeOfFile("staff/keeper.ai"),diverType=m->type;
+      const bool may=st.canPlaceType(diverType,30.5f,32.5f,map,f)==Fences::Fit::Ok;
+      const bool mayNot=st.canPlaceType(keeperType,30.5f,32.5f,map,f)!=Fences::Fit::Ok;
+      st.moveTo(trainer,30.5f,32.5f);st.placed(trainer,map,f);
+      m=st.member(trainer);
+      out<<"PUT IN A TANK exhibit "<<f.exhibitAt(30,32)<<" home "<<home<<" may "<<may<<" keeper refused "<<mayNot
+         <<" tank "<<m->tank<<" water "<<m->water<<" phase "<<m->phase<<" job "<<static_cast<int>(m->job)<<"\n";
+      check("a marine specialist put down in a tank swims there; a zookeeper can't be",
+        may && mayNot && f.exhibitAt(30,32)==home && m->tank==home && m->water>0 && m->job==Staff::Job::Visit);
+      bool out2=false;
+      for(int i=0;i<6000 && !out2;++i){world.update(SDL_GetKeyboardState(nullptr),0.05f);m=st.member(trainer);out2=m->tank<0;}
+      check("put down in a tank, it climbs out when its work there is done",
+        out2 && m->water==0 && f.exhibitAt(static_cast<int>(m->x),static_cast<int>(m->y))<0);
+      st.moveTo(trainer,bankX,bankY);
+    }
     world.getItems().clear();const double cost=st.upkeep;
     m->visit=tank;m->job=Staff::Job::Visit;m->phase=2;m->dropX=47.5f;m->dropY=29.5f;
     st.visitStep(*m,map,f);

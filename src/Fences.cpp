@@ -283,6 +283,7 @@ void Fences::loadTypes(ResourceManager *rm) {
     t.jumpable = ai->getInt(fints, "cisjumpable", 0) != 0;
     t.climbable = ai->getInt(fints, "cisclimbable", 0) != 0;
     t.seeThrough = ai->getInt(fints, "cseethrough", 0) != 0;
+    t.noDrawWater = ai->getInt(fints, "cnodrawwater", 0) != 0;
     t.gateSeeThrough = ai->getInt("g/characteristics/integers", "cseethrough", 0) != 0;
     t.gateHeight = ai->getInt("g/characteristics/integers", "cheight", t.height);
     t.electrified = ai->getInt(fints, "ciselectrified", 0) != 0;
@@ -1466,8 +1467,14 @@ void Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
       const int ax=e.alongX?e.x:e.x-1,ay=e.alongX?e.y-1:e.y;
       const bool aIn=ex->tiles.count({ax,ay})!=0;
       const int ox=aIn?e.x:ax,oy=aIn?e.y:ay;
-      if(this->exhibitAt(ox,oy)<0 && (!this->platformBlocked || !this->platformBlocked(ox,oy)))return;
-      it->second.gate=false; // A neighbouring tank or building covered its approach.
+      // (a building put in front of it leaves it where it is: the gate is
+      // found again only as fences change - exhibitAccessCheck 0x44e4eb's
+      // callers, and the queued one 0x435a0d filled by the gate's own piece
+      // taken away, 0x50b351. measured 12-27, the Lab's Play original: a
+      // snack machine on a show tank's and a home tank's outside tile, both
+      // platforms stayed)
+      if(this->exhibitAt(ox,oy)<0)return;
+      it->second.gate=false; // A neighbouring tank covered its approach.
     }
   }
   // The gate: where its staff access check's walk settles (zoo.exe
@@ -2620,15 +2627,14 @@ static std::string scumSuffix(float purity) {
 }
 
 // How see-through the original draws a tank's water and glass
-constexpr Uint8 kWaterAlpha = 120; // (the floor's sand shows through, as the original)
-constexpr Uint8 kGlassAlpha = 96;
+constexpr Uint8 kTankAlpha = static_cast<Uint8>(Original::tankBlend * 255.0f + 0.5f);
 
 // A tank wall's pieces, bottom to top. A wall L units high has its bottom
 // rail's piece at the floor and its top rail's two units under the top (that
 // art reaches up to the rim, the posts' caps past it), the rows between
 // glass only but for the posts; at two units high one piece has both rails
 // ("low"). Its glass, a pane a unit (anchored at the unit's foot), from the
-// floor to the top. The ends of a run of wall get the corner posts.
+// water to the top. The ends of a run of wall get the corner posts.
 void Fences::tankPieces(const Edge &e, const Piece &p, const Exhibit &ex, const WorldRenderer &view,
                         bool front, std::vector<TankPiece> &out) const {
   const FenceType &t = this->typeList[p.type];
@@ -2675,26 +2681,39 @@ void Fences::tankPieces(const Edge &e, const Piece &p, const Exhibit &ex, const 
     if (p.gate && t.ladder)
       out.push_back({t.ladder, ex.floorHeight + k * 1.0f - drop, false, k == rows - 1, true});
   }
-  // (a front wall's ladder goes on over the rail to the platform - measured:
-  // the original's a unit taller there, 12-26, the Lab side by side)
-  if (front && p.gate && t.ladder)
+  // (the ladder goes on over the rail to the platform, its rails the outer
+  // legs of the platform's handles - measured: the original's a unit taller,
+  // on a front wall 12-26 and on a back wall 12-27, the Lab side by side)
+  if (p.gate && t.ladder)
     out.push_back({t.ladder, ex.floorHeight + rows * 1.0f - drop, false, true, true});
   // The glass: "\" edges (facing down-left / up-right) and "/" ones
   bool falling = (s1y - s0y) * (s1x - s0x) > 0;
   Animation *glass = this->waterPart("glass" + scumSuffix(ex.purity),
                                      falling ? (front ? "fgrey" : "bgrey") : (front ? "rgrey" : "lgrey"));
-  // (only as high as the water: the rail over it isn't tinted)
   float level = ex.level > -1e8f ? ex.level : ex.floorHeight + ex.water * (ex.wallTop() - kWaterOffset - ex.floorHeight);
-  // (a pane a height unit tall, the top one down to the water's height -
-  // a glass wall's up to its rail, as the original: over the water it
-  // showed the sand floor through it, untinted)
-  const float glassTop = t.seeThrough ? std::max(level, ex.wallTop() - kWaterOffset) : level;
-  // (from the top down: an overlap under the ground, not a dark band)
-  // (a solid wall's outside isn't tinted: only its inside, seen through
-  // the water)
-  if (glass && (t.seeThrough || !front))
-    for (float h = glassTop - 1.0f; h > ex.floorHeight - 1.0f + 0.01f; h -= 1.0f)
+  // zoo.exe 0x495793 (called at 0x4cdd14, 0x4d0274 for the back walls and
+  // 0x4cfe34 for the front ones): a pane for each unit from the water's
+  // height (habitat +0x188) up to the walls' (+0x184), front and back alike;
+  // what's under the water has the water over it and no glass, and a wall
+  // that's cNoDrawWater (type +0x199) has none at all
+  if (glass && !t.noDrawWater)
+    for (float h = ex.wallTop() - 1.0f; h > level - 0.5f; h -= 1.0f)
       out.push_back({glass, h, true, false});
+}
+
+std::pair<int, int> Fences::glassPanes(int tank, const WorldRenderer &view) const {
+  std::pair<int, int> n{1 << 20, 0};
+  const Exhibit *ex = this->exhibit(tank);
+  if (ex)
+    for (const auto &kv : this->edges)
+      if (kv.second.tank == tank || kv.second.tank2 == tank)
+        for (bool front : {false, true}) {
+          std::vector<TankPiece> pieces;
+          this->tankPieces(kv.first, kv.second, *ex, view, front, pieces);
+          const int panes = static_cast<int>(std::count_if(pieces.begin(), pieces.end(), [](const TankPiece &p) { return p.glass; }));
+          n = {std::min(n.first, panes), std::max(n.second, panes)};
+        }
+  return n;
 }
 
 int Fences::waterSubtiles(const Exhibit &ex) const {
@@ -3456,12 +3475,18 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       std::vector<TankPiece> pieces;
       this->tankPieces(e, p, ex, view, ts.front, pieces);
       const bool red = std::find(this->redEdges.begin(), this->redEdges.end(), e) != this->redEdges.end();
+      // (at the back corner the right-hand wall's post is over the left-hand
+      // one's: a tile's left back wall is drawn first, 0x4cdbf7, then its
+      // right one, 0x4d0155 - over all of the left one's rows, 0.001 each)
+      float insideX, insideY, insideDepth;
+      view.worldToScreenF(ts.ix + 0.5f, ts.iy + 0.5f, static_cast<float>(ex.floorHeight), insideX, insideY, insideDepth);
+      const float rightWall = !ts.front && sx > insideX ? 0.021f : 0.0f;
       // A shared portal belongs to the same tank pass as its wall. Drawing
       // it as an outside sprite put it over every swimming animal.
       if(!ts.front)if(const FenceType *portal=portalType(e)) {
         float px,py,pd;
         view.worldToScreenF(mx,my,ex.wallTop()-2.0f,px,py,pd);
-        Sprite gate{depth+0.04f,px,py,portal->portal,side,SDL_Color{255,255,255,255},false};
+        Sprite gate{depth+rightWall+0.04f,px,py,portal->portal,side,SDL_Color{255,255,255,255},false};
         gate.frame=std::clamp(static_cast<int>(p.open),0,std::max(0,portal->portal->frameCount()-1));
         back.push_back(gate);
       }
@@ -3480,17 +3505,18 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
         if (ts.front) {
           float cx, cy, cd;
           view.worldToScreenF(ts.ix + 0.5f, ts.iy + 0.5f, tp.height, cx, cy, cd);
-          frontLow.push_back({cd + 0.2f, rx, ry, tp.art, CompassDirection::N, SDL_Color{255, 255, 255, kGlassAlpha}, true});
+          frontLow.push_back({cd + 0.2f, rx, ry, tp.art, CompassDirection::N, SDL_Color{255, 255, 255, kTankAlpha}, true});
           continue;
         }
-        // (the wall from the floor up; then the water's tint over all of it,
-          // then the ladder's rungs - in among the wall's pieces, the ones above
-          // cut them into bands, moving as the water rose)
-          float order = depth + (tp.glass ? 0.02f : tp.ladder ? 0.03f : 0.0f) +
+        // (its glass, then the wall from the floor up over it - zoo.exe
+          // 0x4cdbf7 keeps the wall for after its glass 0x4cdd14 - then the
+          // ladder's rungs - in among the wall's pieces, the ones above cut
+          // them into bands, moving as the water rose)
+          float order = depth + (tp.glass ? -0.01f : rightWall + (tp.ladder ? 0.03f : 0.0f)) +
                         (tp.height - ex.floorHeight) * ((tp.glass || tp.ladder) ? 0.0001f : 0.001f);
         const bool redPiece = red && this->redPart != (tp.ladder ? RedPart::Wall : RedPart::Platform);
         Sprite sp = tp.glass ? Sprite{order, rx, ry, tp.art, CompassDirection::N,
-                                      SDL_Color{255, 255, 255, kGlassAlpha}, true}
+                                      SDL_Color{255, 255, 255, kTankAlpha}, true}
                              : Sprite{order, rx, ry, tp.art, tp.ladder ? ladderSide(view, ts) : side,
                                       redPiece ? Animation::kRefused : Animation::kPointedAt,
                                       redPiece || (tp.ladder && this->hoverPlatform == ex.id)};
@@ -3516,7 +3542,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           // (behind this tank's own: its posts' caps show in front)
           const float order = depth - (tp.glass ? 0.04f : 0.03f) + (tp.height - other->floorHeight) * 0.0005f;
           back.push_back(tp.glass ? Sprite{order, rx, ry, tp.art, CompassDirection::N,
-                                           SDL_Color{255, 255, 255, kGlassAlpha}, true}
+                                           SDL_Color{255, 255, 255, kTankAlpha}, true}
                                   : Sprite{order, rx, ry, tp.art, tankSide(view, os), Animation::kRefused,
                                            red && this->redPart != RedPart::Platform});
         }
@@ -3555,7 +3581,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
         return a ? a : ps.plain;
       };
       Animation *const ripple = ex.purity >= 60 ? this->objectArt("objects/edgrip/idle/idle") : nullptr;
-      const SDL_Color see{255, 255, 255, kWaterAlpha};
+      const SDL_Color see{255, 255, 255, kTankAlpha};
       for (auto [x, y] : ex.tiles) {
         float cx, cy, cd;
         view.worldToScreenF(x + 0.5f, y + 0.5f, level, cx, cy, cd);

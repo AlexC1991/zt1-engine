@@ -233,6 +233,10 @@ inline constexpr int sightFenceClear = 1;
 // A tank's glass (cSeeThrough) is seen through while its water's purity is
 // over this (zoo.exe 0x6390b0, read live: the "can not see" line)
 inline constexpr float seeThroughPurity = 1.0f;
+// How strongly a tank's water and glass are mixed over what's behind them:
+// half (zoo.exe 0x6354bc, passed by the glass 0x495793 and the water's sides
+// 0x49594c)
+inline constexpr float tankBlend = 0.5f;
 // A tank's salinity (habitat +0x18c, and +0x190 the kind it's to become):
 // salt is 100 (tanks.cfg initialSalinity; the Salt Water button's,
 // tankmod_Buttons_click 0x469128 -> tankFillBuy 0x6115f2(100)), fresh 0

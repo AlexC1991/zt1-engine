@@ -1160,6 +1160,17 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       g.clear();g.setEntrance(tx-1,ty-1);g.admit(0);
       const Fences::Exhibit *ex=f.exhibit(tank);
       check("tank formed for the glass tapping ("+std::to_string(tank)+")",ex&&ex->tank&&ex->wallSub>0);
+      if(auto *tk=f.exhibit(tank)) {
+        const float water=tk->water,level=tk->level;
+        const WorldRenderer view;
+        tk->level=-1e9f;
+        tk->water=1;const auto full=f.glassPanes(tank,view);
+        tk->water=0;const auto drained=f.glassPanes(tank,view);
+        tk->water=water;tk->level=level;
+        out<<"GLASS panes a wall of "<<tk->wallSub<<": full "<<full.first<<".."<<full.second<<", drained "<<drained.first<<".."<<drained.second<<"\n";
+        check("a tank's glass runs from its water up to the walls' height, front and back (0x495793): one pane full, all of them drained",
+              full==std::make_pair(1,1)&&drained==std::make_pair(tk->wallSub,tk->wallSub));
+      }
       if(!g.list.empty()&&ex) {
         auto &q=g.list.back();auto &t=g.typeList[q.type];
         const int was=t.tapWallChance,mim=t.mimicChance,zap=t.testFenceChance;

@@ -961,12 +961,16 @@ Fences::Fit Staff::canPlaceType(int type, float x, float y, const WorldMap &map,
   // Hire Staff cursor green over a paddock's grass, the keeper placed on a paddock tile, its habitat's
   // +0x2c 0 - the tile test 0x4146d4 asks for zoo land and no water, not for ground outside exhibits).
   // A scientist too: measured 2026-11-24 in the original's Dinosaur Digs tutorial, the cursor green
-  // inside the new allosaurus exhibit and the scientist placed there
+  // inside the new allosaurus exhibit and the scientist placed there. The marine specialist is of
+  // the same class, and it may go in a tank too: the tile test refuses a tank's tile (+0x85, 0x20)
+  // only for a type without cUnderwater (slot 0x16c). measured 12-27, the Lab's Play original: a
+  // specialist picked up and put down in a dolphin tank swims there
   if (type >= 0 && type < static_cast<int>(this->typeList.size()) &&
-      (this->typeList[type].kind == Kind::Keeper || this->typeList[type].kind == Kind::Scientist)) {
+      (this->typeList[type].kind == Kind::Keeper || this->typeList[type].kind == Kind::Scientist ||
+       this->typeList[type].kind == Kind::Trainer)) {
     const int ex = fences.exhibitAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
     if (const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr)
-      if (!e->tank)
+      if (!e->tank || this->typeList[type].underwater)
         return this->canPlaceMember(x, y, map, fences, ex);
   }
   return this->canPlaceMember(x, y, map, fences);
@@ -2596,7 +2600,7 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
     m.dutyArg.clear();
     return;
   }
-  // A platform can move when another tank or building covers its bank.
+  // A platform can move when another tank covers its bank, or by the gate tool.
   // End an active dive safely at the new bank; the next duty plans a fresh entry.
   if(ex->tank && m.tank==m.visit) {
     for(const auto &[edge,piece]:fences.pieces()) {
@@ -2739,8 +2743,9 @@ void Staff::visitStep(Member &m, const WorldMap &map, Fences &fences) {
         climb(m, m.x, m.y, 0.0f, true, true, 3, map);
         return;
       }
-      // (nothing under it: back up the wall from the surface and out)
-      m.phase = 27;
+      // (nothing under it: back up the wall from the surface and out - from
+      // where it was put down, over to the platform first)
+      m.phase = std::hypot(m.x - m.inX, m.y - m.inY) > 1.0f ? 24 : 27;
       visitStep(m, map, fences);
       return;
     }
@@ -3688,6 +3693,24 @@ bool Staff::resumeVisit(Member &m, int tx, int ty, const WorldMap &map, Fences &
   return false;
 }
 
+bool Staff::dives(int type) const {
+  return type >= 0 && type < static_cast<int>(this->typeList.size()) &&
+         this->typeList[type].kind == Kind::Trainer && this->typeList[type].underwater;
+}
+
+void Staff::hold(int id, const WorldMap &map, const Fences &fences) {
+  Member *m = member(id);
+  if (!m || !dives(m->type) || !this->tankDepth)
+    return;
+  const int ex = fences.exhibitAt(static_cast<int>(std::floor(m->x)), static_cast<int>(std::floor(m->y)));
+  const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr;
+  if (!e || !e->tank || e->water <= 0)
+    return;
+  m->tank = ex;
+  m->water = 2;
+  m->z = e->floorHeight + this->tankDepth(ex) - groundAt(map, m->x, m->y);
+}
+
 void Staff::placed(int id, const WorldMap &map, Fences &fences) {
   Member *m = member(id);
   if (!m || m->type < 0 || m->type >= static_cast<int>(this->typeList.size()))
@@ -3701,11 +3724,16 @@ void Staff::placed(int id, const WorldMap &map, Fences &fences) {
     return;
   const int ex = fences.exhibitAt(static_cast<int>(std::floor(m->x)), static_cast<int>(std::floor(m->y)));
   const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr;
-  if (!e || e->tank || mayServe(*m, *e) != 0)
+  if (!e)
     return;
-  int inDuties = 0, headed = 0;
-  keepersAt(ex, m->id, fences, inDuties, headed);
-  if (inDuties > 0)
+  bool duties = mayServe(*m, *e) == 0;
+  if (duties) {
+    int inDuties = 0, headed = 0;
+    keepersAt(ex, m->id, fences, inDuties, headed);
+    duties = inDuties == 0;
+  }
+  // (in a tank with nothing to do there it swims to the platform and out)
+  if (!duties && !e->tank)
     return;
   for (const auto &kv : fences.pieces()) {
     if (!kv.second.gate || fences.exhibitOf(kv.first) != ex)
@@ -3721,7 +3749,14 @@ void Staff::placed(int id, const WorldMap &map, Fences &fences) {
     m->job = Job::Visit;
     m->visit = ex;
     m->access = ex;
-    m->phase = 1;
+    m->phase = !e->tank ? 1 : duties ? 20 : 24;
+    // (at the water's surface where it was put. measured 12-27, the Lab's
+    // Play original: a specialist put down in a tank, paused, swims at its
+    // surface, its shadow on the floor under it; then along it to the platform)
+    if (e->tank) {
+      m->tank = ex;
+      hold(id, map, fences);
+    }
     m->path.clear();
     m->pathAt = 0;
     m->unreachable.clear();
@@ -4934,7 +4969,10 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
     // At a tank's surface: the part under the water ("under" and its art's
     // name: undersurfidle, undersurfswim, undersurfpoo) drawn under it, the
     // rest on the surface pass; without one, all of it under
-    if (this->onlyTank != -2) {
+    if (this->onlyTank != -2 && m.id == this->carried) {
+      if (!this->onlySurface) // (held over the water: all of it above)
+        continue;
+    } else if (this->onlyTank != -2) {
       Animation *under = nullptr;
       if (m.water == 2 && !m.climbing) {
         int sex = m.female && t.sexes[1] ? 1 : 0;
@@ -4980,7 +5018,7 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       d.tint = this->carriedFit ? Animation::kFits : Animation::kRefused;
       d.tinted = true;
       // (standing, whatever it was at: zoo.exe infoPickUp 0x46ab75 at 0x46ae40)
-      if (Animation *stand = this->art(m, "idle"))
+      if (Animation *stand = this->art(m, "idle", true))
         d.art = stand;
       frame = d.art->frameAfter(this->heldMs);
     }
@@ -5001,13 +5039,15 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
     }
   }
   // The one being hired: its likeness at the cursor, green where it can go
-  if (this->previewType >= 0 && this->onlyTank == -2) {
+  if (this->previewType >= 0 && (this->previewTank < 0 ? this->onlyTank == -2
+                                                       : this->onlyTank == this->previewTank && this->onlySurface)) {
     const Type &pt = this->typeList[this->previewType];
     Animation *ghost = pt.kind == Kind::Helicopter && pt.base ? pt.base : this->preview(this->previewType);
     if (Animation *a = ghost) {
       float sx, sy, depth;
+      const float z = this->previewTank >= 0 && this->tankDepth ? this->tankDepth(this->previewTank) : 0.0f;
       view.worldToScreenF(this->previewX, this->previewY,
-                          groundAt(map, this->previewX, this->previewY), sx, sy, depth);
+                          groundAt(map, this->previewX, this->previewY) + z, sx, sy, depth);
       SDL_Color tint = this->previewFit == Fences::Fit::Ok && !this->previewPoor ? Animation::kFits
                                                            : Animation::kRefused;
       const float angle = this->previewFacing * 3.14159265f / 4.0f;

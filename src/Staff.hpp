@@ -379,6 +379,11 @@ public:
   void moveTo(int id, float x, float y);
   // A staff member just put down (hired, or set down again): a keeper inside an exhibit begins its duties there
   void placed(int id, const WorldMap &map, Fences &fences);
+  // ours: whether one of this type may go in a tank (trainer.ai cUnderwater;
+  // helicopt.ai has it too, for its base)
+  bool dives(int type) const;
+  // ours: held over a tank, at its water's surface
+  void hold(int id, const WorldMap &map, const Fences &fences);
   // A keeper loaded from the original's save on its way to an exhibit
   // (task 0x65 to the tile at tx, ty) walks on to it
   bool resumeVisit(Member &m, int tx, int ty, const WorldMap &map, Fences &fences);
@@ -496,6 +501,7 @@ public:
   int previewType = -1;
   int previewFacing = 0; // (a DRT base's, as it'll be put down)
   float previewX = 0, previewY = 0;
+  int previewTank = -1; // the tank it's over, at its surface (one that dives)
   Fences::Fit previewFit = Fences::Fit::Ok;
   bool previewPoor = false; // (it fits, but the first month's pay is more than the cash: red)
 

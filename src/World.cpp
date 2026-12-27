@@ -2101,6 +2101,16 @@ bool World::pickTankPlacement(int x,int y,const std::function<float(const Fences
   camera.zoom=saved;return on;
 }
 
+// ours: where a staff member of this type goes at a window point: one that
+// dives on the water's surface under the pointer, as a sea animal
+bool World::pickStaff(int x, int y, int type, float &wx, float &wy) {
+  if (!this->staff.dives(type))
+    return this->pick(x, y, wx, wy);
+  return this->pickTankPlacement(x, y, [this](const Fences::Exhibit &tank) {
+    return tank.level > -1e8f ? tank.level : tank.floorHeight + this->fences.waterLevel(tank);
+  }, wx, wy);
+}
+
 bool World::vertexToWindow(int vx, int vy, int &x, int &y) {
   const Camera &cam = worldRenderer.getCamera();
   float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * this->viewScale;
@@ -4676,8 +4686,9 @@ void World::mouseMove(int x, int y) {
   // A staff member picked up follows the cursor
   if (this->staff.carried >= 0) {
     float wx, wy;
-    if (this->pick(x, y, wx, wy)) {
-      const int id = this->staff.carried;
+    const int id = this->staff.carried;
+    const Staff::Member *held = this->staff.member(id);
+    if (this->pickStaff(x, y, held ? held->type : -1, wx, wy)) {
       if (const Staff::Member *m = this->staff.member(id)) {
         if (this->staff.types()[m->type].kind != Staff::Kind::Helicopter)
           snapUnit(1, 1, 0, wx, wy); // (keeper.ai, maint.ai...: cFootprintX/Y 1)
@@ -4685,6 +4696,7 @@ void World::mouseMove(int x, int y) {
         this->staff.carriedFit = this->staff.canPlaceType(m->type, wx, wy, this->worldMap, this->fences) == Fences::Fit::Ok;
       }
       this->staff.moveTo(id, wx, wy);
+      this->staff.hold(id, this->worldMap, this->fences);
     }
     return;
   }
@@ -4853,7 +4865,7 @@ void World::mouseMove(int x, int y) {
   }
   if (this->staffTool >= 0) {
     float wx, wy;
-    if (!this->pick(x, y, wx, wy)) {
+    if (!this->pickStaff(x, y, this->staffTool, wx, wy)) {
       this->staff.previewType = -1;
       this->hoverPrice = -1;
       return;
@@ -4868,6 +4880,9 @@ void World::mouseMove(int x, int y) {
     const auto point = this->staff.placementPoint(this->staffTool, wx, wy, facing);
     this->staff.previewX = point.first;
     this->staff.previewY = point.second;
+    const int over = this->fences.exhibitAt(static_cast<int>(std::floor(wx)), static_cast<int>(std::floor(wy)));
+    const Fences::Exhibit *overTank = over >= 0 ? this->fences.exhibit(over) : nullptr;
+    this->staff.previewTank = this->staff.dives(this->staffTool) && overTank && overTank->tank && overTank->water > 0 ? over : -1;
     this->staff.previewFit = this->staff.canPlaceType(this->staffTool, wx, wy, this->worldMap, this->fences, facing);
     if (this->staff.previewFit == Fences::Fit::Ok && (this->animalInTheWay(point.first, point.second) ||
                                                      this->baseInTheWay(this->staffTool, wx, wy, facing)))
@@ -5443,6 +5458,7 @@ World::ToolResult World::mouseDown(int x, int y) {
       } else {
         this->staff.carried = id; // can't go there: still held
         this->staff.moveTo(id, mx, my);
+        this->staff.hold(id, this->worldMap, this->fences);
       }
       this->reindex();
     }
@@ -5630,6 +5646,8 @@ World::ToolResult World::mouseDown(int x, int y) {
     return r;
   }
   if (this->staffTool >= 0) {
+    if (this->staff.dives(this->staffTool))
+      onMap = this->pickStaff(x, y, this->staffTool, wx, wy);
     if (!onMap)
       return r;
     if (this->staff.types()[this->staffTool].kind != Staff::Kind::Helicopter)

@@ -746,6 +746,7 @@ private:
     // edge
     bool pick(int x, int y, float &wx, float &wy);
     bool pickTankPlacement(int x,int y,const std::function<float(const Fences::Exhibit&)> &height,float &wx,float &wy);
+    bool pickStaff(int x, int y, int type, float &wx, float &wy);
     void drawPathPreview(SDL_Renderer *renderer, const std::set<std::pair<int, int>> *only);
     // The same for the fence tool: over a tank's water, the point at its
     // rim's height (where its walls stand), not its sunken floor's - a wall

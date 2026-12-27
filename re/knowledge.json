@@ -10165,6 +10165,13 @@
    "provisional": false,
    "summary": "The class-wide settings, read once (a flag): its base class's first, then its own section (the class name's, e.g. staff) - class slot 0x70 of UnitBaseType"
   },
+  "0x461609": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "loadTankWaterArt",
+   "provisional": false,
+   "summary": "Loads every tank water and glass picture into the map drawer: fresh and salt sets by scum, glass at +0x1400 (fgrey), +0x1428 (bgrey), +0x1450 (rgrey), +0x1478 (lgrey), the scummy ones after"
+  },
   "0x463a0e": {
    "by": "Lab loader mapper",
    "confidence": "likely",
@@ -12373,6 +12380,20 @@
    "name": "exhibitRatingTankSalt",
    "provisional": false,
    "summary": "A tank's salinity share of a kind's rating (record +0x68, weight 0.1)"
+  },
+  "0x495793": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tankGlassDraw",
+   "provisional": false,
+   "summary": "Draws a tank wall piece's grey glass (water/glass*/fgrey, rgrey, bgrey, lgrey by the side): a pane for each height unit from the water's level (habitat +0x188) up to the wall's height (+0x184), mixed at 0.5 (0x6354bc). Called for the back walls (0x4cdd14, 0x4d0274) and the front ones (0x4cfe34) only when the water is under the wall's height and the wall's type isn't cNoDrawWater (+0x199). Under the water there is no glass. Measured the same, 12-27"
+  },
+  "0x49594c": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tankWaterFrontDraw",
+   "provisional": false,
+   "summary": "Draws the water seen through a tank's front wall (water/*/front, right), mixed at 0.5 (0x6354bc) over what is behind"
   },
   "0x49625f": {
    "by": "batty251 (the exhibit list's first entry read from the running game: a tank)",
@@ -50898,6 +50919,41 @@
    "by": "Claude",
    "on": "2026-12-27",
    "what": "Note at 0x4ded90: Held things' animation: the placing node's +8 is 'fits here' (set at 0x4df030, cleared by each refusal); while set, 0x4df3b9 gives the held thing's slot 0x40 (unitAnimAdvance) the real ms since the last frame (0x6394cc), paused or not. Not affording it leaves +8 set. Measured 2026-12-27 paused: a zookeeper on open ground and a camel in its pen moved, a zookeeper outside the wall and the camel on open ground stood on one frame"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x495793 tankGlassDraw"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x49594c tankWaterFrontDraw"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x461609 loadTankWaterArt"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Field ZTFenceType+0x199 = cNoDrawWater"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x459b19: Measured 12-27: after loading a zoo a fresh tank's water step price (+0x1a0) is still the salt one (16 tiles: 24, not 16) - priced before its salinity is read; ours charges the fresh price"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4146d4: The put-down test of a unit's tile: not zoo land, blocked; water (+0x83 & 3) blocked unless class slot 0xbc; a tank's tile (+0x85 & 0x20) blocked unless slot 0x16c (cUnderwater). So a marine specialist may be put down in a tank, a zookeeper not. measured 12-27, Play original: a specialist put in a dolphin tank swims, climbs out at the platform"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x44e4eb: Called as fences change only (a new, split or joined exhibit: 0x58a209, 0x5c2da9, 0x5c2fe1, 0x4879a1, 0x6045d0, 0x604728) and from the queue 0x435a0d, filled when the gate's own fence piece is taken away (0x50b351 -> 0x5c35c1). A building put in front of a gate doesn't move it: measured 12-27, Play original, two tanks"
   }
  ],
  "notes": {
@@ -52318,8 +52374,8 @@
   },
   "0x4146d4": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "2026-11-17: returns 1 (blocked) when the tile isn't zoo ground (0x40fb8d: +0x83 & 0x40), or is water (+0x83 & 3) for a non-swimmer (slot 0xbc), or +0x85 & 0x20 unless slot 0x16c. Tile flags read live: path +0x83 0x48 / +0x85 0x01, zoo grass 0x40 / 0x00, outside 0x00"
+   "on": "2026-12-27",
+   "text": "The put-down test of a unit's tile: not zoo land, blocked; water (+0x83 & 3) blocked unless class slot 0xbc; a tank's tile (+0x85 & 0x20) blocked unless slot 0x16c (cUnderwater). So a marine specialist may be put down in a tank, a zookeeper not. measured 12-27, Play original: a specialist put in a dolphin tank swims, climbs out at the platform"
   },
   "0x414798": {
    "by": "Claude",
@@ -54138,8 +54194,8 @@
   },
   "0x44e4eb": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "#277 read + measured 2026-11-18: the walk starts at the pair (inside, outside) of the piece that shut the habitat off (0x44ce67 -> 0x44e389). Per pair: gateCrossCheck; blocked -> first code kept (none settled yet); crossable -> cheapest is the fallback (code 6), then the router's route from the entrance to the outside tile: none -> on; route + both tiles' +0x81 plain (0x416504) + outside tile on zoo ground (+0x2c) -> gate here, code 0; route otherwise -> fallback = this pair, code 5, settled ([esp+0x13]). Back at the first pair -> gate at the fallback. A step that can't go on: no gate (0x488048 -> 0x466f0b), or after a code-5 pair the gate there with code 0 (0x466ef5). Measured: two 3x3s on grass got the gate on the last piece laid; one whose last piece faced a rock formation got it round the corner (next pair, s = (d-2)&7). Ported: Fences::accessWalk, Staff::gateCross / gateRoute"
+   "on": "2026-12-27",
+   "text": "Called as fences change only (a new, split or joined exhibit: 0x58a209, 0x5c2da9, 0x5c2fe1, 0x4879a1, 0x6045d0, 0x604728) and from the queue 0x435a0d, filled when the gate's own fence piece is taken away (0x50b351 -> 0x5c35c1). A building put in front of a gate doesn't move it: measured 12-27, Play original, two tanks"
   },
   "0x44e9f9": {
    "by": "Claude",
@@ -54305,6 +54361,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x459b19": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Measured 12-27: after loading a zoo a fresh tank's water step price (+0x1a0) is still the salt one (16 tiles: 24, not 16) - priced before its salinity is read; ours charges the fresh price"
   },
   "0x459d94": {
    "by": "Claude",
@@ -182400,6 +182461,13 @@
      "name": "cSeeThrough",
      "summary": "cSeeThrough (loadConfig 0x4bbaf2): a viewing area's sight line passes it (0x4f2fa0) - chain-link, glass, bars: 1; their gates (g) 0",
      "type": "byte"
+    },
+    "0x199": {
+     "by": "Claude",
+     "confidence": "sure",
+     "name": "cNoDrawWater",
+     "summary": "cNoDrawWater (key at 0x63ff44, loadConfig 0x4bbb03): a solid tank wall (tankwal5, tankwal6) - no glass and no water drawn on it",
+     "type": "bool"
     }
    },
    "summary": ""
