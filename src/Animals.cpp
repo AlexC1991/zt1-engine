@@ -3303,7 +3303,14 @@ bool Animals::testRoute(int id, int gx, int gy, const WorldMap &map, const Fence
   const Type &t = this->typeList[m->type];
   int sx = static_cast<int>(std::floor(m->x)), sy = static_cast<int>(std::floor(m->y));
   auto pass = [&](int x, int y) { return (x == sx && y == sy) || standable(x, y, t, m->exhibit, map, fences); };
-  auto step = [&](int x, int y, int nx, int ny) { return canStep(x, y, nx, ny, map, fences, t.climbsCliffs); };
+  auto step = [&](int x, int y, int nx, int ny) {
+    // (in and out of the water by the shore, as walkTo)
+    int pool = -1, land = -1;
+    if (t.underwater && !t.onlyUnderwater && t.swims &&
+        fences.shoreAccess(nx != x ? Fences::Edge{false, std::max(x, nx), y} : Fences::Edge{true, x, std::max(y, ny)}, map, pool, land))
+      return true;
+    return canStep(x, y, nx, ny, map, fences, t.climbsCliffs);
+  };
   return Pathfinder::find(map.getWidth(), map.getHeight(), sx, sy, gx, gy, pass, step, out, 4000);
 }
 
@@ -6345,39 +6352,6 @@ Animals::Member *Animals::findMate(Member &m) {
 }
 
 void Animals::lifeEvents(const WorldMap &map, const Fences &fences) {
-  // Where a mother lays her egg (zoo.exe animalLayEgg 0x60da6b): on rings
-  // outward from 3 tiles away (|dx| + |dy| = 3, 4, ... 50) the first tile
-  // of her exhibit that's dry ground (not water, not a tank) with nothing
-  // standing on it. (The original also scores a tile's objects; ours takes
-  // the first free one.) None: by her, as before
-  auto eggSpot = [&](const Member &mum, float &ex, float &ey) {
-    const int mx = static_cast<int>(std::floor(mum.x)), my = static_cast<int>(std::floor(mum.y));
-    const Type &t = this->typeList[mum.type];
-    for (int r = 3; r <= 50; r++)
-      for (int dx = -r; dx <= r; dx++)
-        for (int side = 0; side < 2; side++) {
-          const int dy = side == 0 ? -(r - std::abs(dx)) : r - std::abs(dx);
-          const int x = mx + dx, y = my + dy;
-          if (x < 0 || y < 0 || x >= map.getWidth() || y >= map.getHeight())
-            continue;
-          int at = fences.exhibitAt(x, y);
-          if (at < 0 || isWater(map, x, y) || (this->tankAt && this->tankAt(x + 0.5f, y + 0.5f) >= 0))
-            continue;
-          if (t.underwater && !t.onlyUnderwater)
-            at = fences.habitatRoot(at, map);
-          if (at != mum.exhibit)
-            continue;
-          bool taken = false;
-          for (const Member &o : this->list)
-            taken = taken || (static_cast<int>(std::floor(o.x)) == x && static_cast<int>(std::floor(o.y)) == y);
-          if (taken)
-            continue;
-          ex = x + 0.5f;
-          ey = y + 0.5f;
-          return true;
-        }
-    return false;
-  };
   // (the text made from the animal it's about: unitText, zoo.exe 0x49cfeb)
   auto say = [&](const std::string &s, int kind, int animal) {
     if (this->rm)
@@ -6396,8 +6370,8 @@ void Animals::lifeEvents(const WorldMap &map, const Fences &fences) {
     // A new one by its mother, made as any other (not a copy of her: none
     // of what she was doing - asleep, in a shelter, hunting - comes with it)
     float bx = mum->x + 0.3f, by = mum->y;
-    const bool egg = t.laysEggs && eggSpot(*mum, bx, by);
-    // A live young one on a random free tile of its exhibit (zoo.exe
+    // Young or egg (0x5dbb43 makes it one, 0x5a5283, then goes on at
+    // 0x47f164), on a random free tile of its exhibit (zoo.exe
     // animalCheckReproduction 0x43103b -> 0x47f18c: habitatPickFreeTile
     // 0x4e73e8 up to 10 times, the young put at the tile's middle,
     // tileToPoint + 0x20/0x20; habitatFreeTiles 0x4e74dc: no scenery in
@@ -6405,7 +6379,7 @@ void Animals::lifeEvents(const WorldMap &map, const Fences &fences) {
     // 0x164) and a way there, 0x4e7dde). None: no young one - the 10th
     // miss deletes it (0x47f436). Ours: one of them at random, the ones
     // with no route passed over, as the list leaves them out)
-    if (!t.laysEggs) {
+    {
       const Fences::Exhibit *home = fences.exhibit(mum->exhibit);
       std::vector<std::pair<int, int>> free;
       if (home)
@@ -6441,14 +6415,14 @@ void Animals::lifeEvents(const WorldMap &map, const Fences &fences) {
       continue;
     b->baby = true;
     b->grow = 0;
-    if (!egg && (mum = this->member(mumId))) {
+    if (!t.laysEggs && (mum = this->member(mumId))) {
       b->fx = mum->fx;
       b->fy = mum->fy;
     }
     // (its mother and father, no mate yet - zoo.exe 0x47f14b)
     b->mother = mother;
     b->father = father;
-    // (an egg-layer's young: an egg near its mother - zoo.exe 0x60da6b)
+    // (an egg-layer's young: an egg - zoo.exe 0x5dbbc9)
     if (t.laysEggs)
       becomeEgg(*b);
     say(born, 1, mumId); // (good news)

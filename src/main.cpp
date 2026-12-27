@@ -6472,8 +6472,36 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         if (id >= 0)
           ss.assign(id, ex, sf);
       }
-      hireNear("staff/maint.ai", 0, 0);
-      hireNear("staff/maint.ai", 200, 200);
+      // (two for the fences alone - one that sweeps goes to the nearest litter
+      // and never gets to a worn fence, in the original too - and two to sweep)
+      for (int k = 0; k < 4; k++) {
+        const int id = hireNear("staff/maint.ai", k % 2 ? 200.0f : 0.0f, k % 2 ? 200.0f : 0.0f);
+        if (Staff::Member *m = k < 2 && id >= 0 ? ss.member(id) : nullptr)
+          m->duties[0] = m->duties[1] = false;
+      }
+      // (a fence that holds them, as a player would: an ordinary one wears
+      // weaker than a saber-toothed cat before a worker is told to mend it)
+      const int strong = sf.typeIndex("dconc");
+      int swapped = 0;
+      for (const Fences::Exhibit &ex : sf.exhibits()) {
+        int bash = 0;
+        for (const Animals::Member &m : sa.members())
+          if (m.exhibit == ex.id)
+            bash = std::max(bash, sa.types()[m.type].bash);
+        if (ex.tank || bash <= 0 || strong < 0)
+          continue;
+        for (const auto &[x, y] : ex.tiles)
+          for (const Fences::Edge &e : {Fences::Edge{true, x, y}, Fences::Edge{true, x, y + 1}, Fences::Edge{false, x, y},
+                                        Fences::Edge{false, x + 1, y}})
+            if (auto *p = const_cast<Fences::Piece *>(sf.at(e)))
+              if (!p->gate && p->tank < 0 && !sf.types()[p->type].zooWall && p->type != strong) {
+                p->type = strong;
+                p->life = -1;
+                p->period = 0;
+                swapped++;
+              }
+      }
+      log << "strong fence pieces " << swapped << "\n";
       hireNear("staff/tour.ai", 100, 0);
     }
     log << "setup: " << sa.members().size() << " animals, " << ss.members().size() << " staff, "

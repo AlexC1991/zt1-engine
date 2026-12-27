@@ -2904,8 +2904,9 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     }
   }
 
-  // Eggs as the original's: laid on a free tile from 3 away (zoo.exe
-  // 0x60da6b); a newborn isn't a copy of its mother; an egg-eater of
+  // Eggs as the original's: on a free tile of the exhibit, as any young
+  // (zoo.exe 0x5dbbe3 -> 0x47f164), never in a shelter's or a rock's ground
+  // (one hatched in a shelter's couldn't ever leave it); a newborn isn't a copy of its mother; an egg-eater of
   // another kind takes an egg - it breaks and is gone (0x43971c, 0x4a6043);
   // an egg hatches on its countdown's last tick (0x437860)
   {
@@ -2916,14 +2917,40 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
       if(auto *m=a.member(mum)){m->sleeping=true;m->huntAnimal=12345;}
       a.births.push_back({mum,-1,lambeo});a.lifeEvents(map,f);
       const Animals::Member *egg=nullptr;for(const auto &m:a.members())if(m.egg)egg=&m;
-      const Animals::Member *mother=a.member(mum);
-      const int far=egg&&mother?std::abs(int(std::floor(egg->x))-int(std::floor(mother->x)))+
-                                std::abs(int(std::floor(egg->y))-int(std::floor(mother->y))):-1;
-      check("a laid egg lies on a free tile 3 from its mother ("+std::to_string(far)+")",egg && far==3 &&
-            egg->exhibit==land);
+      check("a laid egg lies at the middle of a tile of its mother's exhibit",egg && egg->exhibit==land &&
+            std::fabs(egg->x-std::floor(egg->x)-0.5f)<0.01f && std::fabs(egg->y-std::floor(egg->y)-0.5f)<0.01f);
       check("the young one doesn't take on what its mother was doing",egg && !egg->sleeping && egg->huntAnimal<0 &&
             egg->mother==mum);
       const int eggId=egg?egg->id:-1;
+      {
+        // (a dinosaur shelter, 5 tiles by 5, in the pen: 30 eggs, none in it)
+        const size_t before=objects.objects().size();
+        const auto *pen=f.exhibit(land);
+        float cx=-1,cy=-1;
+        if(pen)for(const auto &[x,y]:pen->tiles) {
+          bool room=cx<0;
+          for(int dy=-2;room&&dy<=2;++dy)for(int dx=-2;room&&dx<=2;++dx)
+            room=pen->tiles.count({x+dx,y+dy})&&!(x+dx==30&&y+dy==32)&&!(egg&&x+dx==int(egg->x)&&y+dy==int(egg->y));
+          if(room){cx=x+0.5f;cy=y+0.5f;}
+        }
+        if(cx>=0)objects.add("scenery/building/dinocave.ai",cx,cy,0);
+        world.reindex();
+        int covered=0,laidIn=0,laidAll=0;
+        if(pen)for(const auto &[x,y]:pen->tiles)covered+=world.getIndex().blocked(x,y)?1:0;
+        for(int k=0;k<30;++k) {
+          const size_t was=a.members().size();
+          a.births.push_back({mum,-1,lambeo});a.lifeEvents(map,f);
+          if(a.members().size()!=was+1)continue;
+          const Animals::Member young=a.members().back();
+          laidAll++;laidIn+=world.getIndex().blocked(int(young.x),int(young.y))?1:0;
+          a.remove(young.id);
+        }
+        check("no egg is laid in a shelter's ground (0x4e74dc): "+std::to_string(laidIn)+" of "+std::to_string(laidAll)+
+              ", "+std::to_string(covered)+" tiles covered",covered>=25&&laidAll==30&&laidIn==0);
+        for(size_t k=objects.objects().size();k>before;--k)objects.remove(static_cast<int>(k-1));
+        world.reindex();
+        egg=a.member(eggId);
+      }
       // (hatching: cTimeToHatch ticks, then bHatch on the next)
       if(auto *e=a.member(eggId)) {
         const int ticks=a.typeList[lambeo].timeToHatch;int started=-1;
@@ -4384,7 +4411,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     const int keeperSays=keeper>=0?st.assign(keeper,shore,f):-1;
     check(name+": a zookeeper can't ("+std::to_string(keeperSays)+")",keeperSays==10320);
     // (an egg-layer's egg goes on the shore's dry ground, never in the pool -
-    // the mother out in the water: 0x60da6b's tiles are dry land)
+    // the mother out in the water: its habitat's tiles are the shore's)
     if(a.typeList[kind].laysEggs) {
       const int mum=a.adopt(kind,true,51.5f,34.5f,map,f,true);
       a.births.push_back({mum,-1,kind});a.lifeEvents(map,f);

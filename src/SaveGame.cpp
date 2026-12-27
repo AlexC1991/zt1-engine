@@ -3194,10 +3194,18 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       // art for it and crashes loading one)
       const float life=std::max(0.f,p.life<0||type.indestructible?float(type.life):p.life);
       o.direction=facing;o.hasCondition=true;o.life=uint32_t(std::ceil(life));
-      o.strength=life>0?type.strength:0;
+      // (its strength falls with its life, a cDecayDelta a point, never under
+      // 1: zoo.exe 0x449c1f. Written whole, a worn fence came back to its full
+      // strength in the original)
+      const auto wornTo=[&](uint32_t left) {
+        return uint32_t(std::max(1,int(type.strength)-(int(type.life)-int(left))*int(type.decayDelta)));
+      };
+      o.strength=life>0?wornTo(o.life):0;
       for(const auto &record:old)if(record.className==o.className&&record.subClass==o.subClass &&
           record.typeName==o.typeName && record.x==o.x && record.y==o.y && record.hasCondition) {
-        if(o.life<=record.life && o.life>0)
+        // (but one an earlier save of ours wrote worn at its full strength)
+        const bool wrong=record.life<uint32_t(type.life) && record.strength==uint32_t(type.strength) && type.decayDelta>0;
+        if(!wrong && o.life<=record.life && o.life>0)
           o.strength=uint32_t(std::max(1,int(record.strength)-int(record.life-o.life)*type.decayDelta));
         break;
       }

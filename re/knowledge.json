@@ -50621,6 +50621,26 @@
    "by": "Claude",
    "on": "2026-12-27",
    "what": "Note at 0x4e8537: Read 2026-11-16 (#145): code 1 when both tiles (0x411285, 0x410349 of the gate) have a ZTFence (0x638660) in the slots facing each other (tileDirection, dir and dir-4); else 4 when the smaller of the two staffRouteDistance (0x41456c, or slot 0x164 when the habitat's slot 0x20 says tank) is at least DAT_00635494-1; else 3 when either tile's +0x10 is set; else 0. Which tiles 0x411285/0x410349 give is still open. measured 2026-12-27 (Lab, Free Admission zoo): a concrete shelter on the tile right inside a pen's gate, its outside clear -> the keeper never goes in, 11001 'The entrance to Exhibit 6 is blocked and is not accessible to zoo staff.', the tigers there 'can't find any food'. Ours tested only the outside tile; now both (land; a tank's keeper goes to the outside tile, 0x49e19f)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x446088: Read 2026-12-27: the habitat's look for a way out. Runs when its flag +0x30 is set (each point of wear on a piece beside a pen holding a species with cBashStrength, 0x449ab4) or on every 30th call over all habitats (counter 0x6393c0). Clears the table +0x16c, picks one random boundary tile (0x448cb7) and, with one animal of each species, routes to it with +0x391 set (0x414a73 then lets it cross what it can jump, climb, bash or crush); found, the species' record is kept, which 0x43e363 takes. measured 2026-12-27, a pen of two saber-toothed cats behind chain-link worn to 125 (bash 150): the table was still empty 13 days on, both cats awake for about 9 of them, then one smashed a piece and left. Why the searches before it failed isn't known. Ours lists every open way and leaves at its next set, so some days sooner"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x449c1f: Read 2026-12-27: a point of wear: life +0x160 less 1, strength +0x15c less cDecayDelta (type +0x174), under 1 -> 1; then the pen's look for a way out (0x449ab4). In saves the original wore itself, strength = cStrength - (cLife - life) x cDecayDelta for 54 of 54 worn pieces; old maps (scn08) hold their own lower strengths, which it keeps"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x43103b: Read 2026-12-27: an egg-layer's young (+0x404) is made an egg (0x5dbb43, 0x5a5283 with 1) and then placed as any other: 0x5dbbe3 goes back to 0x47f164, so habitatPickFreeTile up to 10 times, none -> no young one. 0x60da6b has no part in it (its one caller is 0x5c878b, a tank being filled)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x415143: Read 2026-12-27: the route search gives up once it has made +0x78 >= +0x3c tiles (500, set in the shared pathfinder at 0x638098+0x10). measured the same day: a zoo with 4 fences broken 55 tiles and more from its two maintenance workers - their tiles on both workers' no-way lists (+0x27c), never mended in two months, only litter swept. Ours has no such limit: it gets there"
   }
  ],
  "notes": {
@@ -52074,6 +52094,11 @@
    "on": "2026-12-23",
    "text": "In a tank (+0x50, a water tile at either end or move mode 3) the search has depth (2026-12-23): 0x41511e looks at the 8 ways at three depths, never straight down; a step's length by the axes it moves on 1 / 1.414 / 1.732 (0x635460); 0.1 more for a change of way and for a change of rise or fall (0x493ac9); the estimate 2 x (dx + dy + dz) (0x493a19). 132 routes read live: a level a step, to and fro once over the goal"
   },
+  "0x415143": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Read 2026-12-27: the route search gives up once it has made +0x78 >= +0x3c tiles (500, set in the shared pathfinder at 0x638098+0x10). measured the same day: a zoo with 4 fences broken 55 tiles and more from its two maintenance workers - their tiles on both workers' no-way lists (+0x27c), never mended in two months, only litter swept. Ours has no such limit: it gets there"
+  },
   "0x4159cf": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -52954,6 +52979,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x43103b": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Read 2026-12-27: an egg-layer's young (+0x404) is made an egg (0x5dbb43, 0x5a5283 with 1) and then placed as any other: 0x5dbbe3 goes back to 0x47f164, so habitatPickFreeTile up to 10 times, none -> no young one. 0x60da6b has no part in it (its one caller is 0x5c878b, a tank being filled)"
+  },
   "0x431117": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -53589,6 +53619,11 @@
    "on": "2026-11-22",
    "text": "Correction (11-22): hab+0xe8 is the animals' average HAPPINESS, not a species rating: each kind's record (map keyed by animal +0x1ec) gets +0x14 count++, +0x18 += animal +0x2a8 (happiness), +0x1c += animal +0x2b8 (C lines 294-296); +0xe8 = sum of the kinds' +0x18 / +0x94 (lines 387-394). Measured live: zebras 10,0,0 -> 3, lions 5,7 -> 6, all -100 -> -100. Guests' viewing, gawk time and donation read it. Ported: Animals::exhibitHappiness"
   },
+  "0x446088": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Read 2026-12-27: the habitat's look for a way out. Runs when its flag +0x30 is set (each point of wear on a piece beside a pen holding a species with cBashStrength, 0x449ab4) or on every 30th call over all habitats (counter 0x6393c0). Clears the table +0x16c, picks one random boundary tile (0x448cb7) and, with one animal of each species, routes to it with +0x391 set (0x414a73 then lets it cross what it can jump, climb, bash or crush); found, the species' record is kept, which 0x43e363 takes. measured 2026-12-27, a pen of two saber-toothed cats behind chain-link worn to 125 (bash 150): the table was still empty 13 days on, both cats awake for about 9 of them, then one smashed a piece and left. Why the searches before it failed isn't known. Ours lists every open way and leaves at its next set, so some days sooner"
+  },
   "0x4460bc": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -53773,6 +53808,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "A fence piece's side: which of its tile's four slots (+0x14) holds it, then the habitat on the tile past that side (tileNeighbour) and whether that is the zoo ground (+0x2c) - used by fenceStartCondition and fenceBreak; ours looks at both sides with exhibitAt; not compared further (round 17, read)"
+  },
+  "0x449c1f": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Read 2026-12-27: a point of wear: life +0x160 less 1, strength +0x15c less cDecayDelta (type +0x174), under 1 -> 1; then the pen's look for a way out (0x449ab4). In saves the original wore itself, strength = cStrength - (cLife - life) x cDecayDelta for 54 of 54 worn pieces; old maps (scn08) hold their own lower strengths, which it keeps"
   },
   "0x44a1a5": {
    "by": "Claude",
