@@ -2481,8 +2481,10 @@ void Animals::nextStep(Member &m, const WorldMap &map, const Fences &fences) {
   // Keeper food found (+0x39f): chooseTask 0x436f5c's Task 0x72 - not while
   // in a building (Tasks 0x68-0x6a; ours: any building it's going to or in,
   // m.building) - stops the set it's in at this line; its chooser below
-  // takes it to the food (hunger and the food rechecked there)
-  if (m.foodFound) {
+  // takes it to the food (hunger and the food rechecked there). Not a dying
+  // one (+0x3a6): chooseTask gives it no task at all (0x436f67), its bDie
+  // forced on it (0x5da6d4) plays through to its fDie
+  if (m.foodFound && !m.dying) {
     m.foodFound = false;
     if (!m.stack.empty() && m.building < 0 && m.showTank < 0 && !m.eating &&
         std::none_of(m.stack.begin(), m.stack.end(),

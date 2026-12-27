@@ -3030,6 +3030,41 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
     }
   }
 
+  // A dying animal (+0x3a6) is given no other task (chooseTask 0x436f67): one
+  // that finds keeper food hungry still plays its bDie, forced on it
+  // (0x5da6d4), to its last line and is gone (fDie 0x60cbb3)
+  {
+    const int smilo=a.typeOfFile("animals/smilo.ai");
+    if(smilo>=0) {
+      auto &items=world.getItems();
+      const int old=a.adopt(smilo,false,30.5f,32.5f,map,f,true);
+      const int pile=items.addFood(land,33.5f,32.5f,1,a.keeperFoodOf(smilo));
+      if(Animals::Member *z=a.member(old)) {
+        z->stack.clear();z->stepping=false;z->sleeping=false;z->eating=false;z->nextSet.clear();
+        z->dying=true;z->dieAfter=1;
+        a.pushSet(*z,"bdie");
+        const size_t lines=a.set(*z,"bdie")?a.set(*z,"bdie")->size():0;
+        z->hunger=100;z->hungerCheck=0;
+        a.tick(*z,map,f);
+        const bool found=z->foodFound;
+        size_t furthest=0;
+        std::string other;
+        int k=0;
+        for(;k<2400 && (z=a.member(old));++k) {
+          if(!z->stack.empty()&&z->stack.front().first=="bdie")furthest=std::max(furthest,z->stack.front().second);
+          else if(!z->stack.empty())other=z->stack.front().first;
+          a.update(0.05f,a.now+0.05,map,f);
+          a.lifeEvents(map,f); // (World's own step, after the animals')
+        }
+        out<<"DYING HUNGRY found "<<found<<" other set '"<<other<<"' furthest bDie line "<<furthest<<" of "<<lines
+           <<" gone "<<(a.member(old)==nullptr)<<" after "<<k*0.05f<<" s\n";
+        check("a dying animal that finds food hungry isn't got up by it: its bDie plays to the end, then it's gone (0x436f67)",
+              found&&other.empty()&&lines>1&&furthest+1>=lines&&!a.member(old));
+      }
+      items.remove(pile);a.clear();
+    }
+  }
+
   // Keeper food found partway through a set (#394): animalCheckHunger
   // 0x438a79 sets +0x39f, chooseTask 0x436f5c (each frame) takes Task 0x72
   // and the set it's in stops at its next line - it doesn't play the rest of
