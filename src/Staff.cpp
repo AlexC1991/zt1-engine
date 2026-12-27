@@ -84,8 +84,7 @@ void Staff::loadTypes(ResourceManager *rm) {
     this->predatorRadius = unit->getInt("characteristics/integers", "cpredatorradius", this->predatorRadius);
     delete unit;
   }
-  if (rm->hasResource("ui/select/selsmall/selsmall.ani"))
-    this->selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+  this->selectArrow.load(rm);
   ItemCatalog &catalog = ItemCatalog::get();
   catalog.load(rm);
   for (const CatalogItem &item : catalog.all()) {
@@ -736,8 +735,8 @@ std::string Staff::inWater(const Member &m, const std::string &name) const {
 }
 
 // ours: the art an animation draws with, its colours swapped in (cached)
-Animation *Staff::art(const Member &m, const std::string &asked) const {
-  const std::string name = inWater(m, asked);
+Animation *Staff::art(const Member &m, const std::string &asked, bool asIs) const {
+  const std::string name = asIs ? asked : inWater(m, asked);
   const Type &t = this->typeList[m.type];
   int sex = m.female && t.sexes[1] ? 1 : 0;
   auto it = t.anims[sex].find(name);
@@ -3778,6 +3777,10 @@ void Staff::moveTo(int id, float x, float y) {
     m->y = point.second;
     m->path.clear();
     m->job = Job::None;
+    // (no duty till it takes its next. measured 12-27, the Lab, both games:
+    // a zookeeper put down while paused, Current Duty empty)
+    m->dutyId = 0;
+    m->dutyArg.clear();
     m->visit = m->access = -1;
     m->playsLeft = 0;
     m->layer = 0;
@@ -4853,7 +4856,7 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       float bx, by, bdepth;
       view.worldToScreenF(m.x, m.y, g, bx, by, bdepth);
       const bool lit = m.id == this->hovered;
-      const SDL_Color tint{255, 255, 110, 255};
+      const SDL_Color tint = Animation::kPointedAt;
       // (its facing as a world direction, then the screen side it shows -
       // as PlacedObjects; 0, north, as before it could turn)
       const float baseAngle = m.baseFacing * 3.14159265f / 4.0f;
@@ -4904,7 +4907,10 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
         Fences::Drawable d{hdepth+0.02f,hx,hy,heli,side,tint,lit};
         int frame=helicopterFrame(m,heli);
         d.frame=frame;out.push_back(d);
-        if(m.id==selected && selectArrow)out.push_back({hdepth+0.03f,hx,hy-65,selectArrow,CompassDirection::N,tint,false});
+        if(m.id==selected && selectArrow) { // (helicopt.ai: cFootprintX/Y 2)
+          float ax=hx,ay=hy;Animation *arrow=selectArrow.over(heli,side,frame,{2,2},ax,ay);
+          out.push_back({hdepth+0.03f,ax,ay,arrow,CompassDirection::N,tint,false});
+        }
       }
       continue;
     }
@@ -4967,19 +4973,31 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       depth += 0.62f;
     }
     bool lit = m.id == this->hovered;
-    Fences::Drawable d{depth, sx, sy, a, facing(view, m), SDL_Color{255, 255, 110, 255}, lit};
+    Fences::Drawable d{depth, sx, sy, a, facing(view, m), Animation::kPointedAt, lit};
+    // Held (Pick Up): green where it can go, as an animal's or a guest's
+    // likeness. measured 12-27, the Lab's Play original: a zookeeper
+    if (m.id == this->carried) {
+      d.tint = this->carriedFit ? Animation::kFits : Animation::kRefused;
+      d.tinted = true;
+      // (standing, whatever it was at: zoo.exe infoPickUp 0x46ab75 at 0x46ae40)
+      if (Animation *stand = this->art(m, "idle"))
+        d.art = stand;
+      frame = d.art->frameAfter(this->heldMs);
+    }
     d.frame = frame;
+    d.onGround = this->onlyTank == -2 && m.layer != 1 && !m.climbing;
+    d.gx = m.x, d.gy = m.y, d.gz = groundAt(map, m.x, m.y);
     if (m.layer == 1 && raised)
       raised->push_back(d);
     else
       out.push_back(d);
-    // The selected one: the arrow over its head
-    if (m.id == this->selected && this->selectArrow) {
-      int w = 0, h = 0;
-      a->queryTexture(CompassDirection::S, &w, &h);
-      Fences::Drawable arrow{depth + 0.0001f, sx, sy - 36.0f, this->selectArrow,
-                             CompassDirection::N, SDL_Color{255, 255, 255, 255}, false};
-      out.push_back(arrow);
+    // The selected one: the arrow over its head (none over one held: Pick Up
+    // lets the selection go first, zoo.exe infoPickUp 0x46ab75 -> 0x4b2322(0, 1))
+    if (m.id == this->selected && m.id != this->carried && this->selectArrow) {
+      // (keeper.ai, maint.ai, tour.ai, scient.ai, trainer.ai: cFootprintX/Y 1)
+      float ax = sx, ay = sy;
+      Animation *arrow = this->selectArrow.over(a, d.side, frame, {1, 1}, ax, ay);
+      out.push_back({depth + 0.0001f, ax, ay, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
     }
   }
   // The one being hired: its likeness at the cursor, green where it can go
@@ -4990,11 +5008,11 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       float sx, sy, depth;
       view.worldToScreenF(this->previewX, this->previewY,
                           groundAt(map, this->previewX, this->previewY), sx, sy, depth);
-      SDL_Color tint = this->previewFit == Fences::Fit::Ok && !this->previewPoor ? SDL_Color{0, 255, 0, 255}
-                                                           : SDL_Color{255, 60, 60, 255};
+      SDL_Color tint = this->previewFit == Fences::Fit::Ok && !this->previewPoor ? Animation::kFits
+                                                           : Animation::kRefused;
       const float angle = this->previewFacing * 3.14159265f / 4.0f;
       const auto side = pt.kind == Kind::Helicopter ? view.screenSide(std::sin(angle), -std::cos(angle)) : CompassDirection::SE;
-      out.push_back({depth, sx, sy, a, side, tint, true});
+      out.push_back({depth, sx, sy, a, side, tint, true, a->frameAfter(this->heldMs)});
     }
   }
 }

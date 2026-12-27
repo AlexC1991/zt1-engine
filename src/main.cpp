@@ -750,6 +750,9 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
   g_hud = g_nextHud ? g_nextHud
                     : new UiGameScreen(rm, "ui/main.lyt", "ui/gamescrn.lyt");
   g_nextHud = nullptr;
+  // (the map's own terrain brush size, zoo.exe 0x5929a5)
+  if (world->mapReader().hasGame())
+    g_hud->setTerraformSize(world->mapReader().getView()[4]);
   // (the Help window's About topic: Version and the product number)
   g_hud->helpVersion = std::string(Updater::version()) + (Updater::testBuild() ? " (test)" : "");
   g_hud->helpProductId = Paths::productId();
@@ -1167,6 +1170,8 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
   // A building clicked: its Building Information
   if (r.building >= 0)
     g_hud->showBuilding(r.building);
+  if (r.zooEntrance)
+    g_hud->showPanel(14, "");
   // A building placed: Zoo Status redone at once (zoo.exe 0x4516a9 -> 0x41739a)
   if (r.buildingPlaced)
     g_hud->forceZooStatus();
@@ -2100,6 +2105,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
   if (g_world->isBulldozing() && !g_world->bulldozeName().empty())
     g_hud->setWorldTip(g_world->bulldozeName());
   // No tool: a tank wall's hint, a diver platform's tank
+  g_world->zooName = g_hud->zooInfo().name;
   if (!g_world->hoverTip().empty())
     g_hud->setWorldTip(g_world->hoverTip());
   // The tank whose panel is open: an arrow over its platform
@@ -2109,8 +2115,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
   // The building whose Building Information is open: the arrow over it
   {
     PlacedObjects &po = g_world->objectsMutable();
-    if (!po.selectArrow && rm && rm->hasResource("ui/select/selsmall/selsmall.ani"))
-      po.selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+    po.selectArrow.load(rm);
     po.selected = g_hud->shownBuildingId();
   }
   // The gate the Exhibit List picked: the selection arrow over it, till the
@@ -6351,6 +6356,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
   // free ground, a stand, shop or attraction of every kind put beside the
   // paths from there on, and the zoo saved
   // as <out>/shops.zoo - the same zoo for the running original
+  // ZT_SOAK_DRAW=<steps>: the game drawn, HUD and all, once in that many
+  // steps, the view going round the zoo, turned now and then, and a panel or
+  // something's information open - as a player looks, so what drawing keeps
+  // in memory counts too
   if (const char *soakYears = std::getenv("ZT_SOAK")) {
     std::ofstream log(outDir + "/soak.txt");
     extern void soakCatchCrashes(const std::string &);
@@ -6616,6 +6625,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     double firstMb = 0, lastMb = 0;
     const Uint64 t0 = SDL_GetPerformanceCounter();
     long steps = 0;
+    const int drawEvery = std::getenv("ZT_SOAK_DRAW") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DRAW"))) : 0;
+    long drawn = 0;
     const int onlyDays = std::getenv("ZT_SOAK_DAYS") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DAYS"))) : 0;
     const double firstDay = g_sim.today();
     std::ofstream dayLog;
@@ -6994,6 +7005,54 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       if (g_sim.changed())
         booksMoved(rm);
       steps++;
+      if (drawEvery > 0 && steps % drawEvery == 0) {
+        const long n = drawn++;
+        // (round the map in 1200 pictures, now wide, now near its middle)
+        const double turn = n * 6.283185307 / 1200, wide = 0.12 + 0.28 * std::fabs(std::sin(n / 700.0));
+        world->centreOn(static_cast<float>(smap.getWidth() * (0.5 + wide * std::cos(turn))),
+                        static_cast<float>(smap.getHeight() * (0.5 + wide * std::sin(turn))));
+        if (n % 3000 == 2999)
+          world->rotateView(1);
+        if (n % 150 == 0) {
+          static const std::pair<int, const char *> tabs[] = {{3, "animals"}, {3, "shelters"}, {4, "structures"}, {5, ""},
+                                                              {8, "fence"},   {8, "paths"},    {10, ""},          {14, ""},
+                                                              {15, ""},       {30, ""},        {31, ""},          {0, ""}};
+          const size_t at = static_cast<size_t>(n / 150);
+          const auto pickOne = [&](size_t count) { return (at * 7919) % std::max<size_t>(1, count); };
+          switch (at % 5) {
+          case 1:
+            if (!sa.members().empty())
+              g_hud->showAnimal(sa.members()[pickOne(sa.members().size())].id);
+            break;
+          case 2:
+            if (!ss.members().empty())
+              g_hud->showStaff(ss.members()[pickOne(ss.members().size())].id);
+            break;
+          case 3:
+            if (!world->getGuests().guests().empty())
+              g_hud->showGuest(world->getGuests().guests()[pickOne(world->getGuests().guests().size())].id);
+            break;
+          case 4:
+            for (size_t k = 0, all = world->getObjects().objects().size(); k < all; k++) {
+              const PlacedObjects::Object &o = world->getObjects().objects()[(at * 7919 + k) % all];
+              if (o.selectable && !o.fence && !o.label.empty() && !sf.isZooGate(o.typeName)) {
+                g_hud->showBuilding(o.id);
+                break;
+              }
+            }
+            break;
+          default:
+            g_hud->showPanel(tabs[at / 5 % std::size(tabs)].first, tabs[at / 5 % std::size(tabs)].second);
+          }
+        }
+        world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        world->draw(renderer);
+        drawHud(renderer, rm);
+        SDL_RenderPresent(renderer);
+        SDL_PumpEvents();
+      }
       if (g_hud->hasDialog()) {
         // (a message or question the game brought up, answered)
         Input in{};
@@ -7108,6 +7167,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     if (lastMb > firstMb * 1.5 + 100)
       finding("working set grew from " + std::to_string(static_cast<int>(firstMb)) + " to " +
               std::to_string(static_cast<int>(lastMb)) + " MB");
+    if (drawEvery > 0)
+      log << drawn << " pictures drawn\n";
     log << "DONE " << years << " game years, " << steps << " steps, " << findings << " findings\n";
     log.close();
     if (timings)
@@ -9396,6 +9457,39 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     const bool left = g_hud->helpTopicShown() == 2 && g_hud->helpTopicText() == quick;
     check("the Help window: about, a topic picked, the topic it was left on",
           topics >= 50 && about && !quick.empty() && quick.find("Zoo Tycoon") != 0 && left);
+    // (its text on the layout's own scroll bar, 28006, from the top each time
+    // a topic's picked; the picked topic's row filled, help.lyt's
+    // selectbackcolor 121,104,50 - measured 12-27, the Lab, both games)
+    {
+      UiText *body = dynamic_cast<UiText *>(g_hud->getElementById(28005));
+      UiListBox *list = dynamic_cast<UiListBox *>(g_hud->getElementById(28003));
+      capture("help_window");
+      const int longest = body ? body->getScrollMaximum() : -1;
+      if (body)
+        body->setScrollPosition(5);
+      const bool scrolled = body && body->getScrollPosition() == 5;
+      // (read off the picture just saved: the lines of the screen the fill
+      // crosses, one row of the list high)
+      int filled = 0;
+      if (list)
+        if (SDL_Surface *shot = SDL_LoadBMP((outDir + "/help_window.bmp").c_str())) {
+          for (int y = 0; y < shot->h; y++) {
+            int across = 0;
+            for (int x = 0; x < shot->w; x++) {
+              Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
+              SDL_ReadSurfacePixel(shot, x, y, &cr, &cg, &cb, &ca);
+              across += std::abs(cr - 121) < 6 && std::abs(cg - 104) < 6 && std::abs(cb - 50) < 6;
+            }
+            filled += across > 60;
+          }
+          SDL_DestroySurface(shot);
+        }
+      g_hud->openHelp(4);
+      const bool fromTop = body && body->getScrollPosition() == 0;
+      check(("the Help window: its text on the layout's scroll bar (" + std::to_string(longest) +
+             " rows to scroll), the picked topic's row filled (" + std::to_string(filled) + " lines)").c_str(),
+            body && body->scrollLinked() && longest > 5 && scrolled && fromTop && filled >= 8 && filled <= 40);
+    }
     g_hud->setPanelOpen(38, false);
   }
 
@@ -9494,6 +9588,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                           Pick{10, "", 3602}, Pick{8, "terrain", 3350}}) {
       g_hud->showPanel(0, "");
       g_hud->showPanel(p.panel, p.tab);
+      if (p.list == 3350)
+        click(3362); // (the terrain pages have no category of their own)
       capture(("dozer_pick_" + std::to_string(p.list)).c_str());
       UiScrollingRegion *list = dynamic_cast<UiScrollingRegion *>(g_hud->getElementById(p.list));
       bool stayed = false, off = false;
@@ -9520,7 +9616,48 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     click(3056);
     check("another tab puts the bulldozer away", !g_hud->bulldozerOn());
     dozer->setToggledOn(false);
+    // Greyed while a terrain page is up, lit again on another tab and with
+    // the panel shut (zoo.exe 0x4da045: 0x4da4ef, 0x4da450)
+    click(3361); // (Terrain Height; Terrain Types is 3362)
+    bool greyed = dozer->isDisabled();
+    capture("dozer_greyed");
+    g_hud->showPanel(8, "fence");
+    bool lit = !dozer->isDisabled();
+    click(3362);
+    greyed = greyed && dozer->isDisabled();
     g_hud->showPanel(0, "");
+    check("the bulldozer is greyed while Modify Terrain is up", greyed && lit && !dozer->isDisabled());
+    // The brush's size as the zoo has it, 1 to 5 (0x5929a5)
+    const int brushWas = g_hud->terraformSize();
+    bool sizes = brushWas >= 1 && brushWas <= 5;
+    for (auto [given, kept] : {std::pair<int, int>{5, 5}, {3, 3}, {0, 1}, {9, 5}}) {
+      g_hud->setTerraformSize(given);
+      sizes = sizes && g_hud->terraformSize() == kept;
+    }
+    g_hud->setTerraformSize(brushWas);
+    check("the terrain brush takes the zoo's size", sizes);
+    g_hud->showPanel(0, "");
+  }
+
+  // The window dragged last is in front, a list made under the bottom bar
+  // (30) and a window made over it (41) too (#405)
+  if (Features::dragWindows) {
+    g_hud->showPanel(0, "");
+    g_hud->setPanelOpen(30, true);
+    g_hud->setPanelOpen(41, true);
+    g_hud->putWindow(41, 200, 200);
+    g_hud->putWindow(30, 260, 240);
+    capture("windows_list_front");
+    std::vector<int> a = g_hud->windowOrder();
+    g_hud->putWindow(41, 200, 200);
+    capture("windows_script_front");
+    std::vector<int> b = g_hud->windowOrder();
+    check("the window dragged last is in front, whichever it is",
+          !a.empty() && a.back() == 30 && !b.empty() && b.back() == 41);
+    for (int id : {41, 30}) {
+      g_hud->putWindow(id, -1, -1);
+      g_hud->setPanelOpen(id, false);
+    }
   }
 
   // Zoo Status: marketing + and the admission arrows
@@ -10677,6 +10814,31 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             World::ToolResult pr = world->mouseDown(gx, gy);
             world->mouseUp(gx, gy);
             check("clicking the platform opens its tank", pr.exhibit == mt->id);
+            // (the bulldozer over it: it and its ladder red, the tank's
+            // name, a click asks to take its wall)
+            world->setBulldozer(true);
+            world->mouseMove(gx, gy);
+            const std::string tip = world->bulldozeName();
+            capture("tank_platform_bulldozer");
+            world->mouseDown(gx, gy);
+            const bool asks = world->mouseUp(gx, gy).askDrainTank;
+            check(("the bulldozer takes the platform by its tank's name (" + tip + "), asked first").c_str(),
+                  tip == mt->name && asks);
+            // (its glass is looked through: half way down a front wall)
+            int through = 0, tried = 0;
+            for (const auto &wall : fences.pieces()) {
+              const Fences::Edge &g = wall.first;
+              if (wall.second.tank != mt->id || wall.second.gate)
+                continue;
+              world->pointToWindow(g.alongX ? g.x + 0.5f : static_cast<float>(g.x),
+                                   g.alongX ? static_cast<float>(g.y) : g.y + 0.5f, mt->wallTop() - 2.0f, gx, gy);
+              Fences::Edge got{false, -1, -1};
+              tried++;
+              through += !world->pickFence(gx, gy, got) || !(got == g);
+            }
+            check(("a tank's glass isn't picked (" + std::to_string(through) + " of " + std::to_string(tried) + ")").c_str(),
+                  tried > 0 && through == tried);
+            world->setBulldozer(false);
           }
         // and back down
         world->pointToWindow(mx, my, mt->wallTop() - 0.25f, px, py);
@@ -11329,7 +11491,86 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           g_hud->answerDialog(false);
         check(("Delete on the Staff List does nothing (0x61841d never fired, measured; picked " + std::to_string(picked) + ")").c_str(),
               picked >= 0 && quiet && st.member(picked) && st.members().size() == staffBefore && g_hud->isPanelOpen(17));
+        // Pick up on Staff Information (zoo.exe 0x618553 -> 0x46ab75): the
+        // window shut and the list's row let go while they're held, both
+        // back when they're put down. measured 12-27, the Lab, both games
+        if (picked >= 0) {
+          click(3570);
+          g_hud->refreshStaff();
+          g_hud->refreshStaff();
+          const bool held = st.carried == picked && !g_hud->isPanelOpen(17) && sl->getSelectedIndex() < 0 && g_hud->shownStaffId() < 0;
+          const auto spot = spots[picked == ids[0] ? 0 : 1];
+          int px = 0, py = 0;
+          world->vertexToWindow(spot.first + 1, spot.second + 1, px, py);
+          world->mouseMove(px, py);
+          capture("staff_held");
+          handleToolResult(world->mouseDown(px, py), rm);
+          g_hud->refreshStaff();
+          const bool down = st.carried < 0 && g_hud->isPanelOpen(17) && g_hud->shownStaffId() == picked && sl->getSelectedIndex() >= 0;
+          check(("Staff Information's Pick up: shut and the list's row let go (0x46ab75) " + std::to_string(held) +
+                 ", open again when put down " + std::to_string(down)).c_str(),
+                held && down);
+          // Its window closed: the row let go with it, so nothing opens it
+          // again (0x5b66b1 -> 0x47158c)
+          g_hud->setPanelOpen(17, false);
+          for (int i = 0; i < 3; i++)
+            g_hud->refreshStaff();
+          check("Staff Information closed: the Staff List's row let go, the window stays shut (0x47158c)",
+                !g_hud->isPanelOpen(17) && sl->getSelectedIndex() < 0 && g_hud->isPanelOpen(31));
+          g_hud->showStaff(picked);
+          g_hud->refreshStaff();
+        }
       }
+      // Hire Staff's order (zoo.exe 0x4e6fd6): keepers, tour guides, then
+      // maintenance; the DRT base last
+      {
+        std::string order;
+        for (const CatalogItem *i : ItemCatalog::get().inCategory("staff"))
+          order += (order.empty() ? "" : " ") + Utils::string_to_lower(i->type);
+        const size_t tour = order.find("tour"), maint = order.find("maint"), drt = order.find("helicopter"),
+                     keeper = order.rfind("keeper");
+        check(("Hire Staff's order (0x4e6fd6): " + order).c_str(),
+              keeper != std::string::npos && tour != std::string::npos && maint != std::string::npos && keeper < tour &&
+                  tour < maint && (drt == std::string::npos || maint < drt));
+      }
+      // The marks (Original::Mark): the art half its own colours, half the
+      // mark's; and a round window's picture plays
+      if (const Staff::Member *m = st.member(ids[1]))
+        if (Animation *a = st.art(*m, "idle", true)) {
+          auto drawn = [&](const SDL_Color *tint, SDL_Color back) {
+            std::vector<Uint32> px(128 * 128);
+            SDL_Texture *t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 128, 128);
+            SDL_Texture *was = SDL_GetRenderTarget(renderer);
+            SDL_SetRenderTarget(renderer, t);
+            SDL_SetRenderDrawColor(renderer, back.r, back.g, back.b, 255);
+            SDL_RenderClear(renderer);
+            a->drawAnchored(renderer, 64, 90, CompassDirection::SE, tint, 0);
+            ZT_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), 128 * 4);
+            SDL_SetRenderTarget(renderer, was);
+            SDL_DestroyTexture(t);
+            return px;
+          };
+          // (what's solid: the same over black and over white)
+          const auto black = drawn(nullptr, {0, 0, 0, 255}), white = drawn(nullptr, {255, 255, 255, 255});
+          std::string says;
+          bool all = true;
+          for (const SDL_Color &mark : {Animation::kPointedAt, Animation::kFits, Animation::kRefused, Animation::kInTheWay}) {
+            const auto lit = drawn(&mark, {0, 0, 0, 255});
+            int solid = 0, right = 0;
+            for (size_t i = 0; i < black.size(); i++) {
+              if ((black[i] ^ white[i]) & 0xffffff)
+                continue;
+              solid++;
+              auto near = [&](int shift, Uint8 of) {
+                return std::abs(int((lit[i] >> shift) & 255) - (int((black[i] >> shift) & 255) + of) / 2) <= 3;
+              };
+              right += near(16, mark.r) && near(8, mark.g) && near(0, mark.b);
+            }
+            says += " " + std::to_string(right) + "/" + std::to_string(solid);
+            all = all && solid > 100 && right >= solid * 98 / 100;
+          }
+          check(("the marks: half the art, half yellow, green, red, orange (measured):" + says).c_str(), all);
+        }
       // Hire Staff (#270, measured in the running game): a pick shows the
       // name, Salary and Duties and enables the info plaque button; the
       // plaque (splaque.lyt, 33) shows the type's name and TEXT; a right
@@ -11921,7 +12162,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             }
           }
         check(("A*: a route " + std::to_string(bestLen) + " tiles off in " + std::to_string(legs) + " points").c_str(),
-              bestLen >= 8 && legs >= 2 && legs <= 6);
+              bestLen >= 8 && legs >= 2 && static_cast<int>(legs) * 2 <= bestLen); // (from where the first hired stands)
       }
       // The DRT base: its pad and the helicopter on it, $2000 a month
       {
@@ -12218,6 +12459,24 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           if (objs[i].className == "objects" && objs[i].typeName.find("rock") != std::string::npos)
             rock = static_cast<int>(i);
         check("a rock on the map", rock >= 0);
+        // (this one's outside the zoo's wall: the bulldozer passes it by, as
+        // the original's - one put down in the zoo for the rest)
+        if (rock >= 0 && !world->getFences().insideZoo(static_cast<int>(objs[rock].x), static_cast<int>(objs[rock].y))) {
+          const float ox = objs[rock].x, oy = objs[rock].y;
+          world->centreOn(ox, oy);
+          int cx = 0, cy = 0, lit = 0;
+          world->pointToWindow(ox, oy, 0, cx, cy);
+          world->setBulldozer(true);
+          for (int dy = -40; dy <= 10; dy += 5)
+            for (int dx = -20; dx <= 20; dx += 5) {
+              world->mouseMove(cx + dx, cy + dy);
+              lit += world->getObjects().highlight >= 0;
+            }
+          world->setBulldozer(false);
+          check(("the bulldozer passes by a rock outside the zoo (" + std::to_string(lit) + " points lit)").c_str(), lit == 0);
+          world->objectsMutable().add("scenery/other/lrock1.ai", x0 + 2.5f, y0 + 3.5f, 0);
+          rock = static_cast<int>(objs.size()) - 1;
+        }
         if (rock >= 0) {
           float ox = objs[rock].x, oy = objs[rock].y;
           std::string type = objs[rock].typeName;
@@ -12228,6 +12487,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           py -= 8;
           world->setBulldozer(true);
           world->mouseMove(px, py);
+          for (int k = 0; k < 40 && world->getObjects().highlight != rock; k++)
+            world->mouseMove(px, py += (k < 20 ? 1 : -2)); // (onto its picture)
           check(("bulldozer over a rock (" + type + "): " + world->bulldozeName() + " $" +
                  std::to_string(world->hoverCost())).c_str(),
                 !world->bulldozeName().empty() && world->hoverCost() > 0);
@@ -13348,7 +13609,9 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         int px, py;
         world->pointToWindow(o.x, o.y, t ? static_cast<float>(t->cornerHeight[0]) : 0.0f, px, py);
         world->setBulldozer(true);
-        world->mouseMove(px, py - 20);
+        // (up its trunk to where no fence is in front of it)
+        while (py > 40 && (world->mouseMove(px, py - 20), world->getObjects().highlight < 0))
+          py -= 4;
         capture("object_bulldoze_hover");
         double cash = g_sim.cash();
         handleToolResult(world->mouseDown(px, py - 20), rm); handleToolResult(world->mouseUp(px, py - 20), rm);
@@ -13390,6 +13653,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       world->pointToWindow(mx, my, t ? static_cast<float>(t->cornerHeight[0]) + 0.6f : 0.0f, px, py);
       world->setBulldozer(true);
       world->mouseMove(px, py);
+      // (onto its wire: through a gap the hay behind it is pointed at, which
+      // the bulldozer leaves)
+      for (int k = 0; k < 40 && world->bulldozeName().empty(); k++)
+        world->mouseMove(px, py -= 1);
       Fences::Edge picked;
       bool onIt = world->pickFence(px, py, picked) && picked == wall;
       if (!onIt) {
@@ -13823,6 +14090,167 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           }
       world->setObjectTool("", 0, 0);
       check("a spot for a hot dog stand by the path, its door on it", sx >= 0);
+      // Pointed at with no tool, a building a click opens lights up (yellow)
+      // and shows its name; with a thing held, neither. measured 12-27, the
+      // Lab, both games (zoo.exe's zoo view +0x434)
+      if (sx >= 0) {
+        const PlacedObjects::Object st = world->getObjects().objects().back();
+        world->centreOn(st.x, st.y);
+        int cx = 0, cy = 0, at = 0, named = 0, hx = 0, hy = 0;
+        world->pointToWindow(st.x, st.y, 0, cx, cy);
+        for (int dy = -60; dy <= 20; dy += 5)
+          for (int dx = -40; dx <= 40; dx += 5) {
+            world->mouseMove(cx + dx, cy + dy);
+            if (world->getObjects().hovered != st.id)
+              continue;
+            at++;
+            named += world->hoverTip() == st.label && !st.label.empty();
+            hx = cx + dx;
+            hy = cy + dy;
+          }
+        world->mouseMove(hx, hy);
+        capture("building_pointed_at");
+        world->setObjectTool("scenery/other/bench.ai", 0, 0);
+        world->mouseMove(hx, hy);
+        const bool quiet = world->hoverTip().empty() && world->getObjects().hovered < 0;
+        world->setObjectTool("", 0, 0);
+        world->hoverOff();
+        check(("pointing at a building lights and names it (" + st.label + ", " + std::to_string(named) + " of " +
+               std::to_string(at) + " points), not with a thing held").c_str(),
+              at > 20 && named == at && quiet && world->getObjects().hovered < 0);
+      }
+      // What isn't clickable says its name unlit; the entrance says the
+      // zoo's, lit, and a click on it opens Zoo Status; the bulldozer leaves
+      // it alone. measured 12-27, the Lab's Play original ("Large Bench",
+      // "Meat (full)", "Large Poo"; "Death Mountain Zoo")
+      {
+        std::map<std::string, int> others; // (what else was in the way)
+        struct Seen {
+          int at = 0, named = 0, lit = 0, x = 0, y = 0;
+        };
+        // (looked for round a spot: how often its name shows)
+        auto look = [&](float x, float y, float h, const std::string &name, int by = 3) {
+          Seen s;
+          world->centreOn(x, y);
+          int cx = 0, cy = 0;
+          world->pointToWindow(x, y, h, cx, cy);
+          for (int dy = -30 * by; dy <= 10 * by; dy += by)
+            for (int dx = -30 * by; dx <= 30 * by; dx += by) {
+              world->mouseMove(cx + dx, cy + dy);
+              s.at++;
+              if (world->hoverTip() != name) {
+                if (!world->hoverTip().empty())
+                  others[world->hoverTip()]++;
+                continue;
+              }
+              s.named++;
+              s.lit += world->getObjects().hovered >= 0;
+              if (s.named == 1 || (std::abs(dx) < std::abs(s.x - cx) && dy < 0))
+                s.x = cx + dx, s.y = cy + dy;
+            }
+          world->hoverOff();
+          return s;
+        };
+        std::string said;
+        bool good = true;
+        capture("pointed_spot");
+        // (a bench, a tree and a rock put down here, and a pile of meat at
+        // three levels, dung and litter)
+        // (somewhere open: nothing's name shows round it)
+        float px = 20.5f, py = 40.5f;
+        for (int k = 0; k < 400; k++) {
+          const int tx = 15 + k % 20, ty = 30 + k / 20;
+          if (!world->getFences().insideZoo(tx, ty) || !world->getMap().getTile(tx, ty))
+            continue;
+          others.clear();
+          look(tx + 0.5f, ty + 0.5f, static_cast<float>(world->getMap().getTile(tx, ty)->height), "?", 2);
+          if (others.empty()) {
+            px = tx + 0.5f;
+            py = ty + 0.5f;
+            break;
+          }
+        }
+        others.clear();
+        const float ground = static_cast<float>(world->getMap().getTile(static_cast<int>(px), static_cast<int>(py))->height);
+        for (const char *file : {"scenery/other/bench.ai", "scenery/foliage/aftree.ai", "scenery/other/lrock1.ai"}) {
+          const CatalogItem *it = ItemCatalog::get().find(file);
+          if (!it || !world->objectsMutable().add(file, px, py, 0)) {
+            said += std::string(" (no ") + file + ")";
+            good = false;
+            continue;
+          }
+          const Seen s = look(px, py, ground, it->name);
+          said += " " + it->name + " " + std::to_string(s.named);
+          good = good && s.named > 5 && s.lit == 0;
+          world->objectsMutable().remove(static_cast<int>(world->getObjects().objects().size()) - 1);
+        }
+        for (int level = 0; level < 5; level++) {
+          ZooItems &zi = world->getItems();
+          const int id = level < 3 ? zi.addFood(-1, px, py, 1, "carnchow")
+                         : level == 3 ? zi.addDung(-1, px, py, false, 2) : zi.add(ZooItems::Kind::Litter, -1, px, py);
+          if (level < 3)
+            zi.eat(id, 1000.0f * (level == 0 ? 0.0f : level == 1 ? 0.5f : 0.8f));
+          const std::string want = level == 0   ? "Meat (full)"
+                                   : level == 1 ? "Meat (half full)"
+                                   : level == 2 ? "Meat (almost empty)"
+                                   : level == 3 ? rm->getString(6062)
+                                                : rm->getString(6310);
+          const Seen s = look(px, py, ground, want, 1);
+          said += " " + want + " " + std::to_string(s.named);
+          world->centreOn(px, py);
+          capture(("pointed_item_" + std::to_string(level)).c_str());
+          good = good && s.named > 2 && s.lit == 0;
+          zi.remove(id);
+        }
+
+        // (kelp on dry land: its dead look, not only marked)
+        if (world->objectsMutable().add("scenery/foliage/kelp.ai", px, py, 0)) {
+          world->centreOn(px, py);
+          int kx = 0, ky = 0;
+          world->pointToWindow(px, py, ground, kx, ky);
+          world->updateDeadLooks(); // (as the clock does)
+          capture("kelp_dead");
+          world->objectsMutable().all().back().deadArt = nullptr;
+          capture("kelp_alive");
+          world->objectsMutable().remove(static_cast<int>(world->getObjects().objects().size()) - 1);
+          int apart = 0;
+          SDL_Surface *one = SDL_LoadBMP((outDir + "/kelp_dead.bmp").c_str());
+          SDL_Surface *two = SDL_LoadBMP((outDir + "/kelp_alive.bmp").c_str());
+          for (int y = ky - 60; one && two && y < ky + 20; y++)
+            for (int x = kx - 30; x < kx + 30; x++) {
+              Uint8 a[4] = {}, b[4] = {};
+              SDL_ReadSurfacePixel(one, x, y, a, a + 1, a + 2, a + 3);
+              SDL_ReadSurfacePixel(two, x, y, b, b + 1, b + 2, b + 3);
+              apart += std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) > 40;
+            }
+          SDL_DestroySurface(one);
+          SDL_DestroySurface(two);
+          check(("kelp on dry land is drawn dead (" + std::to_string(apart) + " pixels)").c_str(), apart > 100);
+        }
+        for (const auto &o : others)
+          said += " (also " + o.first + " " + std::to_string(o.second) + ")";
+        check(("pointing at things says their names, unlit:" + said).c_str(), good);
+        for (const PlacedObjects::Object &g : world->getObjects().objects())
+          if (g.typeName == "fgate") {
+            world->zooName = "The Check's Zoo";
+            const Seen s = look(g.x, g.y, 0, world->zooName);
+            World::ToolResult r = world->mouseDown(s.x, s.y);
+            world->mouseUp(s.x, s.y);
+            world->setBulldozer(true);
+            world->mouseMove(s.x, s.y);
+            const bool left = world->getObjects().highlight < 0 && world->bulldozeName().empty();
+            const size_t before = world->getObjects().objects().size();
+            world->mouseDown(s.x, s.y);
+            world->mouseUp(s.x, s.y);
+            const bool stays = world->getObjects().objects().size() == before;
+            world->setBulldozer(false);
+            world->hoverOff();
+            check(("the entrance says the zoo's name, lit (" + std::to_string(s.named) + "), a click is for Zoo Status, the bulldozer leaves it").c_str(),
+                  s.named > 20 && s.lit == s.named && r.zooEntrance && r.building < 0 && left && stays);
+            world->zooName.clear();
+            break;
+          }
+      }
       // (not over the zoo's entrance: its footprint, 6 x 2 half tiles, read
       // from scenery/other/fgate.ai though it's saved as building/fgate - as
       // one tile, a stand went on the gate and the original dropped it)
@@ -14044,8 +14472,48 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             capture("restroom_panel");
             check(("a restroom's visitors: " + std::to_string(o ? o->visitorsNow : 0) + " this month").c_str(),
                   o && o->visitorsNow > 0 && o->visitorsTotal == o->visitorsNow && g_hud->isPanelOpen(20));
+            // (one out of an original zoo has a price: the same window, by
+            // its type's cCommerce, zoo.exe 0x48816f)
+            if (PlacedObjects::Object *w = world->objectsMutable().byId(looId)) {
+              const float was = w->price;
+              g_hud->showPanel(0, "");
+              w->price = 0;
+              g_hud->showBuilding(looId);
+              check("a restroom with a price still opens the window without a price",
+                    g_hud->isPanelOpen(20) && !g_hud->isPanelOpen(21));
+              w->price = was;
+            }
             g_hud->showPanel(0, "");
           }
+        }
+        // The selection arrow (zoo.exe 0x4ed85d): its size by the footprint,
+        // its place by the picture's offsets - measured 2026-12-27, the
+        // Lab's Play original: 8 left of and 88 over a restroom facing NE,
+        // 33 and 144 a gift shop facing NW
+        {
+          SelectArrow arrow;
+          arrow.load(rm);
+          auto place = [&](const char *path, CompassDirection side, std::pair<int, int> foot, int size) {
+            Animation *art = rm->getAnimation(path);
+            float x = 0, y = 0;
+            const bool sized = arrow && arrow.over(art, side, 0, foot, x, y) == arrow.sizes[size] && arrow.sizes[size];
+            delete art;
+            return sized ? std::pair<int, int>{static_cast<int>(x), static_cast<int>(y)} : std::pair<int, int>{999, 999};
+          };
+          const auto loo = place("objects/bathroom/idle/idle", CompassDirection::NE, {2, 2}, 1),
+                     shop = place("objects/giftshp/idle/idle", CompassDirection::NW, {8, 8}, 2);
+          float x = 0, y = 0;
+          const bool person = arrow.over(nullptr, CompassDirection::N, 0, {1, 1}, x, y) == arrow.sizes[0];
+          check(("the selection arrow is small, medium or large, and in its place (" + std::to_string(loo.first) + ", " +
+                 std::to_string(loo.second) + "; " + std::to_string(shop.first) + ", " + std::to_string(shop.second) + ")")
+                    .c_str(),
+                person && loo == std::pair<int, int>{-8, -88} && shop == std::pair<int, int>{-33, -144});
+        }
+        // Items Sold in the alphabet's order (zoo.exe 0x409cf3)
+        {
+          const std::vector<std::string> sold = world->getGuests().sellsOf("scenery/building/giftshp.ai");
+          check("a gift shop's Items Sold: colouring book, plastic animal, panda, T-shirt",
+                sold == std::vector<std::string>{"clrbook", "plasanim", "stufpand", "tshirt"});
         }
         // The other shops: a drink stand (thirsty guests buy a soda), a gift
         // shop (happy guests buy a souvenir) and the carousel (an attraction

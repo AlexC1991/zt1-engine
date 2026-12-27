@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 
 #include "Fences.hpp"
+#include "SelectArrow.hpp"
 
 class Animation;
 class ResourceManager;
@@ -92,6 +93,9 @@ public:
     bool wasInUse = false;
     // A click opens its Building Information (its file's cSelectable)
     bool selectable = false;
+    // The bulldozer may take it (its file's cDeletable): the entrance, docks,
+    // street lamps and so on stay
+    bool deletable = true;
     // Decorative eruptions use their definition's timed use cycle, without guests.
     bool randomUse = false, randomActive = false, randomStarted = false;
     float minUsePeriod = 20, maxUsePeriod = 60;
@@ -166,7 +170,7 @@ public:
   // The building whose information window is open: the selection arrow
   // over it (ui/select/selsmall, as over a selected animal or gate)
   int selected = -1;
-  Animation *selectArrow = nullptr;
+  SelectArrow selectArrow;
   void draw(SDL_Renderer *renderer, const WorldRenderer &view,
             const WorldMap &map,
             const std::vector<Fences::Drawable> &fences = {},
@@ -186,8 +190,18 @@ public:
   const std::vector<Object> &objects() const { return this->list; }
   // The bulldozer: the scenery under window-logical pixels (in front
   // first), drawn red; taken away
-  int pick(float px, float py, const WorldRenderer &view, const WorldMap &map) const;
+  // (its depth, to tell which of two things is in front)
+  int pick(float px, float py, const WorldRenderer &view, const WorldMap &map, float *depthOut = nullptr) const;
+  // What pointing at it says: its own name, else its type's (zoo.exe
+  // 0x4fb45d shows the unit's +0x108)
+  std::string nameOf(const Object &o) const;
   int highlight = -1;
+  // The building the pointer's on (its id; -1 none): yellow, as an animal or
+  // a guest. measured 12-27, the Lab's Play original: a hot dog stand, a
+  // restroom, a tree swing light up; a bench, a trash can, a fence don't -
+  // what a click opens (cSelectable)
+  int hovered = -1;
+  bool isHovered(const Object &o) const { return this->hovered >= 0 && !o.fence && o.id == this->hovered; }
   // (the bulldozer's drag: these lit red too)
   std::vector<int> highlights;
   bool lit(int index) const {
@@ -262,6 +276,10 @@ private:
   std::map<std::string, Colouring *> colourings; // per file (null: none)
   // Footprints (cFootprintX / Y, half-tiles) by file
   std::map<std::string, std::pair<int, int>> footprints;
+  // (draw: the highest ground near each tile)
+  std::vector<int> nearHighest;
+  const WorldMap *nearHighestOf = nullptr;
+  uint32_t nearHighestGeneration = 0;
 public:
   std::pair<int, int> footprintOf(const Object &o);
 

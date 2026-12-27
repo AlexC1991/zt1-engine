@@ -17,6 +17,7 @@
 #include "OriginalConstants.hpp"
 #include "WorldIndex.hpp"
 #include "ZooItems.hpp"
+#include "SelectArrow.hpp"
 
 class PlacedObjects;
 
@@ -609,6 +610,7 @@ public:
   // While held: whether it can be put down where it is (green or red)
   void hold(int id, const WorldMap &map, const Fences &fences);
   bool carriedFit = false;
+  int heldMs = 0; // its likeness's animation, held or adopting (World::tickHeld)
   bool canDrop(int id, float x, float y, const WorldMap &map, const Fences &fences) const;
   void drop(int id, float x, float y, const Fences &fences);
 
@@ -764,6 +766,9 @@ public:
   // +0xd4, 0x4b64cf, names the box state's animation "box_idle"), else
   // the plain objects/box
   Animation *crate(const Member &m) const;
+  // Its picture in Animal Information's round window
+  Animation *picture(const Member &m) const;
+  Animation *artNamed(const Type &t, int s, const std::string &name, bool orStand) const;
   // "Recently", "A short time ago", "A long time ago"
   static int agoText(double since, bool slept);
   // Its carer as the animal panel shows it (zoo.exe 0x4831b2): 0 the
@@ -998,7 +1003,7 @@ private:
   std::vector<char> typeWarmed;
   mutable std::map<const Animation *, Animation *> underCache; // (an art's "under" layer, or none)
   mutable std::map<const Animation *, Animation *> shadowCache; // (an art's shadow, or none)
-  Animation *selectArrow = nullptr;
+  SelectArrow selectArrow;
   Animation *smileArt = nullptr, *frownArt = nullptr;
   std::map<int, std::map<int, float>> snaps; // exhibit -> kind -> rating (the ground's)
   // An object's or animal's before-snapshot: one for all, each habitat

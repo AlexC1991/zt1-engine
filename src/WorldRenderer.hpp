@@ -53,6 +53,9 @@ public:
   // (zoo.exe 0x4ac3f9, from 0 at y-1 round by x+1), its own where the ground
   // doesn't blend with it
   void terrainNeighbours(const WorldMap &map, SpriteDatabase &spriteDB, int x, int y, uint8_t out[8]) const;
+  // The ground's brightness at a tile's corners by their heights, both in view
+  // order: top, right, bottom, left (groundLight, for the checks)
+  static void tileLight(const int h[4], float light[4]);
   // Some tiles' ground again, over what's been drawn since (a tank's pit
   // hidden by the ground in front of it)
   void renderTerrainTiles(SDL_Renderer *renderer, const WorldMap &map, SpriteDatabase &spriteDB,
@@ -216,7 +219,6 @@ private:
   struct TerrainCache {
     const WorldMap *map = nullptr;
     uint32_t generation = 0, fenced = 0;
-    std::vector<float> cornerLight;      // 4 per tile, per TileCorner
     std::vector<float> cornerNormal;     // 4 x (x, y, z) per tile, unit
     std::vector<uint32_t> overlayStart;  // per tile, into overlays (+1 end)
     std::vector<TileOverlay> overlays;   // terrain blends painted on top

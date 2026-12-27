@@ -47,6 +47,11 @@ public:
   // A dung pile's type id, the cNameID of its .ai (poo 6062, dinopoo 6094):
   // what a keeper's cDirt lists
   int dirtType(const Item &i) const;
+  // The food, dung or litter under window-logical pixels (its art's own
+  // pixels; the one in front), its id or -1, and what pointing at it says:
+  // "Meat (full)", "Large Poo", "Piece of trash"
+  int pick(float px, float py, const WorldRenderer &view, const WorldMap &map, float *depthOut = nullptr) const;
+  std::string nameOf(const Item &i) const;
   // Food for an exhibit: enough for its animals for a day or so
   int addFood(int exhibit, float x, float y, int animals, const std::string &food);
   // A keeper food's .ai (scenery/other/herbchow.ai; Marine Mania's are under
@@ -91,6 +96,8 @@ private:
   mutable std::map<std::string, std::string> foodSlots;
   mutable std::map<std::string, int> dirtIds;
   Animation *art(const std::string &path) const;
+  // Where one is drawn, and what with (false: nothing to draw)
+  bool placed(const Item &i, const WorldRenderer &view, const WorldMap &map, Fences::Drawable &d) const;
 };
 
 #endif // ZOO_ITEMS_HPP

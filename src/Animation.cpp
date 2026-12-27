@@ -11,6 +11,8 @@
 #include "HdArt.hpp"
 #include "ShaderMods.hpp"
 #include "RenderSettings.hpp"
+#include "ResourceManager.hpp"
+#include "SelectArrow.hpp"
 #include "Features.hpp"
 #include <SDL3/SDL.h>
 #include <assert.h>
@@ -138,6 +140,8 @@ Animation *Animation::recolouredCopy(const std::function<uint32_t(uint32_t)> &ma
   // (as a fresh load leaves it)
   c->last_direction = CompassDirection::S;
   c->anchor_offsets = this->anchor_offsets;
+  c->first_rises = this->first_rises;
+  c->frame_reaches = this->frame_reaches;
   c->view_count = this->view_count;
   c->upscale = this->upscale;
   c->world_art = this->world_art;
@@ -666,6 +670,8 @@ Animation &Animation::operator=(Animation &&other) noexcept {
     this->upscale = other.upscale;
     this->hd_dir = other.hd_dir;
     this->anchor_offsets = std::move(other.anchor_offsets);
+    this->first_rises = std::move(other.first_rises);
+    this->frame_reaches = std::move(other.frame_reaches);
 
     other.surfaces.clear();
     other.textures.clear();
@@ -825,6 +831,59 @@ const Animation::AnchorMemo *Animation::anchorFor(CompassDirection direction) {
   return m.state > 0 ? &m : nullptr;
 }
 
+bool Animation::isMark(const SDL_Color &c) {
+  auto is = [&](const SDL_Color &m) { return c.r == m.r && c.g == m.g && c.b == m.b && c.a == m.a; };
+  return is(kPointedAt) || is(kFits) || is(kRefused) || is(kInTheWay);
+}
+
+// ours: a frame's texture mixed half and half with a mark's colour, in a
+// texture kept with the renderer (made again for each one drawn: a few a
+// frame at most). Null when the renderer can't: the mark multiplies then.
+static SDL_Texture *markedTexture(SDL_Renderer *renderer, SDL_Texture *art, const SDL_Rect &part, const SDL_Color &mark) {
+  static const char *const kept = "zt1.marked";
+  static const SDL_BlendMode mix =
+      SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ONE,
+                                 SDL_BLENDFACTOR_ZERO, SDL_BLENDOPERATION_ADD);
+  const SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+  SDL_Texture *t = static_cast<SDL_Texture *>(SDL_GetPointerProperty(props, kept, nullptr));
+  float tw = 0, th = 0;
+  if (t)
+    SDL_GetTextureSize(t, &tw, &th);
+  if (!t || tw < part.w || th < part.h) {
+    if (t)
+      SDL_DestroyTexture(t);
+    t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+                          (std::max(static_cast<int>(tw), part.w) + 127) & ~127,
+                          (std::max(static_cast<int>(th), part.h) + 127) & ~127);
+    SDL_SetPointerProperty(props, kept, t);
+    if (!t)
+      return nullptr;
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+  }
+  SDL_BlendMode was = SDL_BLENDMODE_BLEND;
+  SDL_GetTextureBlendMode(art, &was);
+  if (!SDL_SetTextureBlendMode(art, mix)) {
+    SDL_SetTextureBlendMode(art, was);
+    return nullptr;
+  }
+  Uint8 r = 0, g = 0, b = 0, a = 0;
+  SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
+  SDL_Texture *target = SDL_GetRenderTarget(renderer);
+  bool ok = SDL_SetRenderTarget(renderer, t);
+  if (ok) {
+    SDL_SetRenderDrawColor(renderer, mark.r / 2, mark.g / 2, mark.b / 2, 0);
+    SDL_RenderClear(renderer);
+    SDL_SetTextureColorMod(art, 127, 127, 127);
+    const SDL_FRect to = {0, 0, static_cast<float>(part.w), static_cast<float>(part.h)};
+    ok = ZT_RenderCopyExF(renderer, art, &part, &to, 0, nullptr, SDL_FLIP_NONE) == 0;
+    SDL_SetTextureColorMod(art, 255, 255, 255);
+  }
+  SDL_SetRenderTarget(renderer, target);
+  SDL_SetRenderDrawColor(renderer, r, g, b, a);
+  SDL_SetTextureBlendMode(art, was);
+  return ok ? t : nullptr;
+}
+
 bool Animation::drawAnchored(SDL_Renderer *renderer, float x, float y,
                              CompassDirection direction, const SDL_Color *tint,
                              int frame) {
@@ -860,12 +919,24 @@ bool Animation::drawAnchored(SDL_Renderer *renderer, float x, float y,
     dest = {l, t, r - l, b - t};
   }
   RenderSettings::applyArtScaleMode(texture);
+  SDL_Rect content;
+  bool padded = ArtScaler::contentRect(texture, &content);
+  if (tint && isMark(*tint)) {
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(texture, &tw, &th);
+    const SDL_Rect part = padded ? content : SDL_Rect{0, 0, static_cast<int>(tw), static_cast<int>(th)};
+    if (SDL_Texture *marked = markedTexture(renderer, texture, part, *tint)) {
+      texture = marked;
+      content = {0, 0, part.w, part.h};
+      padded = true;
+      tint = nullptr;
+      RenderSettings::applyArtScaleMode(texture);
+    }
+  }
   if (tint) {
     SDL_SetTextureColorMod(texture, tint->r, tint->g, tint->b);
     SDL_SetTextureAlphaMod(texture, tint->a);
   }
-  SDL_Rect content;
-  const bool padded = ArtScaler::contentRect(texture, &content);
   ZT_RenderCopyExF(renderer, texture, padded ? &content : nullptr, &dest, 0, nullptr, flip);
   if (tint) {
     SDL_SetTextureColorMod(texture, 255, 255, 255);
@@ -996,6 +1067,42 @@ bool Animation::hitTestAnchored(float px,float py,float x,float y,CompassDirecti
     }
   }
   return a>=32;
+}
+
+SDL_Point Animation::frameReach(CompassDirection direction, int frame) {
+  auto it = this->frame_reaches.find(convertCompassDirectionToExistingAnimationString(direction, this->anchor_points));
+  if (it == this->frame_reaches.end() || it->second.empty())
+    return {0, 0};
+  return it->second[static_cast<size_t>(std::max(0, frame)) % it->second.size()];
+}
+
+void SelectArrow::load(ResourceManager *rm) {
+  if (!rm || this->sizes[0] || !rm->hasResource("ui/select/selsmall/selsmall.ani"))
+    return;
+  static const char *const names[3] = {"ui/select/selsmall/selsmall", "ui/select/selmed/selmed",
+                                       "ui/select/sellarge/sellarge"};
+  for (int i = 0; i < 3; i++)
+    if (rm->hasResource(std::string(names[i]) + ".ani"))
+      this->sizes[i] = rm->getAnimation(names[i]);
+}
+
+Animation *SelectArrow::over(Animation *art, CompassDirection side, int frame, std::pair<int, int> footprint, float &x,
+                             float &y) const {
+  const int size = footprint.first > 4 || footprint.second > 4 ? 2 : footprint.first > 1 || footprint.second > 1 ? 1 : 0;
+  Animation *arrow = this->sizes[size] ? this->sizes[size] : this->sizes[0];
+  if (!arrow)
+    return nullptr;
+  int w = 0, h = 0;
+  arrow->queryTexture(CompassDirection::N, &w, &h);
+  const SDL_Point reach = art ? art->frameReach(side, frame) : SDL_Point{0, 0};
+  x -= static_cast<float>(reach.x / 4);
+  y -= static_cast<float>(reach.y + h / 2 + 5);
+  return arrow;
+}
+
+int Animation::firstFrameRise(CompassDirection direction) {
+  auto it = this->first_rises.find(convertCompassDirectionToExistingAnimationString(direction, this->anchor_points));
+  return it == this->first_rises.end() ? 0 : it->second;
 }
 
 bool Animation::anchoredBounds(float x, float y, CompassDirection direction, float &left, float &top,
@@ -1683,6 +1790,8 @@ void Animation::loadSurfaces(std::string direction_string,
     const SDL_Point anchor = {-minX, -minY};
     this->anchor_points[direction_string] = anchor;
     this->anchor_offsets[direction_string] = {W / 2 - anchor.x, H / 2 - anchor.y};
+    this->first_rises[direction_string] = data->frames[0].offset_x;
+    this->frame_reaches[direction_string] = {{data->frames[count].offset_y, data->frames[count].offset_x}};
     // (row yy of the surface: this frame's part of it)
     auto paint = [&](const AnimationFrameData &f, int yy) {
       if (!f.lines)
@@ -1743,6 +1852,9 @@ void Animation::loadSurfaces(std::string direction_string,
   frameAnchorX-=minX;frameAnchorY-=minY;
   this->anchor_points[direction_string]={frameAnchorX,frameAnchorY};
   this->anchor_offsets[direction_string]={first.width/2-frameAnchorX,first.height/2-frameAnchorY};
+  this->first_rises[direction_string]=first.offset_x;
+  auto &reaches=this->frame_reaches[direction_string];reaches.clear();
+  for(uint32_t i=0;i<data->frame_count;++i)reaches.push_back({data->frames[i].offset_y,data->frames[i].offset_x});
 
   const int W = data->width, H = data->height;
   for (int i = 0; i < static_cast<int>(data->frame_count); i++) {

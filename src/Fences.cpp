@@ -170,8 +170,7 @@ std::string fileStem(const std::string &file) {
 // ----------------------------------------------------------------------------
 void Fences::loadTypes(ResourceManager *rm) {
   this->rm = rm;
-  if (!this->selectArrow && rm->hasResource("ui/select/selsmall/selsmall.ani"))
-    this->selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+  this->selectArrow.load(rm);
   if (!this->typeList.empty())
     return;
   // How long a point of wear takes (zoo.exe loadDecaySettings 0x465e1a:
@@ -2156,7 +2155,52 @@ int Fences::takeUpkeep() {
 // ----------------------------------------------------------------------------
 // Tank filters
 // ----------------------------------------------------------------------------
-Fences::Fit Fences::filterFit(int x, int y, const WorldMap &map, int *tank) const {
+// (zoo.exe 0x5054f6: the tile's four sides in turn - north, east, south,
+// west - each with a wall on it and a tank beyond that has no filter; the way
+// it's held if that's one, else the last of them. measured 12-27, the Lab's
+// Play original: a filter by the end of a long wall faces that wall; ours
+// faced the tank's middle)
+int Fences::filterSide(int x, int y, const FilterType &k, int held, int mine, int *tank) const {
+  static const int steps[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+  int side = -1;
+  for (int s = 0; s < 4 && side != held; s++)
+    for (int ty = y; ty < y + k.footprintY && side != held; ty++)
+      for (int tx = x; tx < x + k.footprintX && side != held; tx++) {
+        const int nx = tx + steps[s][0], ny = ty + steps[s][1];
+        if (nx >= x && nx < x + k.footprintX && ny >= y && ny < y + k.footprintY)
+          continue;
+        const int id = this->exhibitAt(nx, ny);
+        const Exhibit *ex = id >= 0 && (mine < 0 || id == mine) ? this->exhibit(id) : nullptr;
+        if (!ex || !ex->tank)
+          continue;
+        const Edge wall = steps[s][0] != 0 ? Edge{false, std::max(tx, nx), ty} : Edge{true, tx, std::max(ty, ny)};
+        const Piece *p = this->at(wall);
+        if (!p || (p->tank != id && p->tank2 != id))
+          continue;
+        bool taken = false;
+        for (const Filter &o : this->filterList)
+          taken = taken || (mine < 0 && o.tank == id);
+        if (taken)
+          continue;
+        side = s * 2;
+        if (tank)
+          *tank = id;
+      }
+  return side;
+}
+
+void Fences::faceFilters() {
+  for (Filter &f : this->filterList) {
+    const int held = f.dx > 0 ? 2 : f.dx < 0 ? 6 : f.dy > 0 ? 4 : 0;
+    const int side = this->filterSide(f.x, f.y, this->filterType(f.file), held, f.tank, nullptr);
+    if (f.tank < 0 || side < 0)
+      continue;
+    f.dx = side == 2 ? 1.0f : side == 6 ? -1.0f : 0.0f;
+    f.dy = side == 4 ? 1.0f : side == 0 ? -1.0f : 0.0f;
+  }
+}
+
+Fences::Fit Fences::filterFit(int x, int y, const WorldMap &map, int *tank, int *facing) const {
   const FilterType &k = this->filterType();
   if (k.file.empty())
     return Fit::Outside;
@@ -2185,30 +2229,9 @@ Fences::Fit Fences::filterFit(int x, int y, const WorldMap &map, int *tank) cons
     }
   // Beside a completed tank (across one of its walls) that has no filter
   int found = -1;
-  for (int ty = y; ty < y + k.footprintY && found < 0; ty++)
-    for (int tx = x; tx < x + k.footprintX && found < 0; tx++) {
-      const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-      for (auto &dd : d) {
-        int nx = tx + dd[0], ny = ty + dd[1];
-        if (inside(nx, ny))
-          continue;
-        int id = this->exhibitAt(nx, ny);
-        const Exhibit *ex = id >= 0 ? this->exhibit(id) : nullptr;
-        if (!ex || !ex->tank)
-          continue;
-        Edge wall = dd[0] != 0 ? Edge{false, std::max(tx, nx), ty} : Edge{true, tx, std::max(ty, ny)};
-        const Piece *p = this->at(wall);
-        if (!p || p->tank != id)
-          continue;
-        bool taken = false;
-        for (const Filter &o : this->filterList)
-          taken = taken || o.tank == id;
-        if (!taken) {
-          found = id;
-          break;
-        }
-      }
-    }
+  const int side = this->filterSide(x, y, k, facing ? *facing : this->filterFacing, -1, &found);
+  if (facing && side >= 0)
+    *facing = side;
   if (tank)
     *tank = found;
   if (found < 0)
@@ -2219,8 +2242,8 @@ Fences::Fit Fences::filterFit(int x, int y, const WorldMap &map, int *tank) cons
 // (zoo.exe ZTTankFilterType::createTankFilter 0x45d893, class slot 0x5c: a
 // new filter of its kind)
 bool Fences::placeFilter(int x, int y, const WorldMap &map) {
-  int tank = -1;
-  if (this->filterFit(x, y, map, &tank) != Fit::Ok)
+  int tank = -1, facing = this->filterFacing;
+  if (this->filterFit(x, y, map, &tank, &facing) != Fit::Ok)
     return false;
   const FilterType &k = this->filterType();
   Filter f;
@@ -2236,21 +2259,9 @@ bool Fences::placeFilter(int x, int y, const WorldMap &map) {
   f.monthCheck = Original::filterMonthCheckSeconds;
   const CatalogItem *item = ItemCatalog::get().find(k.file);
   f.name = (item ? item->name : "Filter") + " " + std::to_string(++this->filtersMade);
-  // Toward the tank: from the footprint's middle to the tank's
-  if (const Exhibit *ex = this->exhibit(tank)) {
-    float cx = 0, cy = 0;
-    for (auto [tx, ty] : ex->tiles) {
-      cx += tx + 0.5f;
-      cy += ty + 0.5f;
-    }
-    cx /= ex->tiles.size();
-    cy /= ex->tiles.size();
-    float mx = x + k.footprintX * 0.5f, my = y + k.footprintY * 0.5f;
-    if (std::fabs(cx - mx) >= std::fabs(cy - my))
-      f.dx = cx > mx ? 1.0f : -1.0f;
-    else
-      f.dy = cy > my ? 1.0f : -1.0f;
-  }
+  // Toward the tank's wall it stands at
+  f.dx = facing == 2 ? 1.0f : facing == 6 ? -1.0f : 0.0f;
+  f.dy = facing == 4 ? 1.0f : facing == 0 ? -1.0f : 0.0f;
   this->filterList.push_back(f);
   return true;
 }
@@ -2266,22 +2277,24 @@ float Fences::filterGround(const Filter &f, const WorldMap &map) const {
   return static_cast<float>(h);
 }
 
-int Fences::filterAt(float px, float py, const WorldRenderer &view, const WorldMap &map) const {
-  float best = 30.0f * 30.0f;
+// (by its picture, as anything pointed at: zoo.exe 0x4333c2. ours took any
+// click within 30 pixels of its middle)
+int Fences::filterAt(float px, float py, const WorldRenderer &view, const WorldMap &map, float *depthOut) const {
+  float best = -1e30f;
   int found = -1;
   for (size_t i = 0; i < this->filterList.size(); i++) {
     const Filter &f = this->filterList[i];
     const FilterType &k = this->filterType(f.file);
     float sx, sy, d;
-    view.worldToScreenF(f.x + k.footprintX * 0.5f,
-                        f.y + k.footprintY * 0.5f, this->filterGround(f, map) + 1.0f,
-                        sx, sy, d);
-    float dist = (sx - px) * (sx - px) + (sy - py) * (sy - py);
-    if (dist < best) {
-      best = dist;
+    view.worldToScreenF(f.x + k.footprintX * 0.5f, f.y + k.footprintY * 0.5f, this->filterGround(f, map), sx, sy, d);
+    const CompassDirection side = view.screenSide(f.dx, f.dy);
+    if (d > best && k.idle && k.idle->hitTestAnchored(px, py, sx, sy, side, 0)) {
+      best = d;
       found = static_cast<int>(i);
     }
   }
+  if (depthOut)
+    *depthOut = best;
   return found;
 }
 
@@ -2357,11 +2370,66 @@ void Fences::edgeGeometry(const Edge &e, const Piece &p, const WorldMap &map, in
     h1 = 0;
 }
 
+namespace {
+struct TankSide {
+  int ix = 0, iy = 0, dx = 0, dy = 0;
+  bool front = false;
+  int outside = 0;
+  // (the ground at each end: at the edge's (x, y), and its other end - on a
+  // slope they differ, and the ground line between them slopes)
+  int outsideA = 0, outsideB = 0;
+};
+} // namespace
+
+static bool tankSide(const Fences::Exhibit &ex, const Fences::Edge &e, const WorldMap &map,
+                     const WorldRenderer &view, TankSide &s) {
+  int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
+  bool aIn = ex.tiles.count({ax, ay}) > 0, bIn = ex.tiles.count({e.x, e.y}) > 0;
+  if (aIn == bIn)
+    return false;
+  s.ix = aIn ? ax : e.x;
+  s.iy = aIn ? ay : e.y;
+  int ox = aIn ? e.x : ax, oy = aIn ? e.y : ay;
+  s.dx = ox - s.ix;
+  s.dy = oy - s.iy;
+  CompassDirection side = view.screenSide(static_cast<float>(s.dx), static_cast<float>(s.dy));
+  s.front = side == CompassDirection::SW || side == CompassDirection::SE;
+  s.outside = s.outsideA = s.outsideB = ex.floorHeight;
+  if (const MapTile *t = map.getTile(ox, oy)) {
+    // (each end's corner: the vertex (x, y) and the one along the edge)
+    auto cornerAt = [&](int vx, int vy) {
+      static const int index[4] = {CORNER_X0Y0, CORNER_X1Y0, CORNER_X0Y1, CORNER_X1Y1};
+      return static_cast<int>(t->cornerHeight[index[(vx > ox ? 1 : 0) + (vy > oy ? 2 : 0)]]);
+    };
+    s.outsideA = cornerAt(e.x, e.y);
+    s.outsideB = e.alongX ? cornerAt(e.x + 1, e.y) : cornerAt(e.x, e.y + 1);
+    // The outside tile's corners along the edge
+    int c0, c1;
+    if (s.dx > 0) {
+      c0 = CORNER_X0Y0; c1 = CORNER_X0Y1;
+    } else if (s.dx < 0) {
+      c0 = CORNER_X1Y0; c1 = CORNER_X1Y1;
+    } else if (s.dy > 0) {
+      c0 = CORNER_X0Y0; c1 = CORNER_X1Y0;
+    } else {
+      c0 = CORNER_X0Y1; c1 = CORNER_X1Y1;
+    }
+    s.outside = std::min(t->cornerHeight[c0], t->cornerHeight[c1]);
+  }
+  return true;
+}
+
+// (a tank's wall by its solid pixels, as anything pointed at, zoo.exe
+// 0x4333c2 - measured 12-27, the Lab's Play original: its rail, its posts and
+// its foot, seen through the water too; its glass never, front or back, what
+// stands behind it picked instead)
 bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldMap &map,
-                     Edge &found) const {
+                     Edge &found, bool wholeFace) const {
   float best = 20.0f * 20.0f; // within 20 logical pixels of its middle
   bool any = false;
   this->pieceBelowTop = 1e9f;
+  this->piecePixel = false;
+  this->pieceDepth = -1e30f;
   // A tank's wall: anywhere on its face, from the floor up to its top (a
   // raised one's middle was far from where it was looked for); of two in
   // the way, the nearer
@@ -2369,7 +2437,7 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
   for (const auto &kv : this->edges) {
     if (kv.second.tank < 0)
       continue;
-    const Exhibit *x = this->exhibit(kv.second.tank);
+    const Exhibit *x = this->exhibit(wholeFace ? kv.second.tank : this->drawnWith(kv.first, kv.second, map, view));
     if (!x)
       continue;
     int ax, ay, bx, by, h0, h1;
@@ -2404,11 +2472,13 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
     view.worldToScreenF(static_cast<float>(bx), static_cast<float>(by), low, s1x, s1y, d1);
     view.worldToScreenF(static_cast<float>(ax), static_cast<float>(ay), x->wallTop(), t0x, t0y, d0);
     view.worldToScreenF(static_cast<float>(bx), static_cast<float>(by), x->wallTop(), t1x, t1y, d1);
-    if (std::fabs(s1x - s0x) < 0.5f || px < std::min(s0x, s1x) || px > std::max(s0x, s1x))
+    // (its posts stand out past its ends, and over its rail)
+    const float past = wholeFace ? 0.0f : 24.0f;
+    if (std::fabs(s1x - s0x) < 0.5f || px < std::min(s0x, s1x) - past || px > std::max(s0x, s1x) + past)
       continue;
-    float f = (px - s0x) / (s1x - s0x);
+    float f = std::clamp((px - s0x) / (s1x - s0x), 0.0f, 1.0f);
     float top = t0y + (t1y - t0y) * f - 4.0f, bottom = s0y + (s1y - s0y) * f;
-    if (py < top || py > bottom)
+    if (py < top - past || py > bottom + (outD > inD ? 0.0f : past))
       continue;
     // (a back wall - seen from inside, from the floor up: its face below
     // the ground's line only through the tank itself. On screen that depth
@@ -2426,6 +2496,24 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
       }
     }
     float depth = (d0 + d1) * 0.5f;
+    if (depth > nearest && !wholeFace) {
+      TankSide ts;
+      if (!tankSide(*x, e, map, view, ts))
+        continue;
+      std::vector<TankPiece> pieces;
+      this->tankPieces(e, kv.second, *x, view, ts.front, pieces);
+      const CompassDirection side = view.screenSide(static_cast<float>(ts.dx), static_cast<float>(ts.dy));
+      bool on = false;
+      for (const TankPiece &tp : pieces) {
+        if (tp.glass || tp.ladder || on)
+          continue;
+        float sx, sy, d;
+        view.worldToScreenF((ax + bx) * 0.5f, (ay + by) * 0.5f, tp.height, sx, sy, d);
+        on = tp.art->hitTestAnchored(px, py, sx, sy, side);
+      }
+      if (!on)
+        continue;
+    }
     if (depth > nearest) {
       nearest = depth;
       found = kv.first;
@@ -2483,10 +2571,13 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
     }
   }
   if (any) {
+    this->piecePixel = true;
     if (tankFound && fenceDepth <= nearest) {
+      this->pieceDepth = nearest;
       found = tankEdge;
       return true;
     }
+    this->pieceDepth = fenceDepth;
     this->pieceBelowTop = 1e9f;
     return true;
   }
@@ -2509,6 +2600,8 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
     }
   }
   if (tankFound && (!any || fenceDepth <= nearest)) {
+    this->piecePixel = true;
+    this->pieceDepth = nearest;
     found = tankEdge;
     return true;
   }
@@ -2520,55 +2613,6 @@ bool Fences::pieceAt(float px, float py, const WorldRenderer &view, const WorldM
 // A tank wall's edge: the tank tile inside it, the way out, whether it's at
 // the front (its outside toward the viewer, down-left or down-right: the
 // tank is seen through it) and the ground just outside it
-namespace {
-struct TankSide {
-  int ix = 0, iy = 0, dx = 0, dy = 0;
-  bool front = false;
-  int outside = 0;
-  // (the ground at each end: at the edge's (x, y), and its other end - on a
-  // slope they differ, and the ground line between them slopes)
-  int outsideA = 0, outsideB = 0;
-};
-} // namespace
-
-static bool tankSide(const Fences::Exhibit &ex, const Fences::Edge &e, const WorldMap &map,
-                     const WorldRenderer &view, TankSide &s) {
-  int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
-  bool aIn = ex.tiles.count({ax, ay}) > 0, bIn = ex.tiles.count({e.x, e.y}) > 0;
-  if (aIn == bIn)
-    return false;
-  s.ix = aIn ? ax : e.x;
-  s.iy = aIn ? ay : e.y;
-  int ox = aIn ? e.x : ax, oy = aIn ? e.y : ay;
-  s.dx = ox - s.ix;
-  s.dy = oy - s.iy;
-  CompassDirection side = view.screenSide(static_cast<float>(s.dx), static_cast<float>(s.dy));
-  s.front = side == CompassDirection::SW || side == CompassDirection::SE;
-  s.outside = s.outsideA = s.outsideB = ex.floorHeight;
-  if (const MapTile *t = map.getTile(ox, oy)) {
-    // (each end's corner: the vertex (x, y) and the one along the edge)
-    auto cornerAt = [&](int vx, int vy) {
-      static const int index[4] = {CORNER_X0Y0, CORNER_X1Y0, CORNER_X0Y1, CORNER_X1Y1};
-      return static_cast<int>(t->cornerHeight[index[(vx > ox ? 1 : 0) + (vy > oy ? 2 : 0)]]);
-    };
-    s.outsideA = cornerAt(e.x, e.y);
-    s.outsideB = e.alongX ? cornerAt(e.x + 1, e.y) : cornerAt(e.x, e.y + 1);
-    // The outside tile's corners along the edge
-    int c0, c1;
-    if (s.dx > 0) {
-      c0 = CORNER_X0Y0; c1 = CORNER_X0Y1;
-    } else if (s.dx < 0) {
-      c0 = CORNER_X1Y0; c1 = CORNER_X1Y1;
-    } else if (s.dy > 0) {
-      c0 = CORNER_X0Y0; c1 = CORNER_X1Y0;
-    } else {
-      c0 = CORNER_X0Y1; c1 = CORNER_X1Y1;
-    }
-    s.outside = std::min(t->cornerHeight[c0], t->cornerHeight[c1]);
-  }
-  return true;
-}
-
 // The water's and glass's art sets for how clean a tank is (tanks.cfg
 // murkyWaterPurity 60, veryMurky 20, extremelyMurky 1)
 static std::string scumSuffix(float purity) {
@@ -2784,7 +2828,10 @@ static CompassDirection ladderSide(const WorldRenderer &view, const TankSide &ts
   return tankSide(view, ts);
 }
 
-int Fences::platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map) const {
+int Fences::platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map, Edge *at,
+                       float *depthOut) const {
+  float best = -1e30f;
+  int found = -1;
   for (const auto &kv : this->edges) {
     const Piece &p = kv.second;
     if (!p.gate || p.tank < 0)
@@ -2804,14 +2851,43 @@ int Fences::platformAt(float px, float py, const WorldRenderer &view, const Worl
     // opened its Exhibit panels; ours tested a box round the gate's middle,
     // which the board stands 25 px to one side of, and took the wall)
     TankSide ts;
-    if (tankSide(*ex, e, map, view, ts) &&
-        this->typeList[p.type].platform->hitTestAnchored(px, py, sx, sy, tankSide(view, ts)))
-      return ex->id;
-    // (the platform stands about 20 px over its anchor, the ladder under)
-    if (std::fabs(px - sx) <= 16.0f && py >= sy - 34.0f && py <= sy + 6.0f)
-      return ex->id;
+    if (!tankSide(*ex, e, map, view, ts))
+      continue;
+    // (behind a front wall's rail, over a back wall's: as collect draws it)
+    float wx, wy, wd;
+    view.worldToScreenF(mx, my, ex->wallTop() - 2.0f, wx, wy, wd);
+    float depth = ts.front ? wd - 0.05f : wd + 0.6f;
+    bool on = this->typeList[p.type].platform->hitTestAnchored(px, py, sx, sy, tankSide(view, ts));
+    // (its ladder: down the outside of a front wall to the ground)
+    if (!on) {
+      float gx0, gy0, gx1, gy1, gd;
+      view.worldToScreenF(static_cast<float>(e.x), static_cast<float>(e.y), static_cast<float>(ts.outsideA), gx0, gy0, gd);
+      view.worldToScreenF(static_cast<float>(e.x + (e.alongX ? 1 : 0)), static_cast<float>(e.y + (e.alongX ? 0 : 1)),
+                          static_cast<float>(ts.outsideB), gx1, gy1, gd);
+      const float along = std::fabs(gx1 - gx0) < 0.5f ? 0.5f : std::clamp((px - gx0) / (gx1 - gx0), 0.0f, 1.0f);
+      std::vector<TankPiece> pieces;
+      if (!ts.front || py <= gy0 + (gy1 - gy0) * along)
+        this->tankPieces(e, p, *ex, view, ts.front, pieces);
+      for (const TankPiece &tp : pieces) {
+        if (!tp.ladder || on)
+          continue;
+        float lx, ly, ld;
+        view.worldToScreenF(mx, my, tp.height, lx, ly, ld);
+        on = tp.art->hitTestAnchored(px, py, lx, ly, ladderSide(view, ts));
+      }
+      if (on)
+        depth = wd + 0.03f;
+    }
+    if (on && depth > best) {
+      best = depth;
+      found = ex->id;
+      if (at)
+        *at = e;
+    }
   }
-  return -1;
+  if (depthOut)
+    *depthOut = best;
+  return found;
 }
 
 // ours: whether a fence type's art has lights (LightingAssets), asked once
@@ -2852,7 +2928,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     const FenceType &t = this->typeList[type];
     if (p.gate && !tinted && e == this->hoverGate) {
       tinted = true;
-      tint = SDL_Color{255, 255, 110, 255};
+      tint = Animation::kPointedAt;
     }
     int ax, ay, bx, by, h0, h1;
     this->edgeGeometry(e, p, map, ax, ay, bx, by, h0, h1);
@@ -2966,7 +3042,13 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
               out.push_back(strip);
           }
         };
-        if (p.gate && t.platform) {
+        // (the bulldozer's red one: the wall, or the platform and its ladder,
+        // whichever is pointed at. measured 12-27, the Lab's Play original:
+        // over the platform it and the ladder are red, over the wall's rail
+        // under it the wall alone)
+        const bool redWall = !tinted || !this->deleting || this->redPart != RedPart::Platform,
+                   redPlatform = !tinted || !this->deleting || this->redPart != RedPart::Wall;
+        if (p.gate && t.platform && redPlatform) {
           // Facing into the tank (its art is named a quarter turn round from
           // the way it faces: NE, SE, SW, NW in turn)
           // (its art lines up with a wall facing its way: the wall's own)
@@ -2987,7 +3069,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           float wx, wy, wallDepth;
           view.worldToScreenF(mx, my, static_cast<float>(top - 2), wx, wy, wallDepth);
           bool lit = !tinted && this->hoverPlatform == ex->id;
-          SDL_Color yellow{255, 255, 80, 255};
+          const SDL_Color yellow = Animation::kPointedAt;
           // (on a back wall: over the tank's inside, drawn in strips - sorted at
           // the wall's middle, the strips beside it covered half its board)
           Drawable plat{ts.front ? wallDepth - 0.05f : wallDepth + 0.6f, sx, sy, t.platform, in,
@@ -3032,22 +3114,27 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           else
             out.push_back(plat);
           if(placed && this->collectPlatformStaff)this->collectPlatformStaff(ex->id,plat.depth+0.001f,out);
-          if (!tinted && this->selectedTank == ex->id && this->selectArrow)
-            out.push_back({wallDepth + 0.101f, sx, sy - 40.0f, this->selectArrow, CompassDirection::N,
-                           SDL_Color{255, 255, 255, 255}, false});
+          // (over the ladder's picture. measured 2026-12-27, the Lab's Play
+          // original: a show tank's and a tank's, to the pixel)
+          if (!tinted && this->selectedTank == ex->id && this->selectArrow) {
+            float ax = sx, ay = sy;
+            Animation *arrow = this->selectArrow.over(t.ladder, ladderSide(view, ts), 0, {1, 1}, ax, ay);
+            out.push_back({wallDepth + 0.101f, ax, ay, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
+          }
         }
-        if (!ts.front && !tinted)
+        // (a back wall: with the tank's inside, the bulldozer's red one too)
+        if (!ts.front && (!tinted || this->deleting))
           return;
         std::vector<TankPiece> pieces;
         this->tankPieces(e, p, *ex, view, ts.front, pieces);
         side = tankSide(view, ts);
         for (const TankPiece &tp : pieces) {
-          // (its glass: with the tank's inside, under the water's face)
-          if (tp.glass && !tinted)
+          // (its glass: with the tank's inside, under the water's face; not
+          // lit or red with the rest - measured 12-27, the Lab's Play original)
+          if (tp.glass || !(tp.ladder ? redPlatform : redWall))
             continue;
           // (one whose art doesn't reach over the ground outside: with the
-          // inside only, hidden by the ground in front - but the bulldozer's
-          // red one is the whole piece, its glass too)
+          // inside only, hidden by the ground in front)
           if (!tinted && tp.height + 1.75f <= ts.outside)
             continue;
           float sx, sy, depth;
@@ -3055,14 +3142,11 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           // (the wall from the floor up; then the water's tint over all of it,
           // then the ladder's rungs - in among the wall's pieces, the ones above
           // cut them into bands, moving as the water rose)
-          float order = depth + (tp.glass ? 0.02f : tp.ladder ? 0.03f : 0.0f) +
-                        (tp.height - ex->floorHeight) * ((tp.glass || tp.ladder) ? 0.0001f : 0.001f);
+          float order = depth + (tp.ladder ? 0.03f : 0.0f) +
+                        (tp.height - ex->floorHeight) * (tp.ladder ? 0.0001f : 0.001f);
           bool litLadder = tp.ladder && !tinted && this->hoverPlatform == ex->id;
-          // (the bulldozer's: its glass red, as see-through as the glass)
-          Drawable d = tp.glass ? Drawable{order, sx, sy, tp.art, CompassDirection::N,
-                                           tinted ? SDL_Color{255, 60, 60, 150} : SDL_Color{255, 255, 255, kGlassAlpha}, true}
-                                : Drawable{order, sx, sy, tp.art, tp.ladder ? ladderSide(view, ts) : side,
-                                           litLadder ? SDL_Color{255, 255, 80, 255} : tint, tinted || litLadder};
+          Drawable d{order, sx, sy, tp.art, tp.ladder ? ladderSide(view, ts) : side,
+                     litLadder ? Animation::kPointedAt : tint, tinted || litLadder};
           d.seamless = !tinted;
           // (the bulldozer's red one too: a front wall cut at the ground
           // outside, or its pieces down to the floor hung under the tank as a
@@ -3163,13 +3247,13 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     out.push_back(left);
     out.push_back(right);
     // The selected gate (ui_main_4b2322's selection, the Exhibit List's
-    // pick: #266, measured 2026-11-17): the selection arrow over it.
-    // ours: over its art's height, as over a selected animal
+    // pick: #266, measured 2026-11-17): the selection arrow over it, a
+    // small one (measured 2026-12-27)
     if (placed && p.gate && this->selectedGate >= 0 && this->selectArrow && this->exhibitOf(e) == this->selectedGate) {
-      int aw = 0, ah = 0;
-      art->queryTexture(side, &aw, &ah);
-      out.push_back({std::max(d0, d1) + 0.101f, sx, sy - static_cast<float>(std::max(40, ah)), this->selectArrow,
-                     CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
+      float arx = sx, ary = sy;
+      Animation *arrow = this->selectArrow.over(art, side, d.frame, {1, 1}, arx, ary);
+      out.push_back({std::max(d0, d1) + 0.101f, arx, ary, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255},
+                     false});
     }
   };
 
@@ -3245,6 +3329,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     }
     put(view.getTileWidth()), put(view.getTileHeight()), put(&map), put(map.getGeneration());
     put(map.getWidth()), put(map.getHeight()), put(composeTanksOnGpu), put(reuseFenceWork), put(this->hoverPlatform);
+    put(this->redPart);
+    for (const Edge &e : this->redEdges)
+      put(e.alongX), put(e.x), put(e.y);
     // (zoomed in, the art's upscaled set: the sprites' boxes asked of it)
     put(RenderSettings::worldZoomedIn);
     uint64_t h = 1469598103934665603ull;
@@ -3368,6 +3455,7 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       CompassDirection side = tankSide(view, ts);
       std::vector<TankPiece> pieces;
       this->tankPieces(e, p, ex, view, ts.front, pieces);
+      const bool red = std::find(this->redEdges.begin(), this->redEdges.end(), e) != this->redEdges.end();
       // A shared portal belongs to the same tank pass as its wall. Drawing
       // it as an outside sprite put it over every swimming animal.
       if(!ts.front)if(const FenceType *portal=portalType(e)) {
@@ -3400,12 +3488,38 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
           // cut them into bands, moving as the water rose)
           float order = depth + (tp.glass ? 0.02f : tp.ladder ? 0.03f : 0.0f) +
                         (tp.height - ex.floorHeight) * ((tp.glass || tp.ladder) ? 0.0001f : 0.001f);
+        const bool redPiece = red && this->redPart != (tp.ladder ? RedPart::Wall : RedPart::Platform);
         Sprite sp = tp.glass ? Sprite{order, rx, ry, tp.art, CompassDirection::N,
                                       SDL_Color{255, 255, 255, kGlassAlpha}, true}
                              : Sprite{order, rx, ry, tp.art, tp.ladder ? ladderSide(view, ts) : side,
-                                      SDL_Color{255, 255, 80, 255},
-                                      tp.ladder && this->hoverPlatform == ex.id};
+                                      redPiece ? Animation::kRefused : Animation::kPointedAt,
+                                      redPiece || (tp.ladder && this->hoverPlatform == ex.id)};
         back.push_back(sp);
+      }
+      // A wall two tanks share: the original keeps a wall for each of them
+      // there and draws both, so where they stand at different heights the
+      // other's shows too - its rails at its own top and floor, its posts
+      // up to them, its glass over this one's. measured 2026-12-27, the
+      // Lab's Play original: a show tank beside a taller tank; ours drew the
+      // front one's wall alone
+      const Exhibit *other = p.tank2 < 0 || ts.front ? nullptr : this->exhibit(p.tank == ex.id ? p.tank2 : p.tank);
+      TankSide os;
+      if (other && other->tank && (other->wallTop() != ex.wallTop() || other->floorHeight != ex.floorHeight) &&
+          tankSide(*other, e, map, view, os)) {
+        pieces.clear();
+        this->tankPieces(e, p, *other, view, os.front, pieces);
+        for (const TankPiece &tp : pieces) {
+          if (tp.ladder || (tp.glass && tp.height < ex.wallTop() - 0.99f))
+            continue;
+          float rx, ry, rd;
+          view.worldToScreenF(mx, my, tp.height, rx, ry, rd);
+          // (behind this tank's own: its posts' caps show in front)
+          const float order = depth - (tp.glass ? 0.04f : 0.03f) + (tp.height - other->floorHeight) * 0.0005f;
+          back.push_back(tp.glass ? Sprite{order, rx, ry, tp.art, CompassDirection::N,
+                                           SDL_Color{255, 255, 255, kGlassAlpha}, true}
+                                  : Sprite{order, rx, ry, tp.art, tankSide(view, os), Animation::kRefused,
+                                           red && this->redPart != RedPart::Platform});
+        }
       }
     }
     if (backDepth > 1e29f)
@@ -4015,14 +4129,14 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
   // (and the ones back to back with them: the original draws every piece)
   for (const auto &kv : this->wallBehind)
     add(kv.first, kv.second, kv.second.type, false, SDL_Color{255, 255, 255, 255});
-  // Filters: running, decayed, or stopped; their hose toward the tank (the
-  // art is named a quarter turn round, as the tank gate's)
+  // Filters: running, decayed, or stopped, each drawn the way it faces.
+  // measured 12-27, the Lab's Play original: one facing north shows its NW
+  // art, one facing west its SW (ours turned them a quarter further)
   auto addFilter = [&](const Filter &f, Animation *a, bool tinted, SDL_Color tint) {
     const FilterType &fk = this->filterType(f.file);
     if (!a)
       return;
-    CompassDirection d = static_cast<CompassDirection>(
-        (static_cast<int>(view.screenSide(f.dx, f.dy)) + 1) % 4);
+    const CompassDirection d = view.screenSide(f.dx, f.dy);
     float sx, sy, depth;
     view.worldToScreenF(f.x + fk.footprintX * 0.5f, f.y + fk.footprintY * 0.5f,
                         this->filterGround(f, map), sx, sy, depth);
@@ -4037,8 +4151,10 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
                    : st == FilterState::Decayed ? fk.decayed
                                                 : fk.idle;
     bool red = this->highlightFilter == static_cast<int>(&f - this->filterList.data());
+    const bool yellow = !red && this->hoverFilter == static_cast<int>(&f - this->filterList.data());
     a = a ? a : fk.idle;
-    addFilter(f, a, red, red ? SDL_Color{255, 60, 60, 255} : SDL_Color{255, 255, 255, 255});
+    addFilter(f, a, red || yellow,
+              red ? Animation::kRefused : yellow ? Animation::kPointedAt : SDL_Color{255, 255, 255, 255});
     // (running and decayed play their 26 frames on the game's clock; off is one)
     if (a && !out.empty() && a->frameCount() > 1) {
       uint32_t ms = a->frameTimeMs() ? a->frameTimeMs() : 83;
@@ -4047,14 +4163,13 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     // The filter whose panel is open: the selection arrow over it -
     // measured: the Lab's Play original put the arrow over a tank filter
     // picked on the map, in front of the tank post beside it, ours none
-    // (11-22); ours: over its art's height, as over a selected gate
+    // (11-22; filter1.ai: cFootprintX/Y 2)
     if (a && !out.empty() && this->selectArrow &&
         this->arrowFilter == static_cast<int>(&f - this->filterList.data())) {
-      int aw = 0, ah = 0;
-      a->queryTexture(out.back().side, &aw, &ah);
-      const float d = out.back().depth, ax = out.back().sx, ay = out.back().sy;
-      out.push_back({d + 1000.0f, ax, ay - static_cast<float>(std::max(40, ah)), this->selectArrow,
-                     CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
+      const float d = out.back().depth;
+      float ax = out.back().sx, ay = out.back().sy;
+      Animation *arrow = this->selectArrow.over(a, out.back().side, out.back().frame, {2, 2}, ax, ay);
+      out.push_back({d + 1000.0f, ax, ay, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
     }
   }
   if (this->previewFilterX >= 0) {
@@ -4063,27 +4178,11 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     f.file = fk.file;
     f.x = this->previewFilterX;
     f.y = this->previewFilterY;
-    int tank = -1;
-    this->filterFit(f.x, f.y, map, &tank);
-    if (const Exhibit *ex = this->exhibit(tank)) {
-      float cx = 0, cy = 0;
-      for (auto [tx, ty] : ex->tiles) {
-        cx += tx + 0.5f;
-        cy += ty + 0.5f;
-      }
-      cx /= ex->tiles.size();
-      cy /= ex->tiles.size();
-      float mx = f.x + fk.footprintX * 0.5f, my = f.y + fk.footprintY * 0.5f;
-      if (std::fabs(cx - mx) >= std::fabs(cy - my))
-        f.dx = cx > mx ? 1.0f : -1.0f;
-      else
-        f.dy = cy > my ? 1.0f : -1.0f;
-    } else {
-      f.dx = 1.0f;
-    }
-    SDL_Color tint = this->previewFilterFit == Fit::Ok       ? SDL_Color{0, 255, 0, 255}
-                     : this->previewFilterFit == Fit::Outside ? SDL_Color{255, 60, 60, 255}
-                                                              : SDL_Color{255, 170, 45, 255};
+    f.dx = this->filterFacing == 2 ? 1.0f : this->filterFacing == 6 ? -1.0f : 0.0f;
+    f.dy = this->filterFacing == 4 ? 1.0f : this->filterFacing == 0 ? -1.0f : 0.0f;
+    SDL_Color tint = this->previewFilterFit == Fit::Ok       ? Animation::kFits
+                     : this->previewFilterFit == Fit::Outside ? Animation::kRefused
+                                                              : Animation::kInTheWay;
     addFilter(f, fk.idle, true, tint);
   }
   if (this->previewType >= 0)
@@ -4092,10 +4191,10 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
       if(this->deleting)if(const Piece *placed=this->at(pv.first))p=*placed;
       p.type = this->previewType;
       add(pv.first, p, this->previewType, true,
-          pv.second ? SDL_Color{0, 255, 0, 255}
+          pv.second ? Animation::kFits
           : this->deleting || this->fit(pv.first, map) == Fit::Outside
-              ? SDL_Color{255, 60, 60, 255}
-              : SDL_Color{255, 170, 45, 255});
+              ? Animation::kRefused
+              : Animation::kInTheWay);
     }
 }
 

@@ -7,6 +7,7 @@
 #include "World.hpp"
 #include "Features.hpp"
 #include <cmath>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -133,6 +134,47 @@ std::string runGuestPickupChecks(World &world, ResourceManager *rm, int &passed,
   check("#227: not over a building (10555, 0x293b), on a steep tile (tile +0x81), in a show tank (10561) or "
         "outside the zoo (10311)",
         !overLoo && mLoo == 10555 && !steep && !inShow && mShow == 10561 && ox >= 0 && !outside && mOut == 10311);
+  // Held over the map, a unit is at its footprint's place on the half tiles
+  // (0x4ded90 -> 0x40f26c): the values the original gave, and a guest moved
+  // by the pointer
+  auto snapped = [](int fx, int fy, int facing, float x, float y, float wantX, float wantY) {
+    World::snapUnit(fx, fy, facing, x, y);
+    return x == wantX && y == wantY;
+  };
+  const bool places = snapped(1, 1, 0, 16.1f, 88.4f, 16.25f, 88.25f) && snapped(1, 1, 4, 16.6f, 88.9f, 16.75f, 88.75f) &&
+                      snapped(1, 2, 6, 5.1f, 7.7f, 5.5f, 7.75f) && snapped(1, 2, 0, 5.1f, 7.7f, 5.25f, 7.5f) &&
+                      snapped(2, 4, 2, 5.6f, 7.7f, 5.0f, 7.5f);
+  std::set<std::pair<float, float>> spots;
+  bool onGrid = true;
+  for (int k = 0; k < 12; ++k) {
+    int wx = 0, wy = 0;
+    world.pointToWindow(bx + 1.05f + k * 0.13f, by + 2.05f + k * 0.07f, static_cast<float>(map.getTile(bx + 1, by + 2)->height),
+                        wx, wy);
+    world.mouseMove(wx, wy);
+    const float gx = guest()->x - std::floor(guest()->x), gy = guest()->y - std::floor(guest()->y);
+    onGrid = onGrid && (gx == 0.25f || gx == 0.75f) && (gy == 0.25f || gy == 0.75f);
+    spots.insert({guest()->x, guest()->y});
+  }
+  out << "PICKUP held at " << spots.size() << " places, on the half tiles " << onGrid << "\n";
+  check("a held unit is on the half tiles by its footprint (0x40f26c)", places && onGrid && spots.size() >= 3);
+  // Its animation plays while it can go there, stops while it can't, and
+  // carries on after (0x4df030, 0x4df3b9)
+  const bool fitWas = g.carriedFit;
+  g.carriedFit = true;
+  world.tickHeld(100);
+  const int from = g.heldMs;
+  world.tickHeld(250);
+  const int played = g.heldMs;
+  g.carriedFit = false;
+  world.tickHeld(400);
+  const int stopped = g.heldMs;
+  g.carriedFit = true;
+  world.tickHeld(50);
+  const int on = g.heldMs;
+  g.carriedFit = fitWas;
+  out << "PICKUP held animation " << from << " " << played << " " << stopped << " " << on << "\n";
+  check("a held one's animation plays only where it can go (0x4df3b9)",
+        played == from + 250 && stopped == played && on == played + 50);
   // Given up (a right click): back where it was picked up (endPlacing
   // 0x443df7)
   const bool cancelled = world.cancelTool() && g.carried < 0 && guest()->x == hx && guest()->y == hy;

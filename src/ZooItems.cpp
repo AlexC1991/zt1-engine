@@ -1,4 +1,5 @@
 #include "ZooItems.hpp"
+#include "OriginalConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -186,15 +187,22 @@ void ZooItems::drawInTank(SDL_Renderer *renderer, const WorldRenderer &view, con
 
 void ZooItems::collect(const WorldRenderer &view, const WorldMap &map,
                        std::vector<Fences::Drawable> &out) const {
-  SDL_Color white{255, 255, 255, 255};
   for (const Item &i : this->list) {
     // (in a tank: drawn with it, under the water - unless that's now)
     bool inTank = this->tankAt && this->tankAt(i.x, i.y) >= 0;
     if (this->onlyTank != -2 ? (!inTank || this->tankAt(i.x, i.y) != this->onlyTank) : inTank)
       continue;
+    Fences::Drawable d{0, 0, 0, nullptr, CompassDirection::SE, {255, 255, 255, 255}, false};
+    if (this->placed(i, view, map, d))
+      out.push_back(d);
+  }
+}
+
+bool ZooItems::placed(const Item &i, const WorldRenderer &view, const WorldMap &map, Fences::Drawable &d) const {
+    SDL_Color white{255, 255, 255, 255};
     Animation *a=this->artOf(i);
     if (!a)
-      continue;
+      return false;
     const MapTile *t = map.getTile(static_cast<int>(std::floor(i.x)), static_cast<int>(std::floor(i.y)));
     float h = t ? static_cast<float>(t->height) : 0;
     float sx, sy, depth;
@@ -209,12 +217,77 @@ void ZooItems::collect(const WorldRenderer &view, const WorldMap &map,
       const float angle = static_cast<float>(i.id % 4) * 1.5707963f;
       side = view.screenSide(std::sin(angle), -std::cos(angle));
     }
-    Fences::Drawable d{depth - 0.01f, sx, sy, a, side, white, false};
+    d = Fences::Drawable{depth - 0.01f, sx, sy, a, side, white, false};
+    d.onGround = this->onlyTank == -2;
+    d.gx = i.x, d.gy = i.y, d.gz = h;
     // (its frames play, as the original's do: each item from its own start)
     uint32_t ms = a->frameTimeMs() ? a->frameTimeMs() : 100;
     d.frame = static_cast<int>((this->clock + i.id * 0.37f) * 1000.0f / ms);
-    out.push_back(d);
+    return true;
+}
+
+// (zoo.exe 0x4333c2: the thing drawn last with a solid pixel under the
+// cursor; for a type of cHitThreshold -1 anywhere in its picture's box,
+// 0x4ed78f - Marine Mania's food, "Very forgiving hit test" in fish.ai)
+int ZooItems::pick(float px, float py, const WorldRenderer &view, const WorldMap &map, float *depthOut) const {
+  int found = -1;
+  float best = -1e30f;
+  for (const Item &i : this->list) {
+    Fences::Drawable d{0, 0, 0, nullptr, CompassDirection::SE, {255, 255, 255, 255}, false};
+    if (!this->placed(i, view, map, d) || d.depth <= best)
+      continue;
+    bool hit = d.art->hitTestAnchored(px, py, d.sx, d.sy, d.side, d.frame);
+    if (!hit && i.kind == Kind::Food) {
+      const std::string file = foodFile(i.food), key = file + "#hit";
+      auto it = this->dirtIds.find(key);
+      if (it == this->dirtIds.end()) {
+        int threshold = 0;
+        if (this->rm && this->rm->hasResource(file))
+          if (IniReader *ai = this->rm->getIniReader(file)) {
+            threshold = ai->getInt("characteristics/integers", "chitthreshold", 0);
+            delete ai;
+          }
+        it = this->dirtIds.emplace(key, threshold).first;
+      }
+      float left = 0, top = 0, right = 0, bottom = 0;
+      hit = it->second < 0 && d.art->anchoredBounds(d.sx, d.sy, d.side, left, top, right, bottom) && px >= left &&
+            px < right && py >= top && py < bottom;
+    }
+    if (!hit)
+      continue;
+    best = d.depth;
+    found = i.id;
   }
+  if (depthOut)
+    *depthOut = best;
+  return found;
+}
+
+// zoo.exe 0x4fb45d: its type's name (cNameID); food's with how much is left
+// (0x4fd3d4)
+std::string ZooItems::nameOf(const Item &i) const {
+  if (!this->rm)
+    return "";
+  if (i.kind == Kind::Dung)
+    return this->rm->getString(this->dirtType(i));
+  const std::string file = i.kind == Kind::Litter ? "scenery/other/trash.ai" : foodFile(i.food);
+  auto it = this->dirtIds.find(file);
+  if (it == this->dirtIds.end()) {
+    int id = 0;
+    if (this->rm->hasResource(file))
+      if (IniReader *ai = this->rm->getIniReader(file)) {
+        id = ai->getInt("characteristics/integers", "cnameid", 0);
+        delete ai;
+      }
+    it = this->dirtIds.emplace(file, id).first;
+  }
+  std::string name = it->second > 0 ? this->rm->getString(it->second) : "";
+  if (i.kind == Kind::Food) {
+    const size_t at = name.find("%s");
+    if (at != std::string::npos)
+      name.replace(at, 2, this->rm->getString(Original::foodLevelText + Original::foodLevel(i.full > 0 ? i.units / i.full : 0)));
+  }
+  return name;
 }
 
 // ours: share the original food-stage art resolution with optional render passes.

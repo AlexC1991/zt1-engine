@@ -1002,14 +1002,24 @@ std::string runShowManagementChecks(World &world,ResourceManager *rm) {
     auto *o=objects.byId(star);if(!o){pickedAll=false;break;}
     float sx,sy,depth;auto &view=world.getRenderer();
     view.worldToScreenF(o->x,o->y,f.exhibit(home)->floorHeight,sx,sy,depth);
-    bool found=false;int wx=0,wy=0;
+    bool found=false;int wx=0,wy=0,solid=0,open=0;
     // Find an opaque point through the real picker, then use that same screen point to demolish.
-    for(int dy=-24;dy<8 && !found;++dy)for(int dx=-30;dx<=30 && !found;++dx)
+    // (a point under a rail or a post of the tank's wall is the wall's: the
+    // thing in front is what's pointed at, zoo.exe 0x4a7272)
+    world.setBulldozer(true);
+    for(int dy=-24;dy<8;++dy)for(int dx=-30;dx<=30;++dx)
       if(objects.pick(sx+dx,sy+dy,view,map)==objects.indexOf(star)) {
-        world.pointToWindow(o->x,o->y,f.exhibit(home)->floorHeight,wx,wy);
-        wx+=dx;wy+=dy;found=true;
+        int px=0,py=0;
+        world.pointToWindow(o->x,o->y,f.exhibit(home)->floorHeight,px,py);
+        ++solid;
+        world.mouseMove(px+dx,py+dy);
+        if(objects.highlight!=objects.indexOf(star))continue;
+        if(!open++){wx=px+dx;wy=py+dy;}
+        found=true;
       }
-    pickedAll &= found;
+    world.setBulldozer(false);
+    SDL_Log("[ShowCheck] view %d: %d of the starfish's %d pixels are the bulldozer's",rotation,open,solid);
+    pickedAll &= found && open*2>solid;
     if(found) {
       const size_t walls=f.pieces().size();world.setBulldozer(true);world.mouseMove(wx,wy);
       pickedAll &= objects.highlight==objects.indexOf(star);

@@ -1341,12 +1341,37 @@ void UiGameScreen::setGateMode(bool on) {
 // and the terrain's name and its price for the brush (cost per tile x the
 // brush's tiles: Grass $1000 at 5x5). Terrain Height shows the four height
 // tools instead (the first chosen) and the chosen tool's help text. The
-// brush starts at its largest, 5x5 (+ greyed); undo and accept are greyed
+// brush starts at the size the zoo was saved with; undo and accept are greyed
 // until something is changed.
 // (zoo.exe teraform_Panel_show 0x4da60d fills the page: the terrains, the
 // brush's size 0x4da53a and its buttons 0x4da59e, the first tab; the click
 // on a terrain, teraform_Objects_click 0x4dc9d2: terraform mode on, the
 // terrain's type handed to the zoo view, 0x4dc9bf, and its name shown, 0xcf7)
+// A zoo loaded brings its brush's size (zoo.exe 0x5929a5: the byte after the
+// view's scroll, held to 0x6355d8..0x6355d9, 1 to 5, then 0x4497f7)
+void UiGameScreen::setTerraformSize(int size) {
+  if (this->terraform.brushes.empty())
+    return;
+  this->terraform.brushIndex = std::clamp(size, 1, std::min(5, static_cast<int>(this->terraform.brushes.size()))) - 1;
+  this->refreshTerraform();
+}
+
+// The bulldozer's button is greyed while a terrain page is up, and lit again
+// as it goes (zoo.exe 0x4da045: 0 from the page's show 0x4da4ef, 1 from its
+// hide 0x4da450)
+void UiGameScreen::terraformBulldozer() {
+  const TerraformPage &t = this->terraform;
+  const bool up = t.panel && this->isPanelOpen(8) &&
+                  ((t.typesTab && t.typesTab->isToggledOn()) || (t.heightTab && t.heightTab->isToggledOn()));
+  if (up == t.dozerGreyed)
+    return;
+  this->terraform.dozerGreyed = up;
+  if (up)
+    this->bulldozerOff();
+  if (UiElement *b = this->hud ? this->hud->getElementById(1028) : nullptr)
+    b->setDisabled(up);
+}
+
 void UiGameScreen::setupTerraform() {
   TerraformPage &t = this->terraform;
   for (Entry &e : this->entries)
@@ -1369,7 +1394,7 @@ void UiGameScreen::setupTerraform() {
   // The first height tool (hills and valleys) starts chosen
   if (UiButton *b = dynamic_cast<UiButton *>(t.panel->getElementById(3315)))
     b->choose();
-  // (the original opens on the 2 x 2 brush)
+  // (a map without one of its own: measured, the 2 x 2 brush)
   t.brushIndex = t.brushes.size() > 1 ? 1 : 0;
   // (Save 3302 accepts the changes, zoo.exe teraform_SaveButton_click
   // 0x489253 -> 0x4da19c; Cancel 3303 undoes them, 0x618a22 -> 0x6097ef;
@@ -1508,6 +1533,7 @@ void UiGameScreen::refreshTerraform() {
   TerraformPage &t = this->terraform;
   if (!t.panel)
     return;
+  this->terraformBulldozer();
   const bool types = t.typesTab && t.typesTab->isToggledOn();
   const bool height = t.heightTab && t.heightTab->isToggledOn();
   const bool shown = types || height;
@@ -2591,6 +2617,8 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
       if (closingList && this->isPanelOpen(41))
         this->setPanelOpen(41, false);
     }
+  if (id == 8)
+    this->terraformBulldozer();
 }
 
 // An information window opens: the toolbar's panels close but an open
@@ -2731,6 +2759,70 @@ SDL_Rect UiGameScreen::panelRect(SDL_Renderer *renderer, const Entry &e,
 // window's title strip (its top 20 pixels); never on a control in it
 bool UiGameScreen::lockable(const Entry &e) const {
   return Features::dragWindows && e.panel && e.closeId && e.id != 302 && e.id != 37;
+}
+
+// addition: once a window's been dragged somewhere, one can lie over
+// another: the one opened or dragged last is in front (beginDrag has it so
+// already), under what the layouts put over all windows; the paint tab and
+// colour picker stay on their window. None dragged: as made
+std::vector<UiGameScreen::Entry *> UiGameScreen::drawOrder() {
+  std::vector<Entry *> order, moved;
+  for (Entry &e : this->entries) {
+    order.push_back(&e);
+    if (e.panel && e.open && e.moved)
+      moved.push_back(&e);
+  }
+  if (!Features::dragWindows || moved.empty())
+    return order;
+  // (the lists at the bottom right are made under the toolbar and its bar,
+  // the other windows over them: one dragged, or with a dragged one over or
+  // under it, goes with the windows over the bar)
+  auto bar = std::find_if(order.begin(), order.end(), [](const Entry *e) { return !e->panel; });
+  if (bar != order.end())
+    bar = std::stable_partition(order.begin(), bar, [&](const Entry *e) {
+      return !e->open || std::none_of(moved.begin(), moved.end(), [&](const Entry *m) {
+               return m == e || SDL_HasRectIntersection(&m->rect, &e->rect);
+             });
+    });
+  std::vector<Entry *> raised;
+  while (bar != order.end() && (*bar)->panel) {
+    raised.push_back(*bar);
+    bar = order.erase(bar);
+  }
+  if (bar != order.end())
+    order.insert(bar + 1, raised.begin(), raised.end());
+  else
+    order.insert(order.end(), raised.begin(), raised.end());
+  for (size_t from = 0; from < order.size();) {
+    size_t to = from;
+    while (to < order.size() && order[to]->panel)
+      to++;
+    std::stable_sort(order.begin() + from, order.begin() + to, [](const Entry *a, const Entry *b) {
+      auto rank = [](const Entry *e) { return e->id == 302 || e->id == 37 ? 0xffffffffu : e->openedAt; };
+      return rank(a) < rank(b);
+    });
+    from = to + 1;
+  }
+  return order;
+}
+
+// ours, for the checks: a window put somewhere as if dragged there, and the
+// open windows back to front
+void UiGameScreen::putWindow(int id, int x, int y) {
+  for (Entry &e : this->entries)
+    if (e.panel && e.id == id) {
+      e.moved = x >= 0;
+      e.moveX = x;
+      e.moveY = y;
+      e.openedAt = ++this->openCount;
+    }
+}
+std::vector<int> UiGameScreen::windowOrder() {
+  std::vector<int> ids;
+  for (const Entry *e : this->drawOrder())
+    if (e->panel && e->open)
+      ids.push_back(e->id);
+  return ids;
 }
 
 bool UiGameScreen::beginDrag(int x, int y) {
@@ -3250,7 +3342,6 @@ void UiGameScreen::drawDateTime(SDL_Renderer *renderer) {
 }
 
 void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
-  this->wrapHelp(renderer);
   // The gate button, live: enabled the moment there's an exhibit (the first
   // one finished with the panel open left it greyed until it was opened
   // again)
@@ -3263,7 +3354,8 @@ void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
         }
   this->dragUiScale(renderer);
   this->placePanels(renderer, layout_rect);
-  for (Entry &e : this->entries) {
+  for (Entry *entry : this->drawOrder()) {
+    Entry &e = *entry;
     if (!e.open)
       continue;
     if (!e.panel) {
@@ -3305,9 +3397,12 @@ void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
           WindowLock::draw(renderer, this->resource_manager, e.lockRect, e.locked, over, over && this->lockDownId == e.id);
         }
       }
+    // (its round picture with it, under a window in front)
+    if (e.id == 1400 || e.id == 17)
+      this->drawStaffPortrait(renderer, e.id);
+    else if (e.id == 9 || e.id == 6)
+      this->drawAnimalPortrait(renderer, e.id);
   }
-  this->drawStaffPortrait(renderer);
-  this->drawAnimalPortrait(renderer);
   this->drawMessage(renderer, layout_rect);
   // (the Options window goes over all this at a size of its own: main.cpp's
   // drawOptions)
@@ -3790,7 +3885,9 @@ UiAction UiGameScreen::handleInputs(std::vector<Input> &inputs) {
     return action;
   }
   // Top-most first
-  for (auto it = this->entries.rbegin(); it != this->entries.rend(); ++it) {
+  const std::vector<Entry *> order = this->drawOrder();
+  for (auto at = order.rbegin(); at != order.rend(); ++at) {
+    Entry *const it = *at;
     if (!it->open)
       continue;
     UiAction a = it->layout->handleInputs(inputs);
@@ -3864,6 +3961,9 @@ UiAction UiGameScreen::handleInputs(std::vector<Input> &inputs) {
 // ----------------------------------------------------------------------------
 bool UiGameScreen::isOverHud(int x, int y) const {
   if (this->dialog.layout || this->filter.open || this->optionsOpen())
+    return true;
+  // (a window being dragged has the mouse, though it's drawn a frame behind)
+  if (this->dragId >= 0)
     return true;
   if (this->isOverPanel(x, y))
     return true;
@@ -4734,6 +4834,9 @@ void UiGameScreen::setupStaffPanels() {
           assign->setToggledOn(false);
         this->setPanelOpen(17, false);
         this->shownStaff = -1;
+        // (and the Staff List's row let go till it's put down. measured
+        // 12-27, the Lab, both games: ours' lit row opened the panel again)
+        this->pickStaffRow(-1);
         this->staffRequest(StaffRequest::PickUp, id);
       };
     if (UiButton *b = dynamic_cast<UiButton *>(z->getElementById(3606)))
@@ -5083,6 +5186,7 @@ void UiGameScreen::refreshDrt() {
         this->staffRequest(StaffRequest::Track, -1);
       this->tracking = false;
       this->shownDrt = -1;
+      this->pickStaffRow(this->shownStaff);
     }
     return;
   }
@@ -5119,6 +5223,11 @@ void UiGameScreen::refreshStaff() {
       if (this->staff->selected == this->shownStaff)
         this->staff->selected = -1;
       this->shownStaff = -1;
+      // (the Staff List's row let go with it - a DRT base picked instead, its
+      // own: 0x5b66b1 -> 0x47158c. measured 12-27, the Lab, both games: an
+      // elephant picked, then the Staff List opened - nobody's picked, the
+      // elephant stays; ours' last zookeeper opened again in its place)
+      this->pickStaffRow(this->shownDrt);
       if (this->tracking && this->staffRequest)
         this->staffRequest(StaffRequest::Track, -1);
       this->tracking = false;
@@ -5204,8 +5313,15 @@ void UiGameScreen::refreshStaff() {
       int n = 0;
       for (const Staff::Member &m : all)
         n += passes(m, f) ? 1 : 0;
-      if (UiText *t = dynamic_cast<UiText *>(l->getElementById(counts[f])))
+      if (UiText *t = dynamic_cast<UiText *>(l->getElementById(counts[f]))) {
         t->setText(std::to_string(n));
+        // (the picked filter's count white, the others the layout's green:
+        // zoo.exe 0x469f0b, from 0x643668 and 0x643448; measured 12-27)
+        if (f == this->staffFilter)
+          t->setTextColor(SDL_Color{255, 255, 255, 255});
+        else
+          t->clearTextColor();
+      }
     }
     static const int names[9] = {4232, 4233, 4241, 4244, 4235, 4243, 4234, 4236, 4237};
     if (UiText *t = dynamic_cast<UiText *>(l->getElementById(4235)))
@@ -5566,39 +5682,47 @@ void UiGameScreen::refreshLists() {
   }
 }
 
-// The round portrait at the panel's top left: the staff member itself, in
-// its colours
-void UiGameScreen::drawStaffPortrait(SDL_Renderer *renderer) {
-  // The DRT base's panel: its helicopter in the round TrackDRT button
-  // (zoo.exe drt_Panel_show 0x48ccc1 -> 0x4ee2ba with the base's helicopter,
-  // +0x158's first, and -30005: its animation's frame centred in the
-  // button; measured: the original shows the helicopter idle on its pad with
-  // its crew, kept to the round window), as the animal panel's portrait
-  if (this->staff && this->drtPanel && this->isPanelOpen(1400))
-    if (const Staff::Member *m = this->staff->member(this->shownDrt))
-      if (UiElement *track = this->drtPanel->getElementById(1405)) {
-        Animation *a = this->staff->art(*m, m->anim.empty() ? "idle" : m->anim);
-        const SDL_Rect clip = track->getLastRect();
-        float l, t, r, b;
-        if (a && clip.w > 0 && clip.h > 0 && a->anchoredBounds(0, 0, CompassDirection::SE, l, t, r, b)) {
-          const float cx = clip.x + clip.w * 0.5f, cy = clip.y + clip.h * 0.5f;
-          const int frame = this->staff->helicopterFrame(*m, a);
-          drawRound(renderer, clip, [&](float ox, float oy) {
-            a->drawAnchored(renderer, cx - (l + r) * 0.5f + ox, cy - (t + b) * 0.5f + oy, CompassDirection::SE,
-                            nullptr, frame);
-          });
-        }
-      }
-  if (!this->staff || !this->isPanelOpen(17))
-    return;
-  const Staff::Member *m = this->staff->member(this->shownStaff);
-  if (!m)
-    return;
+// A panel's round window (its Track button): who it's about, their picture
+// playing (zoo.exe 0x4ee2ba and 0x4fab40, drawn by the button 0x41994f): the
+// type's "idle" animation (class slot 0x90) from its first frame, looping on
+// the game's clock - still while it's paused; its anchor the button's middle
+// across, and below that by half its first frame's rise (0x4ee472). Drawn
+// over the panel whole, not cut to the window (measured 12-27, the Lab, both
+// games: an elephant's trunk swings over the hand button beside it)
+void UiGameScreen::drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a) {
+  UiElement *track = nullptr;
   for (const Entry &e : this->entries)
-    if (e.panel && e.id == 17 && e.open)
-      if (Animation *a = this->staff->art(*m, "idle"))
-        a->drawAnchored(renderer, static_cast<float>(e.rect.x + 34),
-                        static_cast<float>(e.rect.y + 62), CompassDirection::SE, nullptr, 0);
+    if (e.panel && e.id == panel && e.open)
+      track = e.layout->getElementById(button);
+  if (!track || !a)
+    return;
+  RoundPicture &p = this->roundPictures[panel];
+  const Uint32 now = static_cast<Uint32>(SDL_GetTicks());
+  // (another one, or the panel just opened: from its first frame)
+  if (p.who != who || p.art != a || now - p.drawn > 1000)
+    p = {who, a, now, 0};
+  if (!this->pausedMessage)
+    p.playedMs += now - p.drawn;
+  p.drawn = now;
+  const SDL_Rect r = track->getLastRect();
+  const Uint32 each = a->frameTimeMs() ? a->frameTimeMs() : 100;
+  const int frame = static_cast<int>(p.playedMs / each) % std::max(1, a->frameCount());
+  a->drawAnchored(renderer, static_cast<float>(r.x + r.w / 2),
+                  static_cast<float>(r.y + r.h / 2 + a->firstFrameRise(CompassDirection::SE) / 2), CompassDirection::SE,
+                  nullptr, frame);
+}
+
+// The staff's: a member (TrackStaff 3515); a DRT base's helicopter (TrackDRT
+// 1405 - zoo.exe drt_Panel_show 0x48ccc1, the base's +0x158's first)
+void UiGameScreen::drawStaffPortrait(SDL_Renderer *renderer, int panel) {
+  if (!this->staff)
+    return;
+  if (panel == 1400)
+    if (const Staff::Member *m = this->staff->member(this->shownDrt))
+      this->drawRoundPicture(renderer, 1400, 1405, m->id, this->staff->art(*m, "idle", true));
+  if (panel == 17)
+    if (const Staff::Member *m = this->staff->member(this->shownStaff))
+      this->drawRoundPicture(renderer, 17, 3515, m->id, this->staff->art(*m, "idle", true));
 }
 
 // ----------------------------------------------------------------------------
@@ -5680,48 +5804,16 @@ void UiGameScreen::showHelpTopic(int row) {
       list->setSelectedIndex(row);
   if (UiText *title = dynamic_cast<UiText *>(z->getElementById(28002)))
     title->setText(t.title);
-  if (UiText *body = dynamic_cast<UiText *>(z->getElementById(28005)))
-    this->helpRaw = text; // (UTF-8 already: langText)
-  // (wrapped to the box when it's next drawn, wrapHelp)
-  this->helpWrapPending = true;
-}
-
-// ours: a text box with lines of its own scrolls them without wrapping, so the
-// topic's paragraphs are broken at word breaks to the box's width (292, less
-// its scroll bar), each line measured in the box's own font (help.lyt MainText
-// font 25003, size 25004)
-void UiGameScreen::wrapHelp(SDL_Renderer *renderer) {
-  if (!this->helpWrapPending || !this->helpPanel)
-    return;
-  UiText *body = dynamic_cast<UiText *>(this->helpPanel->getElementById(28005));
-  if (!body)
-    return;
-  this->helpWrapPending = false;
-  const int room = 272;
-  auto width = [&](const std::string &s) {
-    int w = 0, h = 0;
-    if (SDL_Texture *t = this->resource_manager->getStringTexture(renderer, 25003, s, SDL_Color{255, 255, 255, 255}, 25004))
-      this->resource_manager->getTextSize(t, &w, &h);
-    return w;
-  };
-  std::string out;
-  std::istringstream paragraphs(this->helpRaw);
-  std::string paragraph;
-  while (std::getline(paragraphs, paragraph)) {
-    std::istringstream words(paragraph);
-    std::string word, line;
-    while (words >> word) {
-      const std::string candidate = line.empty() ? word : line + " " + word;
-      if (!line.empty() && width(candidate) > room) {
-        out += line + "\n";
-        line = word;
-      } else {
-        line = candidate;
-      }
-    }
-    out += line + "\n";
+  this->helpRaw = text; // (UTF-8 already: langText)
+  // (its MainText scrolls by the layout's own bar, scrollbar=28006, the lines
+  // the box's whole width. measured 12-27, the Lab, both games)
+  if (UiText *body = dynamic_cast<UiText *>(z->getElementById(28005))) {
+    if (!body->scrollLinked())
+      if (UiScrollBar *bar = dynamic_cast<UiScrollBar *>(z->getElementById(28006)))
+        body->linkScrollBar(bar);
+    body->setText(text);
+    body->setScrollPosition(0);
   }
-  body->setText(out);
 }
 
 // A topic picked in the list shows (the list's click handler)
@@ -5827,7 +5919,12 @@ void UiGameScreen::showBuilding(int id) {
   if (!o)
     return;
   if(this->shows)this->shows->refresh();
-  bool commerce = o->price >= 0;
+  // Which window (zoo.exe 0x48816f: its type's cCommerce, +0x23d - not
+  // whether it has a price: the bounce house, the slide and the swing have
+  // one, and a restroom out of an original zoo gets one). measured
+  // 2026-12-27, the Lab's Play original: a restroom's shows its visitors,
+  // ours showed Items Sold
+  bool commerce = this->guests ? this->guests->commerceOf(PlacedObjects::fileOf(*o)) : o->price >= 0;
   UiLayout *z = nullptr;
   for (Entry &e : this->entries)
     if (e.panel && e.id == (commerce ? 21 : 20))
@@ -6502,132 +6599,14 @@ void UiGameScreen::showAdvice(int id) {
   }
 }
 
-// The round portrait at the panel's top left: the animal itself
-void UiGameScreen::drawAnimalPortrait(SDL_Renderer *renderer) {
-
-  // (a guest's, the same way)
-  if (this->guests && this->isPanelOpen(9))
+// The guest's (3415) and the animal's (Trackanim 3114), the same way
+void UiGameScreen::drawAnimalPortrait(SDL_Renderer *renderer, int panel) {
+  if (this->guests && panel == 9)
     if (const Guests::Guest *g = this->guests->guest(this->shownGuest))
-      for (const Entry &e : this->entries)
-        if (e.panel && e.id == 9 && e.open)
-          if (Animation *a = this->guests->art(*g, "stand"))
-            a->drawAnchored(renderer, static_cast<float>(e.rect.x + 34), static_cast<float>(e.rect.y + 62),
-                            CompassDirection::SE, nullptr, 0);
-  if (!this->animals || !this->isPanelOpen(6))
-    return;
-  const Animals::Member *m = this->animals->member(this->shownAnimal);
-  if (!m)
-    return;
-  // What it's doing now (zoo.exe 0x4ee2ba: the unit's animation, slot 0x90),
-  // its frame's box centred in the round window (0x4fab40 with -30005: the
-  // middle; a land animal standing comes out with its feet at +34, +62 as
-  // measured) - a porpoise's swim too, not a land animal's stand
-  for (const Entry &e : this->entries)
-    if (e.panel && e.id == 6 && e.open) {
-      Animation *a = m->boxed ? this->animals->crate(*m) : this->animals->art(*m, m->anim.empty() ? "stand" : m->anim);
-      if (!a && !m->boxed)
-        a = this->animals->art(*m, "stand");
-      if (!a)
-        continue;
-      const float cx = static_cast<float>(e.rect.x + 34), cy = static_cast<float>(e.rect.y + 37);
-      // (a tank animal at the surface: its art is the part above the water,
-      // its "under" layer the rest - both, the whole animal)
-      Animation *under = m->boxed ? nullptr : this->animals->underArt(*m, a);
-      float l, t, r, b;
-      if (!a->anchoredBounds(0, 0, CompassDirection::SE, l, t, r, b))
-        continue;
-      // (inside its round window, the Trackanim button's art, as the
-      // original draws it into the button: kept to the round window - a big
-      // animal, a whale shark, filled the button's square past its rim)
-      SDL_Rect clip{};
-      if (UiElement *track = e.layout->getElementById(3114))
-        clip = track->getLastRect();
-      float ul, ut, ur, ub;
-      const bool hasUnder = under && under->anchoredBounds(0, 0, CompassDirection::SE, ul, ut, ur, ub);
-      if (hasUnder)
-        l = std::min(l, ul), t = std::min(t, ut), r = std::max(r, ur), b = std::max(b, ub);
-      auto drawIt = [&](float ox, float oy) {
-        float x = cx - (l + r) * 0.5f + ox, y = cy - (t + b) * 0.5f + oy;
-        if (hasUnder)
-          under->drawAnchored(renderer, x, y, CompassDirection::SE, nullptr, 0);
-        a->drawAnchored(renderer, x, y, CompassDirection::SE, nullptr, 0);
-      };
-      if (clip.w > 0 && clip.h > 0)
-        drawRound(renderer, clip, drawIt);
-      else
-        drawIt(0, 0);
-    }
-}
-
-// What draw(ox, oy) draws - offset by ox, oy - kept to the circle in box (a
-// round window): drawn into a clear layer the box's size, everything
-// outside the circle wiped, the layer put in place
-void UiGameScreen::drawRound(SDL_Renderer *renderer, const SDL_Rect &box,
-                             const std::function<void(float, float)> &draw) {
-  static SDL_Texture *layer = nullptr, *mask = nullptr;
-  static int lw = 0, lh = 0;
-  if (!layer || lw != box.w || lh != box.h) {
-    if (layer)
-      SDL_DestroyTexture(layer);
-    if (mask)
-      SDL_DestroyTexture(mask);
-    lw = box.w;
-    lh = box.h;
-    layer = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, lw, lh);
-    mask = nullptr;
-    // (the circle: white, opaque inside, clear outside, a pixel's soft edge)
-    if (SDL_Surface *s = SDL_CreateSurface(lw, lh, SDL_PIXELFORMAT_ARGB8888)) {
-      const float rx = lw * 0.5f - 2.0f, ry = lh * 0.5f - 2.0f, mx = lw * 0.5f, my = lh * 0.5f;
-      for (int y = 0; y < lh; y++)
-        for (int x = 0; x < lw; x++) {
-          float dx = (x + 0.5f - mx) / rx, dy = (y + 0.5f - my) / ry;
-          float edge = (1.0f - std::sqrt(dx * dx + dy * dy)) * std::min(rx, ry);
-          Uint8 av = static_cast<Uint8>(std::clamp(edge + 0.5f, 0.0f, 1.0f) * 255.0f);
-          static_cast<Uint32 *>(s->pixels)[y * (s->pitch / 4) + x] = (static_cast<Uint32>(av) << 24) | 0xFFFFFF;
-        }
-      mask = SDL_CreateTextureFromSurface(renderer, s);
-      SDL_DestroySurface(s);
-    }
-    if (layer)
-      // (drawn over clear black, its colours already carry their alpha)
-      SDL_SetTextureBlendMode(layer, SDL_ComposeCustomBlendMode(
-                                         SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
-                                         SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
-    if (mask)
-      // (what's under it kept as much as the circle's opaque there)
-      SDL_SetTextureBlendMode(mask, SDL_ComposeCustomBlendMode(
-                                        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
-                                        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
-  }
-  if (!layer || !mask) {
-    draw(0, 0);
-    return;
-  }
-  // (what's set now, to put back after)
-  SDL_Texture *was = SDL_GetRenderTarget(renderer);
-  float sx = 1.0f, sy = 1.0f;
-  SDL_GetRenderScale(renderer, &sx, &sy);
-  SDL_Rect view, clip;
-  SDL_GetRenderViewport(renderer, &view);
-  const bool clipped = SDL_RenderClipEnabled(renderer);
-  SDL_GetRenderClipRect(renderer, &clip);
-  SDL_BlendMode mode;
-  SDL_GetRenderDrawBlendMode(renderer, &mode);
-  SDL_SetRenderTarget(renderer, layer);
-  SDL_SetRenderScale(renderer, 1.0f, 1.0f);
-  SDL_SetRenderViewport(renderer, nullptr);
-  SDL_SetRenderClipRect(renderer, nullptr);
-  SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-  SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-  SDL_RenderClear(renderer);
-  SDL_SetRenderDrawBlendMode(renderer, mode);
-  draw(static_cast<float>(-box.x), static_cast<float>(-box.y));
-  ZT_RenderCopy(renderer, mask, nullptr, nullptr);
-  SDL_SetRenderTarget(renderer, was);
-  SDL_SetRenderScale(renderer, sx, sy);
-  SDL_SetRenderViewport(renderer, &view);
-  SDL_SetRenderClipRect(renderer, clipped ? &clip : nullptr);
-  ZT_RenderCopy(renderer, layer, nullptr, &box);
+      this->drawRoundPicture(renderer, 9, 3415, g->id, this->guests->art(*g, "idle"));
+  if (this->animals && panel == 6)
+    if (const Animals::Member *m = this->animals->member(this->shownAnimal))
+      this->drawRoundPicture(renderer, 6, 3114, m->id, this->animals->picture(*m));
 }
 
 // (a show tank's platform as any tank's: the list open on it, and its pick
@@ -6637,6 +6616,10 @@ void UiGameScreen::drawRound(SDL_Renderer *renderer, const SDL_Rect &box,
 // List with its Tank Adjustment on the right; ours opened the script alone)
 void UiGameScreen::showExhibit(int id) {
   this->showPanel(30, "");
+  // (opened for this exhibit: its page waits for the pick below. measured
+  // 11-28, the Lab's Play original, Marine Mania tutorial 3: the list shut,
+  // then a tank's platform clicked, Tank Adjustment again)
+  this->exhibitPagesDue = false;
   this->refreshExhibits();
   UiListBox *list = this->exhibitPanel
                         ? dynamic_cast<UiListBox *>(this->exhibitPanel->getElementById(4305))
@@ -6788,6 +6771,11 @@ void UiGameScreen::refreshExhibits() {
       // window open over the view and the list still open; ours none
       if (ex->show && (!this->isPanelOpen(41) || this->shownShow != ex->id))
         this->showShow(ex->id, true);
+      // (and shuts when one that isn't a show tank is picked after it:
+      // measured 2026-12-27, the Lab's Play original - Show Tank 1, then
+      // Tank 2 picked in the list. Ours left it open over the view)
+      else if (!ex->show && this->isPanelOpen(41))
+        this->setPanelOpen(41, false);
     }
   }
   // The page (zoo.exe 0x58b5ce, picked or the list opened): the page shown
@@ -6805,18 +6793,16 @@ void UiGameScreen::refreshExhibits() {
     this->exhibitPagesDue = false;
     UiButton *tankTab = dynamic_cast<UiButton *>(element(4365));
     UiButton *statusTab = dynamic_cast<UiButton *>(element(4310));
-    // (nothing picked yet - the list just opened - leaves the page as it
-    // is: only a land exhibit picked turns Modify Tank to Status. measured
-    // 11-28, the Lab's Play original, Marine Mania tutorial 3: the list shut,
-    // then a tank's platform clicked, Tank Adjustment again; ours had left it
-    // for Status on the list's first relisting, before the tank was picked)
-    if (tankTab && ex)
-      tankTab->setDisabled(!ex->tank);
+    // (the list opened with nothing picked too: mulhab_Panel_show 0x46836c
+    // -> 0x58b5ce(0) -> 0x58b5f2(0). Measured 12-27, the Lab, both games:
+    // the hammer grey, Status lit; ours left the hammer lit)
+    if (tankTab)
+      tankTab->setDisabled(!ex || !ex->tank);
     if (ex && ex->tank) {
       if (!this->tankPageShown && tankTab)
         tankTab->choose();
       this->tankPageShown = true;
-    } else if (ex && tankTab && tankTab->isToggledOn() && statusTab) {
+    } else if (tankTab && tankTab->isToggledOn() && statusTab) {
       statusTab->choose();
     }
     if (ex && statusTab) {

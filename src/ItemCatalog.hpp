@@ -31,7 +31,7 @@ class ResourceManager;
 // - Order: the registry's, stable-sorted (measured against every tab of
 //   the original's buy panels) by habitat, continent, family, genus, then
 //   price - which for buildings and scenery is just price; except staff,
-//   by how often they work (others, like the DRT base, last), and fences:
+//   keepers, tour guides, then maintenance (the DRT base last), and fences:
 //   habitat fences first, tallest then cheapest, then the zoo fences.
 // ============================================================================
 struct CatalogItem {
@@ -55,7 +55,6 @@ struct CatalogItem {
   int eraId = 0;      // cEra (a dinosaur-era name: 'Jurassic')
   int family = 0;     // cFamily
   int genus = 0;      // cGenus
-  int workCheck = -1; // cWorkCheck (staff; -1 = none)
   int height = 0;     // cHeight (fences)
   bool showFence = false; // cIsShowFence
   // ([HabitatFence] / [TankFence] sections: fence type +0x192 / +0x192 and

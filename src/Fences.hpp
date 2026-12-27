@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 
 #include "CompassDirection.hpp"
+#include "SelectArrow.hpp"
 
 class Animation;
 class ResourceManager;
@@ -578,10 +579,16 @@ public:
   // (Ok; Outside: not land in the zoo, or no completed tank beside it
   // without a filter; InTheWay: a fence, a building, an exhibit or another
   // filter there), and which tank it would clean
-  Fit filterFit(int x, int y, const WorldMap &map, int *tank = nullptr) const;
+  // (facing: the way it's held - 0 north, 2 east, 4 south, 6 west - and out,
+  // the way it would stand: filterSide)
+  Fit filterFit(int x, int y, const WorldMap &map, int *tank = nullptr, int *facing = nullptr) const;
+  // The way the filter being placed is held (kept from tank to tank)
+  int filterFacing = 2;
+  // The filters of a save, each turned to the tank wall it stands at
+  void faceFilters();
   bool placeFilter(int x, int y, const WorldMap &map);
   // The filter drawn nearest a logical screen point (-1: none near)
-  int filterAt(float sx, float sy, const WorldRenderer &view, const WorldMap &map) const;
+  int filterAt(float sx, float sy, const WorldRenderer &view, const WorldMap &map, float *depthOut = nullptr) const;
   void removeFilter(int index);
   // What a filter sells for (zoo.exe ZTTankFilter::sellValue 0x50c961,
   // class slot 0x120): broken, nothing; at cDecayedHealth or under, half of
@@ -609,12 +616,17 @@ public:
   // The piece drawn nearest a logical screen point (the bulldozer picks by
   // what is drawn: a tank wall stands well above its sunken floor); false
   // when none is within reach
+  // (wholeFace: a tank's wall anywhere on its face, its glass too)
   bool pieceAt(float sx, float sy, const WorldRenderer &view, const WorldMap &map,
-               Edge &found) const;
+               Edge &found, bool wholeFace = false) const;
   // After pieceAt found a tank wall: how far under its top (its rail) the
   // point was, logical pixels (zoo.exe 0x4fb5ab: within 20 of the top the
   // wall can be dragged - the up/down cursor and its hint)
   mutable float pieceBelowTop = 0;
+  // Whether the point was on the piece's own picture (not only near it), and
+  // how near the piece is
+  mutable bool piecePixel = false;
+  mutable float pieceDepth = -1e30f;
 
   // Drawing: each piece (and the preview) as a drawable for PlacedObjects
   struct Drawable {
@@ -647,6 +659,10 @@ public:
     // outline like the rest of its surface art
     bool airborne = false;
     float wx = 0, wy = 0;
+    // Something standing on the open ground, and where: cut along the top of
+    // any higher ground in front of it (PlacedObjects::draw)
+    bool onGround = false;
+    float gx = 0, gy = 0, gz = 0;
     // A tank wall's piece: drawn with the pieces next to it in one picture,
     // enlarged together (drawLayered: piece by piece, a line at each)
     bool seamless = false;
@@ -664,12 +680,16 @@ public:
   void drawWater(SDL_Renderer *renderer, const WorldRenderer &view,
                  const WorldMap &map) const;
   // A tank's diver platform under window-logical pixels: its tank, or -1
-  int platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map) const;
+  // (at: the wall piece it hangs on; depthOut: how near it's drawn)
+  int platformAt(float px, float py, const WorldRenderer &view, const WorldMap &map, Edge *at = nullptr,
+                 float *depthOut = nullptr) const;
   // The platform the cursor's over (drawn yellow), the tank whose panel is
   // open (its arrow over the platform)
   int hoverPlatform = -1;
   // The bulldozer over a filter: drawn red
   int highlightFilter = -1;
+  // The pointer over a filter with no tool: drawn yellow
+  int hoverFilter = -1;
   // Game time (ms) for the water's ripples along the walls
   float rippleClock = 0;
   // How long a point of a fence's wear takes (zoo.exe loadDecaySettings
@@ -706,14 +726,23 @@ public:
   int selectedGate = -1;
   // The filter whose panel is open: an arrow over it; -1 none
   int arrowFilter = -1;
-  Animation *selectArrow = nullptr;
+  SelectArrow selectArrow;
 
   // The placement preview: edges and whether they can be built
   std::vector<std::pair<Edge, bool>> preview;
   int previewType = -1;
   bool deleting = false; // the preview is the bulldozer's piece (red)
+  // What the bulldozer would take, red (a tank's back walls are drawn with
+  // the tank's inside), and which part of a tank's wall with its platform:
+  // each is pointed at by itself
+  std::vector<Edge> redEdges;
+  enum class RedPart { Both, Wall, Platform };
+  RedPart redPart = RedPart::Both;
 
 private:
+  // Which side of the tile a filter there stands with its hose at a tank's
+  // wall (0, 2, 4, 6; -1 none), and the tank
+  int filterSide(int x, int y, const FilterType &k, int held, int mine, int *tank) const;
   std::vector<FenceType> typeList;
   std::map<Edge, Piece> edges;
   // Edges where the map stands a zoo wall and another fence back to back,

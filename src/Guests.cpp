@@ -273,8 +273,7 @@ void Guests::load(ResourceManager *rm) {
   }
   delete ai;
   delete cfg;
-  if (rm->hasResource("ui/select/selsmall/selsmall.ani"))
-    this->selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+  this->selectArrow.load(rm);
   SDL_Log("[Guests] %zu guest types", this->typeList.size());
 }
 
@@ -881,6 +880,10 @@ const Guests::BuildingInfo &Guests::infoOf(const std::string &file) const {
       }
     }
   }
+  // (zoo.exe loadConfig 0x4c1147 -> 0x409cf3: a section's lines come out of
+  // a sorted tree, so in the alphabet's order, not the file's. measured
+  // 2026-12-27, the Lab's Play original: a gift shop's Items Sold)
+  std::stable_sort(b.sells.begin(), b.sells.end());
   if (!b.item.empty()) {
     const BuildingInfo &it = itemOf(b.item);
     b.itemAdult = it.itemAdult, b.itemChild = it.itemChild, b.itemHunger = it.itemHunger;
@@ -5740,9 +5743,11 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
     // Held: its likeness at the cursor, green where it can be put down, red
     // where not (measured: the original's, Play original 2026-11-17)
     if (g.id == this->carried) {
-      Fences::Drawable h{depth, sx, sy, a, facing(view, g),
-                         this->carriedFit ? SDL_Color{0, 255, 0, 255} : SDL_Color{255, 60, 60, 255}, true};
-      h.frame = 0;
+      // (standing, whatever it was at: infoPickUp 0x46ab75 at 0x46ae40)
+      Animation *stand = this->art(g, "stand");
+      Fences::Drawable h{depth, sx, sy, stand ? stand : a, facing(view, g),
+                         this->carriedFit ? Animation::kFits : Animation::kRefused, true};
+      h.frame = h.art->frameAfter(this->heldMs);
       out.push_back(h);
       continue;
     }
@@ -5750,7 +5755,7 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
     if (!g.baseAnim.empty())
       if (Animation *base = this->art(g, g.baseAnim)) {
         const float bms = base->frameTimeMs() ? static_cast<float>(base->frameTimeMs()) : 100.0f;
-        Fences::Drawable b{depth - 0.00001f, sx, sy, base, facing(view, g), SDL_Color{255, 255, 110, 255}, false};
+        Fences::Drawable b{depth - 0.00001f, sx, sy, base, facing(view, g), Animation::kPointedAt, false};
         b.frame = static_cast<int>(g.animTime * 1000.0f / bms);
         out.push_back(b);
       }
@@ -5762,14 +5767,18 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
     // guest (isKindOf / isA 0x638700) -> 0x42201e: the line's done flag from
     // +0xf9, one more play of its current animation, unitPlayCurrentAnim
     // 0x421eb7). Its moves are its task's (Task1::tick 0x436244), not the set's
-    Fences::Drawable d{depth, sx, sy, a, facing(view, g), SDL_Color{255, 255, 110, 255}, g.id == this->hovered};
+    Fences::Drawable d{depth, sx, sy, a, facing(view, g), Animation::kPointedAt, g.id == this->hovered};
     d.frame = static_cast<int>(g.animTime * 1000.0f / ms);
+    d.onGround = g.showSeat < 0;
+    d.gx = g.x, d.gy = g.y, d.gz = groundAt(g.x, g.y);
     if (g.reverse && a->frameCount() > 0) // (fPlayReverse: last frame first)
       d.frame = a->frameCount() - 1 - d.frame % a->frameCount();
     out.push_back(d);
-    if (g.id == this->selected && this->selectArrow)
-      out.push_back({depth + 0.0001f, sx, sy - 36.0f, this->selectArrow, CompassDirection::N,
-                     SDL_Color{255, 255, 255, 255}, false});
+    if (g.id == this->selected && this->selectArrow) { // (guests.ai: cFootprintX/Y 1)
+      float ax = sx, ay = sy;
+      Animation *arrow = this->selectArrow.over(a, d.side, d.frame, {1, 1}, ax, ay);
+      out.push_back({depth + 0.0001f, ax, ay, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
+    }
   }
 }
 

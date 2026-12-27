@@ -499,6 +499,9 @@ private:
     SDL_Rect lockRect = {0, 0, 0, 0};
   };
   bool lockable(const Entry &e) const;
+  // The entries back to front: as made, but (dragwindows) the windows by
+  // when each was opened or last dragged
+  std::vector<Entry *> drawOrder();
   // A window being dragged (its id; -1: none), where the mouse took it, and
   // whether it has moved yet (a click on the title doesn't move it)
   int dragId = -1, dragGrabX = 0, dragGrabY = 0, dragFromX = 0, dragFromY = 0;
@@ -593,11 +596,19 @@ private:
     std::vector<Terrain> terrains;
     int selected = 0;
     bool shown = false;
+    bool dozerGreyed = false; // the bulldozer's button, greyed by the page
     std::map<int, bool> covered; // the panel's own elements' hidden state
   } terraform;
   void setupTerraform();
   void refreshTerraform();
+  void terraformBulldozer();
 public:
+  // The terrain brush's size, 1 to 5 tiles; 0 without the page. A zoo keeps
+  // it with its view (see setTerraformSize)
+  void putWindow(int id, int x, int y);
+  std::vector<int> windowOrder();
+  int terraformSize() const { return this->terraform.brushes.empty() ? 0 : this->terraform.brushIndex + 1; }
+  void setTerraformSize(int size);
   // The terraform page as the player has set it: up or not, Terrain Types
   // or Height, the terrain picked (its type), the brush (1-5 tiles) and
   // the height tool (0 hills, 1 cliffs, 2 level hills, 3 level cliffs)
@@ -706,7 +717,7 @@ private:
   // The tile an exhibit's gate is on, its middle (false: no gate)
   bool exhibitGateTile(int id, float &x, float &y) const;
   void setupStaffPanels();
-  void drawStaffPortrait(SDL_Renderer *renderer);
+  void drawStaffPortrait(SDL_Renderer *renderer, int panel);
   std::string animalPick;
   bool animalPickFemale = false;
   Animals *animals = nullptr;
@@ -738,8 +749,6 @@ private:
   UiLayout *helpPanel = nullptr;
   int helpShown = -1, helpLast = 0;
   std::string helpRaw;
-  bool helpWrapPending = false;
-  void wrapHelp(SDL_Renderer *renderer);
   void setupHelp();
   void refreshHelp();
   void showHelpTopic(int row);
@@ -754,10 +763,15 @@ private:
   int extrasShownPage = 0; // ours: the Extras tab's page shown (more switches than fit)
   Uint32 tooltipDurationMs = 3000; // [UI] tooltipDuration (zoo.exe 0x539a66: 3000)
   int tooltipDelayMs = 1;          // [UI] tooltipDelay (drawTooltip)
-  void drawAnimalPortrait(SDL_Renderer *renderer);
-  // draw(ox, oy)'s picture kept to the circle in box (the portrait's round
-  // window)
-  static void drawRound(SDL_Renderer *renderer, const SDL_Rect &box, const std::function<void(float, float)> &draw);
+  void drawAnimalPortrait(SDL_Renderer *renderer, int panel);
+  // A panel's round window: who's shown, playing (drawRoundPicture)
+  struct RoundPicture {
+    int who = -1;
+    Animation *art = nullptr;
+    Uint32 drawn = 0, playedMs = 0;
+  };
+  std::map<int, RoundPicture> roundPictures;
+  void drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a);
   int shownFilter = -1;
   void setupFilterPanel();
   void refreshFilterPanel();

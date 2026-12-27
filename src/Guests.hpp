@@ -12,6 +12,7 @@
 #include "Animation.hpp"
 #include "Fences.hpp"
 #include "PlacedObjects.hpp"
+#include "SelectArrow.hpp"
 
 class Animals;
 class PlacedObjects;
@@ -550,6 +551,7 @@ public:
   // the message a click there gives (0 none)
   int carried = -1;
   bool carriedFit = false;
+  int heldMs = 0; // its likeness's animation (World::tickHeld)
   int carriedMessage = 0;
   float carriedFromX = 0, carriedFromY = 0; // where it was picked up
   void pickUp(int id);
@@ -835,7 +837,7 @@ public:
   long souvenirLooks[2][3] = {};
   long doneChecked = 0, doneWalkedOn = 0; // just done: its needs looked at / walked on without (0x43b2dc)
 private:
-  Animation *selectArrow = nullptr;
+  SelectArrow selectArrow;
   std::mt19937 rng{1977};
   // guests.ai [Characteristics/Integers] (zoo.exe ZTGuestType::loadClassConfig
   // 0x52196e): cSearchRadius, and cRandomStatNth with the ranges a new

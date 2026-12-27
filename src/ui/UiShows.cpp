@@ -135,6 +135,12 @@ void UiGameScreen::refreshShow() {
   auto text=[z](int id,const std::string &v){if(auto *t=dynamic_cast<UiText*>(z->getElementById(id)))if(!t->isBeingEdited())t->setText(v);};
   auto button=[z](int id){return dynamic_cast<UiButton*>(z->getElementById(id));};
   auto choices=shows->species(shownShow);
+  // (with no animal to offer, no linked home tank with a show animal in it,
+  // the window has no species and so no tricks, whatever the show was set
+  // to: zoo.exe 0x468968 empties it and 0x473978 finds no row to take.
+  // measured 2026-12-27, the Lab's Play original: $0.00, both lists empty)
+  const std::string species=choices.empty()?std::string():s->species;
+  const std::vector<std::string> script=choices.empty()?std::vector<std::string>():s->script;
   auto speciesName=[this](const std::string &file) {
     if(animals)for(const auto &t:animals->types())if(t.file==file)return t.displayName.empty()?resource_manager->getString(t.nameId):t.displayName;
     return file;
@@ -144,11 +150,11 @@ void UiGameScreen::refreshShow() {
   // (zoo.exe ui_show1_474826: the sum as a number, over 0 with a "+" in
   // front, 0x64e80c - measured 11-22, the Lab's Play original: "+18", ours
   // "18")
-  {const int benefit=shows->benefit(shownShow);text(11120,(benefit>0?"+":"")+std::to_string(benefit));}
+  {const int benefit=script.empty()?0:shows->benefit(shownShow);text(11120,(benefit>0?"+":"")+std::to_string(benefit));}
   // (the species picked on its button, 11123; with none, nothing on it -
   // show.lyt gives it no text, and only a pick sets one: zoo.exe
   // showspec_list_click 0x6158a0, its name by the type's name id, +0x1c)
-  if(auto *b=button(11123))b->setLabel(s->species.empty()?std::string():speciesName(s->species));
+  if(auto *b=button(11123))b->setLabel(species.empty()?std::string():speciesName(species));
   // (the frequency's row picked and its words on the button, 11108:
   // zoo.exe ui_show1_468968, showtime_list_click 0x6156da - text 0x642c50[row])
   int frequencyIndex=frequencyRow(s->frequency);
@@ -184,15 +190,15 @@ void UiGameScreen::refreshShow() {
   // counted: none, 0x2b64 off, else on). Measured 11-22, the Lab's Play
   // original: a show tank with no linked home tank, $0.00, Frequent greyed
   // and Select Species still lit (its list empty); ours $5.50, Frequent on
-  if(s->species.empty()) {
+  if(species.empty()) {
     text(11104,showMoney(0));
     for(int id:{11105,11106})if(auto *b=button(id))b->setDisabled(true);
   }
-  if(auto *b=button(11108))b->setDisabled(s->script.empty());
-  std::string signature=s->species+"|";
+  if(auto *b=button(11108))b->setDisabled(script.empty());
+  std::string signature=species+"|";
   for(const auto &file:choices)signature+=file+";";
-  for(const auto &key:s->script)signature+=key+",";
-  for(const auto &t:shows->tricks(s->species))signature+=t.key+shows->unavailable(shownShow,s->species,t);
+  for(const auto &key:script)signature+=key+",";
+  for(const auto &t:shows->tricks(species))signature+=t.key+shows->unavailable(shownShow,species,t);
   if(signature!=showListSignature) {
     showListSignature=signature;
     if(auto *l=dynamic_cast<UiListBox*>(z->getElementById(11196))) {
@@ -200,8 +206,8 @@ void UiGameScreen::refreshShow() {
     }
     if(auto *l=dynamic_cast<UiListBox*>(z->getElementById(11111))) {
       std::string selected=l->getSelectedData();l->clear();int row=0;
-      for(const auto &t:shows->tricks(s->species))if(t.visible) {
-        std::string why=shows->unavailable(shownShow,s->species,t);
+      for(const auto &t:shows->tricks(species))if(t.visible) {
+        std::string why=shows->unavailable(shownShow,species,t);
         // (the original greys a trick it can't do and adds no words -
         // measured 11-25, the Lab's Play original, Marine Mania tutorial 2:
         // "Play with Ball" greyed alone; the "(unavailable)" is ours, with
@@ -213,12 +219,12 @@ void UiGameScreen::refreshShow() {
     }
     if(auto *l=dynamic_cast<UiListBox*>(z->getElementById(11115))) {
       int selected=l->getSelectedIndex();l->clear();
-      for(const auto &key:s->script)for(const auto &t:shows->tricks(s->species))if(t.key==key)l->addItem(t.name,key,t.icon);
-      l->setSelectedIndex(std::min(selected,static_cast<int>(s->script.size())-1));
+      for(const auto &key:script)for(const auto &t:shows->tricks(species))if(t.key==key)l->addItem(t.name,key,t.icon);
+      l->setSelectedIndex(std::min(selected,static_cast<int>(script.size())-1));
     }
   }
   if(auto *l=dynamic_cast<UiListBox*>(z->getElementById(11111)))if(auto *b=button(11113)) {
-    bool available=false;for(const auto &t:shows->tricks(s->species))if(t.key==l->getSelectedData())available=shows->unavailable(shownShow,s->species,t).empty();
+    bool available=false;for(const auto &t:shows->tricks(species))if(t.key==l->getSelectedData())available=shows->unavailable(shownShow,species,t).empty();
     // (zoo.exe show1_AvailableTrickList_click 0x4743cf: on for an available
     // trick picked while no show runs - not off at the script's length)
     b->setDisabled(active || !available);
@@ -228,10 +234,10 @@ void UiGameScreen::refreshShow() {
   // last; else all off)
   if(auto *l=dynamic_cast<UiListBox*>(z->getElementById(11115))) {
     int selected=l->getSelectedIndex();
-    for(auto [id,disabled]:{std::pair<int,bool>{11114,selected<0},{11117,selected<=0},{11118,selected<0 || selected+1>=static_cast<int>(s->script.size())}})
+    for(auto [id,disabled]:{std::pair<int,bool>{11114,selected<0},{11117,selected<=0},{11118,selected<0 || selected+1>=static_cast<int>(script.size())}})
       if(auto *b=button(id))b->setDisabled(active || disabled);
   }
-  int score=shows->benefit(shownShow);
+  int score=script.empty()?0:shows->benefit(shownShow);
   if(auto *image=dynamic_cast<UiImage*>(z->getElementById(11121)))image->setImage(score>0?"ui/show/pos/pos":score<0?"ui/show/neg/neg":"ui/show/mid/mid");
   // zoo.exe 0x473b61 (Show Finances, show2.lyt): this month, last month,
   // the average a month (0x474e76, 0x474e4a, 0x474ea0: the total over the

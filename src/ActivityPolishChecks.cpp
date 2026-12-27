@@ -513,6 +513,8 @@ std::string runActivityPolishChecks(World &world, ResourceManager *rm, bool demo
         custom.clip=true;custom.clipX0=-1000;custom.clipX1=-20;extra.push_back(custom);
         std::vector<Uint8> reference;
         for(bool cull:{false,true}) {
+          // (each pass from fresh textures, as above: #179)
+          Animation::releaseAllTextures();
           worldSpriteCulling(cull);SDL_SetRenderScale(probe,1,1);SDL_SetRenderClipRect(probe,nullptr);
           SDL_SetRenderDrawColor(probe,0,0,0,0);SDL_RenderClear(probe);
           SDL_Rect parent{7,9,499,497};SDL_SetRenderClipRect(probe,&parent);SDL_SetRenderScale(probe,scale,scale);
@@ -524,13 +526,93 @@ std::string runActivityPolishChecks(World &world, ResourceManager *rm, bool demo
           const auto *bytes=static_cast<const Uint8*>(canvas->pixels);
           if(!cull) {reference.assign(bytes,bytes+canvas->pitch*canvas->h);
             cullSawPixels |= std::any_of(reference.begin(),reference.end(),[](Uint8 p){return p!=0;});}
-          else cullPixels &= std::equal(reference.begin(),reference.end(),bytes);
+          else if(!std::equal(reference.begin(),reference.end(),bytes)) {
+            cullPixels=false;
+            size_t at=0,n=0;for(size_t b=0;b<reference.size();b+=4)if(std::memcmp(&reference[b],bytes+b,4)!=0){if(!n)at=b/4;++n;}
+            report<<"CULL scale "<<scale<<" turn "<<rotation<<" at "<<edge.x<<","<<edge.y<<": "<<n<<" px differ, first "
+                  <<at%(canvas->pitch/4)<<","<<at/(canvas->pitch/4)<<"\n";
+          }
         }
         ++cullCases;
       }
       world.getRenderer().rotateView(1);
     }
     worldSpriteCulling(true);world.getCamera()=cameraWas;
+  }
+  // Something in a pit a step deep: hidden from the top edge of the ground in
+  // front of it down, and the ground behind it hides nothing (12-27)
+  bool pitSeen=false,pitRight=probe!=nullptr;
+  if(probe) {
+    const Camera cameraWas=world.getCamera();
+    PlacedObjects scene;ZooReader empty;scene.load(empty,rm);
+    pitRight&=scene.add("scenery/other/jmpfount.ai",10.5f,11.0f,4); // (a tile by two)
+    std::vector<std::array<int,4>> was;
+    for(int y=6;y<=14;++y)for(int x=6;x<=14;++x) {
+      std::array<int,4> h{};if(MapTile *t=map.getTileMutable(x,y))std::copy(t->cornerHeight,t->cornerHeight+4,h.begin());
+      was.push_back(h);
+    }
+    const int base=map.getTile(10,10)->cornerHeight[0];
+    auto &camera=world.getCamera();camera.screenCenterX=camera.screenCenterY=256;camera.zoom=1.0f;
+    for(int rotation=0;rotation<4;++rotation) {
+      std::vector<Uint32> open;
+      float sx=0,sy=0,depth=0;
+      for(bool pit:{false,true}) {
+        for(int y=6;y<=14;++y)for(int x=6;x<=14;++x)if(MapTile *t=map.getTileMutable(x,y))
+          for(int c=0;c<4;++c)t->cornerHeight[c]=base+(pit && (x!=10 || y<10 || y>11)?1:0);
+        map.touch();
+        world.getRenderer().worldToScreenF(10.5f,11.0f,static_cast<float>(base),sx,sy,depth);
+        camera.x+=static_cast<int>(std::lround(256-sx));camera.y+=static_cast<int>(std::lround(256-sy));
+        world.getRenderer().worldToScreenF(10.5f,11.0f,static_cast<float>(base),sx,sy,depth);
+        SDL_SetRenderScale(probe,1,1);SDL_SetRenderClipRect(probe,nullptr);
+        SDL_SetRenderDrawColor(probe,0,0,0,0);SDL_RenderClear(probe);
+        scene.draw(probe,world.getRenderer(),map,{});SDL_FlushRenderer(probe);
+        // (the pit's corners on the screen at the raised ground's height: its
+        // front edges run from the left one by the nearest to the right one)
+        float px[4],py[4],pd[4];int l=0,f=0,q=0;
+        for(int k=0;k<4;++k) {
+          world.getRenderer().worldToScreenF(k==1 || k==2?11.0f:10.0f,k>=2?12.0f:10.0f,base+1.0f,px[k],py[k],pd[k]);
+          if(px[k]<px[l])l=k;
+          if(px[k]>px[q])q=k;
+          if(pd[k]>pd[f])f=k;
+        }
+        int below=0,wrong=0;
+        for(int y=0;y<canvas->h;++y) {
+          const Uint32 *row=reinterpret_cast<const Uint32*>(static_cast<const Uint8*>(canvas->pixels)+y*canvas->pitch);
+          for(int x=0;x<canvas->w;++x) {
+            if(!pit) {open.push_back(row[x]);continue;}
+            const float at=x+0.5f;
+            if(at<px[l]+2 || at>px[q]-2)continue;
+            const int from=at<px[f]?l:q;
+            const float edge=py[f]+(py[from]-py[f])*(at-px[f])/(px[from]-px[f]);
+            if(std::fabs(y+0.5f-edge)<2)continue;
+            const Uint32 before=open[static_cast<size_t>(y)*canvas->w+x];
+            if(y+0.5f>edge) {below+=before!=0;wrong+=row[x]!=0;}
+            else wrong+=row[x]!=before;
+          }
+        }
+        if(pit) {pitSeen|=below>50;pitRight&=wrong==0;
+          report<<"PIT turn "<<rotation<<": "<<below<<" px under the edge, "<<wrong<<" wrong\n";}
+      }
+      world.getRenderer().rotateView(1);
+    }
+    size_t k=0;
+    for(int y=6;y<=14;++y)for(int x=6;x<=14;++x,++k)if(MapTile *t=map.getTileMutable(x,y))
+      std::copy(was[k].begin(),was[k].end(),t->cornerHeight);
+    map.touch();world.getCamera()=cameraWas;
+  }
+  check("a stand sunk a step into the ground is hidden behind the ground in front, all four ways round",pitSeen && pitRight);
+  // The ground's light, over flat ground's (zoo.exe 0x4adff8 and tilevar.cfg's
+  // two lights, worked out by hand): slopes up to each side of the screen, and
+  // one raised corner - the fold's ends alike, the far corner flat
+  {
+    float flat[4],l[4];const int level[4]={3,3,3,3};WorldRenderer::tileLight(level,flat);
+    auto near_=[&](int corner,float want){return std::fabs(l[corner]/flat[0]-want)<0.002f;};
+    bool good=true;
+    {const int h[4]={1,0,0,1};WorldRenderer::tileLight(h,l);for(int k=0;k<4;++k)good&=near_(k,1.0081f);}
+    {const int h[4]={0,1,1,0};WorldRenderer::tileLight(h,l);for(int k=0;k<4;++k)good&=near_(k,0.8435f);}
+    {const int h[4]={0,0,1,1};WorldRenderer::tileLight(h,l);for(int k=0;k<4;++k)good&=near_(k,0.9258f);}
+    {const int h[4]={0,1,0,0};WorldRenderer::tileLight(h,l);good&=near_(3,1.0f) && l[0]==l[2] && l[1]<l[0] && l[0]<l[3];}
+    check("a slope's light is the original's, by which side of the screen it rises to",good);
   }
   check("off-screen sprite pruning preserves pixels at four zooms, four rotations and five view positions",cullPixels && cullSawPixels && cullCases==80);
   check("sprite pruning preserves the parent clip and renderer scale",cullState && probe);
@@ -628,6 +710,21 @@ std::string runActivityPolishChecks(World &world, ResourceManager *rm, bool demo
   }
   st.clear();
   fn.selectFilter("scenery/other/filter1.ai");
+  // (it faces the tank's wall it stands at, zoo.exe 0x5054f6, by the end of a
+  // long wall too; held a way that is one, it keeps it)
+  {
+    int spots=0,right=0;
+    for(int y=15;y<50;++y)for(int x=15;x<55;++x) {
+      int tank=-1,facing=2;
+      if(fn.filterFit(x,y,map,&tank,&facing)!=Fences::Fit::Ok)continue;
+      ++spots;
+      const int dx=facing==2?1:facing==6?-1:0,dy=facing==4?1:facing==0?-1:0;
+      int again=facing;fn.filterFit(x,y,map,nullptr,&again);
+      right+=fn.exhibitAt(x+dx,y+dy)==tank && again==facing;
+    }
+    check("a tank filter faces the wall it stands at ("+std::to_string(right)+" of "+std::to_string(spots)+")",
+          spots>4 && right==spots);
+  }
   bool pumpPlaced=false;
   for(int y=20;y<40&&!pumpPlaced;++y)for(int x=28;x<46&&!pumpPlaced;++x)
     if(fn.filterFit(x,y,map)==Fences::Fit::Ok)pumpPlaced=fn.placeFilter(x,y,map);

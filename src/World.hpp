@@ -47,7 +47,7 @@ class World {
                           const std::function<bool(const std::string &)> &, const std::function<void(float)> &);
 public:
     // The fence piece drawn at a window point
-    bool pickFence(int x, int y, Fences::Edge &e);
+    bool pickFence(int x, int y, Fences::Edge &e, bool wholeFace = false);
     World(ResourceManager* resourceManager);
     ~World();
 
@@ -140,6 +140,7 @@ public:
         int building = -1;             // a building clicked (its id)
         int animalCost = 0;            // an animal adopted: its price
         double tankWalls = 0;          // a tank's walls dragged: their price, negative for money back (zoo.exe 0x489f53)
+        bool zooEntrance = false;      // the zoo's entrance clicked: Zoo Status
         bool buildingPlaced = false;   // a building placed (Zoo Status refreshed at once: zoo.exe 0x4516a9 -> 0x41739a)
         int askTankFill = -1;          // a tank closed round what it can't hold: 10552 asked first (zoo.exe 0x44e389 -> tankEmptyContents 0x458c2b)
     };
@@ -159,6 +160,12 @@ public:
     // What the cursor's over with no tool: a tank wall's hint, a diver
     // platform's tank
     const std::string &hoverTip() const { return hoverTipText; }
+    // What the pointer's on let go (zoo.exe 0x433b34 -> 0x40fcdb with none):
+    // nothing lit, no name
+    void dropHovered();
+    // The zoo's name, kept up by the game loop (what pointing at its
+    // entrance says)
+    std::string zooName;
     // Over a tank wall's top, where it drags up and down: the original's
     // up/down cursor (res0.dll cursor 13, zoo.exe cursor slot 4)
     bool overTankWallTop() const { return hoverWallTop; }
@@ -508,6 +515,10 @@ private:
     std::map<int, UseSound> useSounds;
     void updateBuildingSounds(float seconds);
   public:
+    // Where a held or hired unit of a footprint goes, by its facing
+    static void snapUnit(int fx, int fy, int facing, float &x, float &y);
+    // How long the held or hired one's animation has played, ms real ms on
+    void tickHeld(int ms);
     // A guest taken in as a building's user: its use sound (zoo.exe
     // 0x42cc1a, from buildingAddUser 0x42ce0a)
     void startUseSound(int index);
@@ -567,6 +578,8 @@ private:
     void snapObject(const std::string &file, int facing, float &x, float &y);
     int animalTool = -1;
     bool animalFemale = false;
+    int heldKind = 0, heldWho = -1; // whose animation tickHeld is playing
+    Uint32 heldTick = 0;            // when it was last told the time
     int animalFacing = 0; // (Adopt's rotation, zoo.exe 0x63bb50)
     double clock = 0;               // seconds of play (not paused)
     DayNightLighting lighting;      // addition: resources owned by this zoo
@@ -632,6 +645,18 @@ private:
     std::pair<int, int> pathLast = {-1, -1};
     void addPathTile(int x, int y);
     std::string bulldozeTip;
+    // What the bulldozer's on can't be taken: a click takes nothing
+    bool bulldozeBlocked = false;
+    // The thing under window-logical pixels that's in front (the camera's
+    // zoom as drawn): an object, food / dung / litter, a tank filter, or a
+    // fence's own picture
+    struct Pointed {
+        int object = -1, item = -1, filter = -1;
+        int platform = -1; // a tank's diver platform or its ladder: the tank (edge: its wall)
+        bool fence = false;
+        Fences::Edge edge{false, -1, -1};
+    };
+    Pointed pointedThing(float lx, float ly);
     // Zoomed out: the map drawn 1:1 and halved down to the view
     static constexpr int kShrinkLevels = 4;
     struct ShrinkLayer {
@@ -705,6 +730,7 @@ private:
     Fences::Edge pressEdge = {false, -1, -1}; // the piece under the press
     int hoverPrice = -1; // -1: none shown
     Fences::Edge highlight = {false, -1, -1};
+    bool highlightPlatform = false; // (the platform on it, not the wall)
     Fences::Edge pendingDrain = {false, -1, -1};
     Fences::Edge pendingFence = {false, -1, -1};
     int pendingSellObject = 0;                   // (an object's id; 0 none)

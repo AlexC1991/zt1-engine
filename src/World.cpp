@@ -1178,6 +1178,9 @@ int World::frameTankAt(float x, float y) const {
 void World::draw(SDL_Renderer *renderer) {
   FrameProfile::Scope profile("world draw");
   Animation::trimZoomedIn(); // (before anything draws: Animation.hpp)
+  const Uint32 now = SDL_GetTicks();
+  this->tickHeld(static_cast<int>(now - this->heldTick));
+  this->heldTick = now;
   {
     // (as Fences::exhibitAt: the first named exhibit holding the tile; a
     // tank's id if it is one)
@@ -1281,6 +1284,15 @@ void World::draw(SDL_Renderer *renderer) {
   }
 
   // Tank water, then the map's objects: entrance, fences, rocks, trees
+  // (what the bulldozer would take: red where a tank's inside is drawn too)
+  fences.redEdges.clear();
+  fences.redPart = Fences::RedPart::Both;
+  if (bulldozer && bulldozeDrag.dragging) {
+    fences.redEdges = dragFences;
+  } else if (bulldozer && highlight.x >= 0) {
+    fences.redEdges = {highlight};
+    fences.redPart = highlightPlatform ? Fences::RedPart::Platform : Fences::RedPart::Wall;
+  }
   {FrameProfile::Scope profile("tank water");fences.drawWater(renderer, worldRenderer, worldMap);}
   this->drawToolOverlay(renderer);
   if(!Features::dayNightLighting)ambient.drawShadows(renderer, worldRenderer, worldMap);
@@ -1291,7 +1303,7 @@ void World::draw(SDL_Renderer *renderer) {
       Animation *art=staff.art(m,m.anim);if(!art)continue;
       float x,y,d;worldRenderer.worldToScreenF(m.x,m.y,staff.heightOf(m,worldMap),x,y,d);
       Fences::Drawable actor{depth,x,y,art,worldRenderer.screenSide(m.fx,m.fy),
-        SDL_Color{255,255,110,255},m.id==staff.hovered};
+        Animation::kPointedAt,m.id==staff.hovered};
       actor.frame=static_cast<int>(m.animTime*1000/std::max(1u,art->frameTimeMs()));
       out.push_back(actor);
     }
@@ -1316,7 +1328,7 @@ void World::draw(SDL_Renderer *renderer) {
         const float z=floating?level:tile?static_cast<float>(tile->cornerHeight[0]):0;
         float x,y,d;this->worldRenderer.worldToScreenF(this->ghostX,this->ghostY,z,x,y,d);
         const float angle=this->ghostFacing*3.14159265f/4.0f;
-        const SDL_Color tint=this->ghostFit==Fences::Fit::Ok && !this->ghostPoor?SDL_Color{0,255,0,255}:SDL_Color{255,60,60,255};
+        const SDL_Color tint=this->ghostFit==Fences::Fit::Ok && !this->ghostPoor?Animation::kFits:Animation::kRefused;
         Animation *art=this->objectPreview.underIdle && !surface?this->objectPreview.underIdle:this->objectPreview.art;
         art->drawAnchored(r,x,y,this->worldRenderer.screenSide(std::sin(angle),-std::cos(angle)),&tint,0);
       }
@@ -1340,6 +1352,9 @@ void World::draw(SDL_Renderer *renderer) {
     fences.collect(worldRenderer, worldMap, only);
     fences.preview.clear();
     fences.deleting = false;
+    for (Fences::Drawable &d : only)
+      if (d.tinted)
+        fenceArt.push_back(d);
   }
   // The bulldozer's piece glows red; the gate tool's green
   if ((bulldozer || gateTool) && highlight.x >= 0) {
@@ -1398,7 +1413,7 @@ void World::draw(SDL_Renderer *renderer) {
       float sx, sy, depth;
       worldRenderer.worldToScreenF(ghostX, ghostY, h, sx, sy, depth);
       float angle = ghostFacing * 3.14159265f / 4.0f;
-      SDL_Color tint = ghostFit == Fences::Fit::Ok && !ghostPoor ? SDL_Color{0, 255, 0, 255} : SDL_Color{255, 60, 60, 255};
+      SDL_Color tint = ghostFit == Fences::Fit::Ok && !ghostPoor ? Animation::kFits : Animation::kRefused;
       fenceArt.push_back({depth, sx, sy, a, worldRenderer.screenSide(std::sin(angle), -std::cos(angle)), tint, true});
       // zoo.exe 0x4df7e8: a held thing whose type is cUsesPlacementCube gets a
       // wire box (0x609ae0 / 0x60a2e2 its back, 0x609ee1 / 0x60a5da its front;
@@ -2123,14 +2138,14 @@ void World::pointToWindow(float wx, float wy, float h, int &x, int &y) {
   y = static_cast<int>(std::lround(this->viewRect.y + sy * zoom));
 }
 
-bool World::pickFence(int x, int y, Fences::Edge &e) {
+bool World::pickFence(int x, int y, Fences::Edge &e, bool wholeFace) {
   const Camera &cam = worldRenderer.getCamera();
   float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * this->viewScale;
   float lx = (x - this->viewRect.x) / zoom, ly = (y - this->viewRect.y) / zoom;
   Camera &c = worldRenderer.getCamera();
   float savedZoom = c.zoom;
   c.zoom = zoom;
-  bool found = this->fences.pieceAt(lx, ly, worldRenderer, worldMap, e);
+  bool found = this->fences.pieceAt(lx, ly, worldRenderer, worldMap, e, wholeFace);
   c.zoom = savedZoom;
   return found;
 }
@@ -3731,6 +3746,59 @@ int World::worldFacing(int iconFacing) const {
 //   tiles, the cursor's tile and the one before)
 // (it was the half-tile grid round the cursor, so a building two tiles long
 // could straddle tiles by where the cursor happened to be)
+// An animal, a guest or a member of staff held over the map: at its footprint's
+// place on the half tiles, as an object (zooViewMouse 0x4ded90: every held
+// unit, by its class slot 0x94 footprint, then 0x40f26c): one half tile, its
+// quarter's middle; more, the tile's middle when half the footprint is odd,
+// its corner when even. measured 12-27, the Lab's Play original, unit +0x114
+// with the pointer moved: a zookeeper (1 x 1) at .25 and .75 only, a black
+// leopard and a tapir (1 x 2) at .5 the long way and .25 / .75 the other, a
+// dolphin (2 x 4) at .0 and .5. Ours held and put them down at any point
+void World::snapUnit(int fx, int fy, int facing, float &x, float &y) {
+  if (facing & Original::footprintSwapMask)
+    std::swap(fx, fy);
+  auto snap = [](float v, int n) {
+    const float tile = std::floor(v);
+    if (n <= 1)
+      return tile + (v - tile < 0.5f ? 0.25f : 0.75f);
+    return tile + ((n / 2) % 2 == 1 ? 0.5f : 0.0f);
+  };
+  x = snap(x, fx);
+  y = snap(y, fy);
+}
+
+// The likeness at the cursor plays its standing animation while it can go
+// where it is, and stops on its frame while it can't, the game paused or not:
+// the placing node's +8, "fits here" (set by zooViewMouse 0x4ded90 at
+// 0x4df030, cleared by each refusal; too little cash leaves it set), and at
+// 0x4df3b9 the held one's slot 0x40 (unitAnimAdvance 0x435bbe) with the real
+// ms since the last frame (0x6394cc). measured 12-27, the Lab's Play original,
+// paused: a zookeeper on open ground and a camel in its pen moved; the
+// zookeeper outside the wall and the camel out of a pen didn't
+void World::tickHeld(int ms) {
+  int kind = 0, who = -1;
+  bool fits = false;
+  if (this->animals.carried >= 0)
+    kind = 1, who = this->animals.carried, fits = this->animals.carriedFit;
+  else if (this->guests.carried >= 0)
+    kind = 2, who = this->guests.carried, fits = this->guests.carriedFit;
+  else if (this->staff.carried >= 0)
+    kind = 3, who = this->staff.carried, fits = this->staff.carriedFit;
+  else if (this->animals.previewType >= 0)
+    kind = 4, who = this->animals.previewType * 2 + (this->animalFemale ? 1 : 0),
+    fits = this->animals.previewFit == Fences::Fit::Ok;
+  else if (this->staff.previewType >= 0)
+    kind = 5, who = this->staff.previewType, fits = this->staff.previewFit == Fences::Fit::Ok;
+  int played = this->animals.heldMs;
+  if (kind != this->heldKind || who != this->heldWho)
+    played = 0; // (from its first frame)
+  else if (fits)
+    played += ms;
+  this->heldKind = kind;
+  this->heldWho = who;
+  this->animals.heldMs = this->guests.heldMs = this->staff.heldMs = played;
+}
+
 void World::snapObject(const std::string &file, int facing, float &x, float &y) {
   auto [fx, fy] = this->footprintOf(file);
   fx = std::max(1, fx);
@@ -3998,6 +4066,7 @@ void World::setFilterTool(bool on) {
   if (on == this->filterTool)
     return;
   this->filterTool = on;
+  this->fences.filterFacing = 2;
   this->fences.previewFilterX = -1;
   if (on)
     this->fences.preview.clear();
@@ -4007,14 +4076,60 @@ void World::setFilterTool(bool on) {
     this->bulldozer = false;
 }
 
-void World::hoverOff() {
-  this->objectGhost = false;
-  this->animals.previewType = -1;
-  this->animals.hovered = -1;
-  this->fences.previewFilterX = -1;
-  this->fences.hoverPlatform = -1;
+void World::dropHovered() {
+  this->staff.hovered = this->animals.hovered = this->guests.hovered = this->placedObjects.hovered = -1;
+  this->fences.hoverPlatform = this->fences.hoverFilter = -1;
+  this->fences.hoverGate = {false, -1, -1};
   this->hoverTipText.clear();
   this->hoverWallTop = false;
+}
+
+// zoo.exe 0x4a7272: each thing is tested as it's drawn (0x4333c2: a solid
+// pixel of it under the cursor), and the last one that passes - the one in
+// front - is what's pointed at
+World::Pointed World::pointedThing(float lx, float ly) {
+  Pointed p;
+  float best = -1e30f, depth = -1e30f;
+  const int object = this->placedObjects.pick(lx, ly, worldRenderer, worldMap, &depth);
+  if (object >= 0) {
+    p.object = object;
+    best = depth;
+  }
+  const int item = this->items.pick(lx, ly, worldRenderer, worldMap, &depth);
+  if (item >= 0 && depth > best) {
+    p = {};
+    p.item = item;
+    best = depth;
+  }
+  const int filter = this->fences.filterAt(lx, ly, worldRenderer, worldMap, &depth);
+  if (filter >= 0 && depth > best) {
+    p = {};
+    p.filter = filter;
+    best = depth;
+  }
+  Fences::Edge e;
+  const int platform = this->fences.platformAt(lx, ly, worldRenderer, worldMap, &e, &depth);
+  if (platform >= 0 && depth > best) {
+    p = {};
+    p.platform = platform;
+    p.edge = e;
+    best = depth;
+  }
+  if (this->fences.pieceAt(lx, ly, worldRenderer, worldMap, e) && this->fences.piecePixel && this->fences.pieceDepth > best) {
+    if (this->fences.at(e)) {
+      p = {};
+      p.fence = true;
+      p.edge = e;
+    }
+  }
+  return p;
+}
+
+void World::hoverOff() {
+  this->dropHovered();
+  this->objectGhost = false;
+  this->animals.previewType = -1;
+  this->fences.previewFilterX = -1;
   if (this->dragging)
     return;
   if (this->fenceTool >= 0)
@@ -4343,6 +4458,9 @@ void World::mouseMove(int x, int y) {
     this->hoverPrice = this->wallDragCost();
     return;
   }
+  // (what was pointed at before let go first, then found again: with a thing
+  // held, the name of the last one stayed beside it)
+  this->dropHovered();
   if (this->bulldozer && this->bulldozeDrag.pressed) {
     // zoo.exe bulldozeMouse 0x509071 (0x4ec0b4): the cursor still on the
     // pressed tile and no more than 16 pixels from the press, it's a click
@@ -4390,14 +4508,15 @@ void World::mouseMove(int x, int y) {
     this->placedObjects.highlight = -1;
     this->hoverPrice = -1;
     this->bulldozeTip.clear();
-    this->fences.hoverPlatform=-1;this->fences.hoverGate={false,-1,-1};
-    this->animals.hovered=this->staff.hovered=this->guests.hovered=-1;
+    this->bulldozeBlocked = false;
+    this->highlightPlatform = false;
     auto item = [](const std::string &file) -> const CatalogItem * {
       for (const CatalogItem &it : ItemCatalog::get().all())
         if (it.file == file)
           return &it;
       return nullptr;
     };
+    Pointed on;
     {
       const Camera &cam = worldRenderer.getCamera();
       float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * this->viewScale;
@@ -4405,30 +4524,47 @@ void World::mouseMove(int x, int y) {
       Camera &c = worldRenderer.getCamera();
       float saved = c.zoom;
       c.zoom = zoom;
-      int f = this->fences.filterAt(lx, ly, worldRenderer, worldMap);
+      on = this->pointedThing(lx, ly);
+      const int f = on.filter;
       c.zoom = saved;
       if (f >= 0) {
         this->fences.highlightFilter = f;
         // (what it sells for: ZTTankFilter::sellValue 0x50c961)
         this->hoverPrice = static_cast<int>(std::lround(this->fences.sellValue(f)));
-        if (const CatalogItem *it = item(this->fences.filters()[f].file))
-          this->bulldozeTip = it->name;
+        this->bulldozeTip = this->fences.filters()[f].name;
         return;
       }
     }
+    // A tank's diver platform or its ladder: red by itself, with its tank's
+    // name and its wall piece's price; a click asks to take that wall
+    // (string 160). measured 12-27, the Lab's Play original: "Tank 2", $100
+    if (on.platform >= 0) {
+      this->highlight = on.edge;
+      this->highlightPlatform = true;
+      this->hoverPrice = this->fences.refundOf(on.edge);
+      if (const Fences::Exhibit *ex = this->fences.exhibit(on.platform))
+        this->bulldozeTip = ex->name;
+      return;
+    }
     // Scenery (rocks, trees, ...): red, its name, 80% back (as the
     // original: a Small Rock $60, a Large Rock $120)
+    // (not what its data keeps - cDeletable, food and dung with it - nor what
+    // stands outside the zoo: bulldozeThing 0x508f36, deleteHovered 0x509241.
+    // measured 12-27, the Lab's Play original: over the entrance and a tree
+    // outside the wall nothing lights)
+    if (on.item >= 0) {
+      this->bulldozeBlocked = true;
+      return;
+    }
     {
-      const Camera &cam = worldRenderer.getCamera();
-      float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * this->viewScale;
-      float lx = (x - this->viewRect.x) / zoom, ly = (y - this->viewRect.y) / zoom;
-      Camera &c = worldRenderer.getCamera();
-      float saved = c.zoom;
-      c.zoom = zoom;
-      int o = this->placedObjects.pick(lx, ly, worldRenderer, worldMap);
-      c.zoom = saved;
+      const int o = on.object;
       if (o >= 0) {
         const PlacedObjects::Object &obj = this->placedObjects.objects()[o];
+        if ((!obj.deletable && !this->fences.isEditing()) ||
+            !this->fences.insideZoo(static_cast<int>(std::floor(obj.x)), static_cast<int>(std::floor(obj.y)))) {
+          this->bulldozeBlocked = true;
+          return;
+        }
         const CatalogItem *it = item(PlacedObjects::fileOf(obj));
         this->placedObjects.highlight = o;
         this->hoverPrice = static_cast<int>(std::lround(this->sellValue(obj)));
@@ -4457,7 +4593,9 @@ void World::mouseMove(int x, int y) {
     float wx, wy;
     if (this->pick(x, y, wx, wy)) {
       int tx = static_cast<int>(std::floor(wx)), ty = static_cast<int>(std::floor(wy));
-      if (this->worldMap.isPath(tx, ty)) {
+      if (this->worldMap.isPath(tx, ty) && !this->fences.insideZoo(tx, ty)) {
+        this->bulldozeBlocked = true;
+      } else if (this->worldMap.isPath(tx, ty)) {
         this->bulldozePath = {tx, ty};
         const CatalogItem *it =
             item("paths/" + this->worldMap.getPathTypes()[this->worldMap.getPathType(tx, ty)] + ".ai");
@@ -4528,6 +4666,7 @@ void World::mouseMove(int x, int y) {
     float wx, wy;
     if (this->pick(x, y, wx, wy))
       if (Guests::Guest *g = const_cast<Guests::Guest *>(this->guests.guest(this->guests.carried))) {
+        snapUnit(1, 1, 0, wx, wy); // (guests.ai: cFootprintX/Y 1)
         g->x = wx;
         g->y = wy;
         this->guests.carriedFit = this->guests.canPutDown(wx, wy, this->guests.carriedMessage);
@@ -4537,8 +4676,16 @@ void World::mouseMove(int x, int y) {
   // A staff member picked up follows the cursor
   if (this->staff.carried >= 0) {
     float wx, wy;
-    if (this->pick(x, y, wx, wy))
-      this->staff.moveTo(this->staff.carried, wx, wy);
+    if (this->pick(x, y, wx, wy)) {
+      const int id = this->staff.carried;
+      if (const Staff::Member *m = this->staff.member(id)) {
+        if (this->staff.types()[m->type].kind != Staff::Kind::Helicopter)
+          snapUnit(1, 1, 0, wx, wy); // (keeper.ai, maint.ai...: cFootprintX/Y 1)
+        this->staff.moveTo(id, -1000, -1000); // (not in its own way)
+        this->staff.carriedFit = this->staff.canPlaceType(m->type, wx, wy, this->worldMap, this->fences) == Fences::Fit::Ok;
+      }
+      this->staff.moveTo(id, wx, wy);
+    }
     return;
   }
   // The gate tool: the wall under the cursor lit, green where it can be
@@ -4547,7 +4694,7 @@ void World::mouseMove(int x, int y) {
     Fences::Edge e;
     this->highlight = {false, -1, -1};
     this->hoverPrice = -1;
-    if (this->pickFence(x, y, e) && this->fences.canGate(e)) {
+    if (this->pickFence(x, y, e, true) && this->fences.canGate(e)) {
       this->highlight = e;
       this->hoverPrice = this->fences.gateCostOf(e);
     }
@@ -4624,6 +4771,10 @@ void World::mouseMove(int x, int y) {
       return tank.level > -1e8f ? tank.level : tank.floorHeight+this->fences.waterLevel(tank);
     },wx,wy):this->pick(x,y,wx,wy);
     if (picked) {
+      if (animal) {
+        const auto [fx, fy] = this->animals.footprint(*animal, false);
+        snapUnit(fx, fy, Animals::facingOf(*animal), wx, wy);
+      }
       this->animals.moveTo(this->animals.carried, wx, wy);
       this->animals.hold(this->animals.carried, this->worldMap, this->fences);
     }
@@ -4665,17 +4816,7 @@ void World::mouseMove(int x, int y) {
     {
       const Animals::Type &at = this->animals.types()[this->animalTool];
       const bool egg = this->animals.adoptsAsEgg(this->animalTool);
-      int fx = std::max(1, egg ? at.eggX : at.footX), fy = std::max(1, egg ? at.eggY : at.footY);
-      if ((this->animals.previewFacing & 6) == 2 || (this->animals.previewFacing & 6) == 6)
-        std::swap(fx, fy);
-      auto snap = [](float v, int n) {
-        const float tile = std::floor(v);
-        if (n == 1)
-          return tile + (v - tile < 0.5f ? 0.25f : 0.75f);
-        return tile + ((n / 2) % 2 == 1 ? 0.5f : 0.0f);
-      };
-      wx = snap(wx, fx);
-      wy = snap(wy, fy);
+      snapUnit(egg ? at.eggX : at.footX, egg ? at.eggY : at.footY, this->animals.previewFacing, wx, wy);
     }
     this->animals.previewX = wx;
     this->animals.previewY = wy;
@@ -4722,6 +4863,8 @@ void World::mouseMove(int x, int y) {
     // its panel's facing: worldFacing)
     const int facing = this->worldFacing(this->staffFacing);
     this->staff.previewFacing = facing;
+    if (this->staff.types()[this->staffTool].kind != Staff::Kind::Helicopter)
+      snapUnit(1, 1, 0, wx, wy);
     const auto point = this->staff.placementPoint(this->staffTool, wx, wy, facing);
     this->staff.previewX = point.first;
     this->staff.previewY = point.second;
@@ -4761,6 +4904,7 @@ void World::mouseMove(int x, int y) {
             : this->fences.platformAt(lx, ly, worldRenderer, worldMap);
     this->hoverTipText.clear();
     this->hoverWallTop = false;
+    Pointed on;
     if (this->fences.hoverPlatform >= 0) {
       if (const Fences::Exhibit *ex = this->fences.exhibit(this->fences.hoverPlatform))
         this->hoverTipText = ex->name;
@@ -4770,13 +4914,34 @@ void World::mouseMove(int x, int y) {
     } else if (this->guests.hovered >= 0) {
       if (const Guests::Guest *g = this->guests.guest(this->guests.hovered))
         this->hoverTipText = g->name;
+    } else if (this->staff.hovered < 0 && this->pathTool.empty() && this->staffTool < 0) {
+      // (zoo.exe 0x433b34 -> 0x4fb45d: whatever's pointed at says its name -
+      // a tree, a rock, a bench, a pile of food - and what a click opens is
+      // lit too, PlacedObjects::hovered; the entrance says the zoo's name.
+      // measured 12-27, the Lab's Play original: "Large Bench", "Dock",
+      // "Meat (full)", "Large Poo" unlit; "Gift Shop 1987", the entrance's
+      // "Death Mountain Zoo" lit)
+      on = this->pointedThing(lx, ly);
+      if (on.object >= 0) {
+        const PlacedObjects::Object &o = this->placedObjects.objects()[on.object];
+        if (o.selectable)
+          this->placedObjects.hovered = o.id;
+        this->hoverTipText = o.selectable && this->fences.isZooGate(o.typeName)
+                                 ? (this->zooName.empty() ? this->worldMap.getZooName() : this->zooName)
+                                 : this->placedObjects.nameOf(o);
+      } else if (on.item >= 0) {
+        if (const ZooItems::Item *i = this->items.item(on.item))
+          this->hoverTipText = this->items.nameOf(*i);
+      } else if (on.filter >= 0) {
+        this->fences.hoverFilter = on.filter;
+        this->hoverTipText = this->fences.filters()[on.filter].name;
+      }
     }
     this->fences.hoverGate = {false, -1, -1};
     if (this->fences.hoverPlatform < 0 && this->animals.hovered < 0 && this->guests.hovered < 0 &&
-        this->staff.hovered < 0 && this->pathTool.empty() && this->staffTool < 0 && this->objectTool.empty() &&
-        this->animalTool < 0) {
-      Fences::Edge e;
-      if (this->fences.pieceAt(lx, ly, worldRenderer, worldMap, e))
+        this->staff.hovered < 0 && on.fence && this->pathTool.empty() && this->staffTool < 0 &&
+        this->objectTool.empty() && this->animalTool < 0) {
+      const Fences::Edge e = on.edge;
         if (const Fences::Piece *p = this->fences.at(e)) {
           // (a tank wall's top - within 20 px under its rail, zoo.exe
           // 0x4fb5ab - drags up and down: its hint, help 1079, and the
@@ -4785,19 +4950,16 @@ void World::mouseMove(int x, int y) {
             this->hoverTipText = this->resourceManager->getString(31079);
             this->hoverWallTop = true;
           }
-          // (an exhibit's gate: lit)
-          if (p->gate && p->tank < 0)
+          // (an exhibit's gate: lit, its exhibit's name by the pointer.
+          // measured 12-27, the Lab's Play original: "Bear Woods")
+          if (p->gate && p->tank < 0) {
             this->fences.hoverGate = e;
+            if (const Fences::Exhibit *ex = this->fences.exhibit(this->fences.exhibitOf(e)))
+              this->hoverTipText = ex->name;
+          }
         }
     }
     c.zoom = saved;
-  } else {
-    this->staff.hovered = -1;
-    this->animals.hovered = -1;
-    this->fences.hoverPlatform = -1;
-    this->fences.hoverGate = {false, -1, -1};
-    this->hoverTipText.clear();
-    this->hoverWallTop = false;
   }
   if (this->filterTool) {
     float wx, wy;
@@ -4814,7 +4976,8 @@ void World::mouseMove(int x, int y) {
     int fy = static_cast<int>(std::floor(wy - (k.footprintY - 1) * 0.5f));
     this->fences.previewFilterX = fx;
     this->fences.previewFilterY = fy;
-    this->fences.previewFilterFit = this->fences.filterFit(fx, fy, this->worldMap);
+    this->fences.previewFilterFit =
+        this->fences.filterFit(fx, fy, this->worldMap, nullptr, &this->fences.filterFacing);
     this->hoverPrice = this->fences.previewFilterFit == Fences::Fit::Ok ? k.cost : 0;
     return;
   }
@@ -4942,6 +5105,8 @@ void World::gatherBulldozeRect() {
     const int tx = static_cast<int>(std::floor(objects[i].x)), ty = static_cast<int>(std::floor(objects[i].y));
     if (tx < x0 || tx > x1 || ty < y0 || ty > y1 || !this->fences.insideZoo(tx, ty))
       continue;
+    if (!objects[i].deletable && !this->fences.isEditing())
+      continue;
     const CatalogItem *it = item(PlacedObjects::fileOf(objects[i]));
     if (it && it->members.count("structures"))
       continue; // (a building: left as it is, as the original)
@@ -5063,6 +5228,8 @@ World::ToolResult World::bulldozeClick(int x, int y) {
   float wx = 0, wy = 0;
   bool onMap = this->pick(x, y, wx, wy);
     this->mouseMove(x,y); // Clicking consumes exactly the target highlighted at this position.
+    if (this->bulldozeBlocked)
+      return r;
     // A tank filter under it: sold (zoo.exe deleteHovered 0x509176 ->
     // sellObject 0x50a432 -> removeObject 0x50a0b0) for its sell value
     // (ZTTankFilter::sellValue 0x50c961), asked first (its cNeedsConfirm)
@@ -5330,10 +5497,10 @@ World::ToolResult World::mouseDown(int x, int y) {
   }
   if (this->gateTool) {
     Fences::Edge e;
-    if (this->pickFence(x, y, e) && this->fences.canGate(e) && !this->canAfford(this->fences.gateCostOf(e))) {
+    if (this->pickFence(x, y, e, true) && this->fences.canGate(e) && !this->canAfford(this->fences.gateCostOf(e))) {
       Sound::get().play("sounds/noplace");
       r.messageId = kInsufficientFunds;
-    } else if (this->pickFence(x, y, e) && this->fences.canGate(e)) {
+    } else if (this->pickFence(x, y, e, true) && this->fences.canGate(e)) {
       r.cost = this->fences.gateCostOf(e);
       if(this->fences.tankOf(e)>=0)this->shows.cancel(this->fences.tankOf(e),"The show platform was moved.");
       this->fences.moveGate(e);
@@ -5465,6 +5632,8 @@ World::ToolResult World::mouseDown(int x, int y) {
   if (this->staffTool >= 0) {
     if (!onMap)
       return r;
+    if (this->staff.types()[this->staffTool].kind != Staff::Kind::Helicopter)
+      snapUnit(1, 1, 0, wx, wy);
     if (!this->canAfford(this->staff.types()[this->staffTool].salary)) {
       Sound::get().play("sounds/noplace"); // (red: refused, no message - zoo.exe 0x5ce19f, #71)
       return r;
@@ -5532,32 +5701,27 @@ World::ToolResult World::mouseDown(int x, int y) {
         r.guest = this->guests.pick(lx, ly, worldRenderer, worldMap);
       // A building bought: its Building Information
       if (r.staff < 0 && r.animal < 0 && r.guest < 0) {
-        int o = this->placedObjects.pick(lx, ly, worldRenderer, worldMap);
+        const Pointed on = this->pointedThing(lx, ly);
+        const int o = on.object;
         // (its type's cSelectable: a shelter, a tree or a bench answers no
         // click. measured: 2026-12-27, the Lab's Play original, a saved zoo:
         // a restroom and stands open their panel; a pine, a lean-to, a wood
         // shelter, a bench, a trash can and a rock nothing. Ours went by the
         // name alone, and everything in a loaded zoo has one)
-        if (o >= 0 && !this->placedObjects.objects()[o].label.empty() && this->placedObjects.objects()[o].selectable)
-          r.building = this->placedObjects.objects()[o].id;
+        if (o >= 0 && this->placedObjects.objects()[o].selectable) {
+          // (the entrance: Zoo Status. measured 12-27, the Lab's Play original)
+          if (this->fences.isZooGate(this->placedObjects.objects()[o].typeName))
+            r.zooEntrance = true;
+          else if (!this->placedObjects.objects()[o].label.empty())
+            r.building = this->placedObjects.objects()[o].id;
+        }
+        r.filter = on.filter;
       }
       c.zoom = saved;
       ZT_STEP("", "No tool: what's under the cursor", {"staff", r.staff}, {"animal", r.animal}, {"guest", r.guest},
               {"building", r.building});
-      if (r.staff >= 0 || r.animal >= 0 || r.guest >= 0 || r.building >= 0)
-        return r;
-    }
-    // A tank filter opens its panel
-    {
-      const Camera &cam = worldRenderer.getCamera();
-      float zoom = (cam.zoom > 0 ? cam.zoom : 1.0f) * this->viewScale;
-      float lx = (x - this->viewRect.x) / zoom, ly = (y - this->viewRect.y) / zoom;
-      Camera &c = worldRenderer.getCamera();
-      float saved = c.zoom;
-      c.zoom = zoom;
-      r.filter = this->fences.filterAt(lx, ly, worldRenderer, worldMap);
-      c.zoom = saved;
-      if (r.filter >= 0)
+      // (a tank filter opens its panel)
+      if (r.staff >= 0 || r.animal >= 0 || r.guest >= 0 || r.building >= 0 || r.zooEntrance || r.filter >= 0)
         return r;
     }
     // A tank's diver platform opens the tank (over its wall, so first)
@@ -5580,7 +5744,8 @@ World::ToolResult World::mouseDown(int x, int y) {
     Fences::Edge e;
     if (this->pickFence(x, y, e))
       if (const Fences::Piece *p = this->fences.at(e)) {
-        if (p->gate) {
+        // (pointed at itself, not only near: as it lights)
+        if (p->gate && this->fences.piecePixel) {
           r.exhibit = this->fences.exhibitOf(e);
         } else if (p->tank >= 0 && this->fences.pieceBelowTop <= 20.0f) {
           // (from its top only, where the up/down cursor shows - 0x4fb5ab)

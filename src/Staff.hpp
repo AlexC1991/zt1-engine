@@ -16,6 +16,7 @@
 #include "WorldIndex.hpp"
 #include "Walkways.hpp"
 #include "ViewingAreas.hpp"
+#include "SelectArrow.hpp"
 
 class Animals;
 
@@ -479,13 +480,16 @@ public:
     return n;
   }
   // The art an animation of a member draws with (its colours)
-  Animation *art(const Member &m, const std::string &name) const;
+  // (asIs: not its water version while in a tank)
+  Animation *art(const Member &m, const std::string &name, bool asIs = false) const;
   Animation *preview(int type) const;
   Animation *baseArt(const Member &m) const;
   int baseFrame(const Member &m,Animation *art=nullptr) const;
   int helicopterFrame(const Member &m,Animation *) const;
 
   int selected = -1, hovered = -1, carried = -1;
+  bool carriedFit = true; // where the one held can be put down (its tint)
+  int heldMs = 0; // its likeness's animation, held or hiring (World::tickHeld)
   // (debug) every route planned goes to the log
   bool logRoutes = false;
   // The one being hired, at the cursor (type < 0: none)
@@ -612,7 +616,7 @@ private:
   std::map<int, int> counts; // per type: how many were ever hired
   int nextId = 1;
   mutable std::map<std::string, Animation *> artCache;
-  Animation *selectArrow = nullptr;
+  SelectArrow selectArrow;
   std::mt19937 rng{2001};
 
   float groundAt(const WorldMap &map, float x, float y) const;

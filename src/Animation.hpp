@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "OriginalConstants.hpp"
 #include "AnimationData.hpp"
 #include "CompassDirection.hpp"
 #include "IniReader.hpp"
@@ -72,8 +73,22 @@ public:
   bool drawnAt(int x,int y,CompassDirection direction);
   // Its frames' time (ms; 0 when the file gives none)
   uint32_t frameTimeMs() const { return this->frame_time_in_ms; }
+  // The original's marks (Original::Mark): drawAnchored given one of these
+  // draws the art half in its own colours, half in the mark's; any other tint
+  // multiplies the art's
+  static constexpr Uint8 kMark = Original::Mark::full;
+  static constexpr SDL_Color kPointedAt{kMark, kMark, 0, 255}, kFits{0, kMark, 0, 255}, kRefused{kMark, 0, 0, 255},
+      kInTheWay{kMark, Original::Mark::half, 0, 255};
+  static bool isMark(const SDL_Color &c);
+  // How far its first frame's top is above its anchor (the frame header's +4)
+  int firstFrameRise(CompassDirection direction);
+  // How far a frame's corner is left of and above its anchor, as its header
+  // says (+6 and +4) - of art with a background frame, the background's
+  SDL_Point frameReach(CompassDirection direction, int frame);
   // How many frames it plays (its first direction's)
   int frameCount() const { return this->frame_count; }
+  // Its frame after ms of play (drawn over and over)
+  int frameAfter(int ms) const { return ms / static_cast<int>(this->frame_time_in_ms ? this->frame_time_in_ms : 100); }
   // How many views its .ani lists ([animation] animation = N, NE, ...; zoo.exe
   // GXLLEAnimSet::attempt 0x40b967: its list +0x10, 0x1c-byte entries, sized
   // to them); 0 for art not from an .ani
@@ -190,6 +205,12 @@ private:
   // Per direction: frame 0's offset from its surface's corner to where the
   // original draws it (see anchorOffset)
   std::unordered_map<std::string, SDL_Point> anchor_offsets;
+  // Per direction: how far frame 0's top is above its anchor (its header's
+  // +4: firstFrameRise)
+  std::unordered_map<std::string, int> first_rises;
+  // Per direction: each frame's header offsets, x and y (frameReach); one,
+  // the background's, for art that has one
+  std::unordered_map<std::string, std::vector<SDL_Point>> frame_reaches;
   bool upscale = false;
   bool world_art = false;
   std::string hd_dir;

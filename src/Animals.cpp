@@ -196,8 +196,7 @@ void Animals::loadTypes(ResourceManager *rm) {
   this->rm = rm;
   if (!this->typeList.empty() || !rm)
     return;
-  if (rm->hasResource("ui/select/selsmall/selsmall.ani"))
-    this->selectArrow = rm->getAnimation("ui/select/selsmall/selsmall");
+  this->selectArrow.load(rm);
   if (rm->hasResource("objects/smile/idle/idle.ani"))
     this->smileArt = rm->getAnimation("objects/smile/idle/idle");
   if (rm->hasResource("objects/frown/idle/idle.ani"))
@@ -1343,6 +1342,22 @@ Animation *Animals::art(const Member &m, const std::string &nameIn, bool orStand
     else if (name == "stand" || name == "idle")
       name = "water_idle";
   }
+  return this->artNamed(t, s, name, orStand);
+}
+
+// zoo.exe 0x4ee5be: its type's "idle" (+0xb0, 0x4b551d), whatever it's doing
+// or stands in (a sea animal's is its swim); its crate's (+0x484) or its
+// egg's (+0x488) while it's one
+Animation *Animals::picture(const Member &m) const {
+  if (m.boxed)
+    return this->crate(m);
+  if (m.egg)
+    return this->art(m, "egg_idle");
+  return this->artNamed(this->typeList[m.type], sub(m), "idle", true);
+}
+
+// ours: a type's animation by its exact name, from its art loaded once
+Animation *Animals::artNamed(const Type &t, int s, const std::string &name, bool orStand) const {
   auto it = t.anims[s].find(name);
   if (it == t.anims[s].end() && s != 0) {
     // (a subtype without that animation: the adult's)
@@ -4142,7 +4157,9 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     bool inTank = this->tankAt && this->tankAt(m.x, m.y) >= 0;
     if (this->onlyTank != -2 ? (!inTank || this->tankAt(m.x, m.y) != this->onlyTank) : inTank)
       continue;
-    Animation *a = m.boxed ? this->crate(m) : this->art(m, m.anim);
+    // (held: standing, whatever it was at, but in a crate or an egg as it is -
+    // infoPickUp 0x46ab75 at 0x46ad0f)
+    Animation *a = m.boxed ? this->crate(m) : this->art(m, m.id == this->carried && !m.egg ? "stand" : m.anim);
     if (!a)
       continue;
     // Inside a shelter: not seen
@@ -4157,9 +4174,9 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
         if(this->onlySurface && !under)continue;
         if(!this->onlySurface && under)a=under;
       }
-      SDL_Color tint = this->carriedFit ? SDL_Color{0, 255, 0, 255} : SDL_Color{255, 60, 60, 255};
+      SDL_Color tint = this->carriedFit ? Animation::kFits : Animation::kRefused;
       Fences::Drawable g{depth, sx, sy, a, m.boxed ? CompassDirection::SE : facing(view, m), tint, true};
-      g.frame = 0;
+      g.frame = a->frameAfter(this->heldMs);
       out.push_back(g);
       continue;
     }
@@ -4204,13 +4221,15 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
       continue;
     if (under && !this->onlySurface) {
       Fences::Drawable ud{depth, sx, sy, under, under->hasFrames(side) ? side : CompassDirection::N,
-                          SDL_Color{255, 255, 110, 255}, lit};
+                          Animation::kPointedAt, lit};
       ud.frame = std::min(f, std::max(1, under->frameCount()) - 1);
       out.push_back(ud);
       continue;
     }
-    Fences::Drawable d{depth, sx, sy, a, side, SDL_Color{255, 255, 110, 255}, lit};
+    Fences::Drawable d{depth, sx, sy, a, side, Animation::kPointedAt, lit};
     d.frame = f;
+    d.onGround = this->onlyTank == -2;
+    d.gx = m.x, d.gy = m.y, d.gz = groundAt(map, m.x, m.y);
     // (on the surface pass: what leaves the water isn't cut to the tank -
     // leaps, flips, spins, dives, sprays and splashes, a breach or a blow,
     // ring, hoop and ball tricks, tail walks, a frenzy, the stage's beach
@@ -4296,10 +4315,9 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
         out.push_back(fd);
       }
     if (m.id == this->selected && this->selectArrow) {
-      int w = 0, h = 0;
-      a->queryTexture(CompassDirection::S, &w, &h);
-      out.push_back({frontDepth + 0.0001f, sx, sy - std::max(36, h), this->selectArrow,
-                     CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
+      float ax = sx, ay = sy;
+      Animation *arrow = this->selectArrow.over(a, side, f, this->footprint(m, false), ax, ay);
+      out.push_back({frontDepth + 0.0001f, ax, ay, arrow, CompassDirection::N, SDL_Color{255, 255, 255, 255}, false});
     }
   }
   // The one being adopted: its likeness at the cursor, green where it can
@@ -4321,8 +4339,8 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
         if(!this->onlySurface && under)a=under;
         float sx,sy,depth;
         view.worldToScreenF(preview.x,preview.y,groundAt(map,preview.x,preview.y)+preview.swimZ,sx,sy,depth);
-        const SDL_Color tint=this->previewFit==Fences::Fit::Ok && !this->previewPoor?SDL_Color{0,255,0,255}:SDL_Color{255,60,60,255};
-        out.push_back({depth,sx,sy,a,this->facing(view,preview),tint,true});
+        const SDL_Color tint=this->previewFit==Fences::Fit::Ok && !this->previewPoor?Animation::kFits:Animation::kRefused;
+        out.push_back({depth,sx,sy,a,this->facing(view,preview),tint,true,a->frameAfter(this->heldMs)});
       }
     }
   }

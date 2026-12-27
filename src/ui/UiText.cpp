@@ -556,10 +556,19 @@ void UiText::drawRows(SDL_Renderer *renderer) {
     std::istringstream paragraphs(this->text_string);
     std::string paragraph;
     while (std::getline(paragraphs, paragraph)) {
-      std::istringstream words(paragraph);
+      // (its own spaces kept, but for the one it's wrapped at. measured
+      // 12-27, the Lab, both games, the Help window's Quick start: "1.  Click
+      // the...", its paragraphs set in by three; ours closed them up)
       std::string word, current;
-      while (words >> word) {
-        const std::string candidate = current.empty() ? word : current + " " + word;
+      size_t at = 0;
+      while (at < paragraph.size()) {
+        const size_t from = std::min(paragraph.find_first_not_of(" \t\r", at), paragraph.size());
+        const size_t end = std::min(paragraph.find_first_of(" \t\r", from), paragraph.size());
+        if (from == end)
+          break; // (only spaces left)
+        word = paragraph.substr(from, end - from);
+        const std::string candidate = current + std::string(from - at, ' ') + word;
+        at = end;
         // (wrapped to the box's whole width, the first letter at its
         // corner - measured 11-28, the Lab's Play original, Forest Zoo's
         // story on the scenario screen: "...a small plot of land in" on

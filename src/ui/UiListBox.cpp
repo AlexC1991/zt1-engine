@@ -344,10 +344,12 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
     // Wide icons with no miniconheight: drawn their own size, the rows as tall
     // as they are (measured 2026-12-27, the Lab's Play original: the Show
     // Script's tricks and Zoo Status' completed research, both miniconwidth 50,
-    // icons 44 x 32 on rows 32 px apart; ours squeezed them into 30)
+    // icons 44 x 32 on rows 32 px apart; ours squeezed them into 30). The
+    // Staff List's rows there are each their own icon's height, 32 or 31;
+    // ours: all the tallest's
     if (minicon_width >= 30 && minicon_height == 0 && !toggle_select)
         for (ListBoxItem& item : items) {
-            if (item.iconPath.empty() || item.iconPath.find('.') != std::string::npos) continue;
+            if (!item.iconArt && (item.iconPath.empty() || item.iconPath.find('.') != std::string::npos)) continue;
             if (!item.iconArt) item.iconArt = resource_manager->getAnimation(item.iconPath);
             int iw = 0, ih = 0;
             if (item.iconArt) item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
@@ -449,7 +451,13 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             // original: the Exhibit/Show and Staff lists' picked rows the
             // panel's own colour inside, 46,59,48, ours were filled tan)
             SDL_SetRenderDrawColor(renderer, bg->r, bg->g, bg->b, 255);
-            if (art && !transparent) ZT_RenderFillRect(renderer, &item_rect);
+            // - a list whose selectbackcolor isn't its backcolor is filled:
+            // the Help window's topics (help.lyt 121,104,50 on 244,228,204;
+            // measured 12-27, the Lab, both games: the picked topic white on
+            // brown, ours white on the paper)
+            const bool ownFill = selectbackcolor.r != backcolor.r || selectbackcolor.g != backcolor.g ||
+                                 selectbackcolor.b != backcolor.b;
+            if (art && (!transparent || ownFill)) ZT_RenderFillRect(renderer, &item_rect);
             SDL_SetRenderDrawColor(renderer, 255, 217, 90, 255);
             if (art) ZT_RenderDrawRect(renderer, &item_rect);
         }

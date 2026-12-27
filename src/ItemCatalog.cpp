@@ -260,8 +260,6 @@ void ItemCatalog::load(ResourceManager *rm, bool force) {
     item.eraId = integer("cera");
     item.family = integer("cfamily");
     item.genus = integer("cgenus");
-    std::string work = value("characteristics/integers", "cworkcheck");
-    item.workCheck = work.empty() ? -1 : std::atoi(work.c_str());
     item.dutiesTextId = integer("cdutiestextid");
     item.expansion = item.members.count("dinosaur") ? 1
                      : item.members.count("aqua")   ? 2
@@ -364,12 +362,17 @@ ItemCatalog::inCategory(const std::string &category, bool availableOnly) const {
                      return a->registryIndex < b->registryIndex;
                    });
   if (c == "staff") {
-    auto work = [](const CatalogItem *i) {
-      return i->workCheck < 0 ? 1 << 30 : i->workCheck;
+    // zoo.exe 0x4e6fd6 (personelListFill 0x4e6bbd's sort 0x4e6ef3): keepers
+    // (the scientist and the marine specialist are keepers), then tour
+    // guides, then maintenance workers; then the DRT base, added after.
+    // Measured 12-27, the original's list 0x63ba10
+    auto rank = [](const CatalogItem *i) {
+      const std::string type = Utils::string_to_lower(i->type);
+      return type == "helicopter" ? 3 : type == "maint" ? 2 : type == "tour" ? 1 : 0;
     };
     std::stable_sort(list.begin(), list.end(),
                      [&](const CatalogItem *a, const CatalogItem *b) {
-                       return work(a) < work(b);
+                       return rank(a) < rank(b);
                      });
   } else if (c == "toys") {
     // Toys by price alone (measured: the Sunken Log, the one toy with a

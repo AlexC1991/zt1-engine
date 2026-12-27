@@ -139,13 +139,14 @@ The `icon` entries in the same config are toolbar buttons, not terrain.
 | Ground texture scale | A 128 px texture repeats every **3 tiles** (256 px water textures assumed 6, same texel density; not measured) | Autocorrelation of sand at default and zoomed-out views |
 | Transitions | Per-vertex blend: each vertex mixes the terrains of its four tiles, so a change fades over one tile each side | Shorelines at default zoom; `blend=1` in `terrain/tilevar.cfg` |
 | Concrete, asphalt | Hard edges, no blending | `blend=0` |
-| Ground shading | Smooth (per vertex); factor = 0.964 - 0.054*nx + 0.118*ny of world normal | Regression of 13.6M screenshot pixels against our normals |
+| Ground shading | Per tile, by its own two folds only (never its neighbours): the fold's two ends take the average of the halves' normals, the other two corners their own half's. Lit by the two lights in `terrain/tilevar.cfg`, from the upper left of the screen in every view | `zoo.exe` 0x4adff8; checked against a side-by-side picture (within about 1%) |
 | Cliff faces | Concrete texture, x0.714 (face toward lower right), x0.435 (toward lower left) | Wall colours are a constant multiple of `ccrete.tga` on under and sm_cclif |
 | Map border | Nothing drawn past the edge (black) | All edge views |
 
-`terrain/tilevar.cfg` also lists two D3D directional lights (0.7 at
-(-1,-10,0) and 0.4 at (1,-1,0)). Taken literally they darken shadowed slopes
-much more than the game does, so the renderer uses the fitted factor above.
+`terrain/tilevar.cfg` lists the two D3D directional lights (0.7 along
+(-1,-10,0) and 0.4 along (1,-1,0)): x runs to the screen's upper left, y up. A
+tile is 3 units across and a height unit 1.225. A tile folds along the level
+pair of opposite corners, the lower pair if both are level.
 
 ## Still Unknown
 

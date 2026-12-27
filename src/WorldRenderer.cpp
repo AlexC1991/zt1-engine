@@ -100,14 +100,10 @@ const SDL_Color kGridNorthLower = {106, 76, 65, 255};
 const SDL_Color kGridEastUpper = {156, 113, 90, 255};
 const SDL_Color kGridEastLower = {106, 76, 65, 255};
 
-// Ground shading, fitted to the original game: screenshots of 16 maps were
-// divided by our unlit render and regressed against our per-pixel world
-// normals (13.6M pixels). The original's terrain/tilevar.cfg names two D3D
-// lights, but taken literally they darken shadowed slopes far more than the
-// game does; this fit matches it better (rms 0.045 vs 0.057).
+// Flat ground's brightness. measured: the original's screenshots of 16 maps
+// over our unlit render (its two lights come to 0.979 there; its 16-bit
+// pictures lose the rest)
 const float kGroundLight = 0.964f;
-const float kGroundLightX = -0.054f; // per unit of world normal x
-const float kGroundLightY = 0.118f;  // per unit of world normal y
 
 // Cliff faces, measured the same way (relative to the concrete texture):
 // the face toward the lower right of the screen and toward the lower left
@@ -116,7 +112,8 @@ const float kLeftCliffLight = 0.435f;
 
 // One height unit in tile-edge lengths. With 64x32 tiles a unit is 16 px on
 // screen; for a 2:1 projection that is 16 / (0.866 * 64 / sqrt 2) = 0.408.
-const float kHeightUnitInTiles = 0.408f;
+// (zoo.exe 0x4adff8: a tile 3 across, a height unit 1.225 at 0x630bbc)
+const float kHeightUnitInTiles = 1.225f / 3.0f;
 
 // Ground textures: a 128 px texture repeats every 3 tiles in the original
 // (measured from the repeat period of sand in a default-zoom screenshot)
@@ -138,13 +135,43 @@ SDL_Color shade(SDL_Color c, float k) {
   return {ch(c.r), ch(c.g), ch(c.b), c.a};
 }
 
-// Ground brightness for a world-space normal (x, y horizontal, z up)
-float groundLight(float nx, float ny, float nz) {
-  float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-  if (len <= 0.0f)
-    return kGroundLight;
-  return std::clamp(kGroundLight + (kGroundLightX * nx + kGroundLightY * ny) / len,
-                    0.5f, 1.2f);
+// Whether a tile folds along the line from its top corner on the screen to its
+// bottom one (else left to right), h its corners' heights in view order (top,
+// right, bottom, left): along the pair standing level, the lower of two
+// (zoo.exe 0x4ae088)
+bool foldsTopToBottom(const int h[4]) {
+  if (h[0] == h[2])
+    return h[1] != h[3] || h[0] <= h[1];
+  return h[1] != h[3]; // (no level pair: a plane, either's the same)
+}
+
+// The ground's brightness at a tile's four corners, h as above (zoo.exe
+// 0x4adff8, drawn at 0x4ae4b3): by the tile's own two halves alone, never its
+// neighbours' slopes - a corner on the fold takes the halves' average, the
+// other two their own half's. The slopes are turned with the view first
+// (0x4ac28d), so the light always falls from the same side of the screen. Its
+// two lights are terrain/tilevar.cfg's: 0.7 along (-1, -10, 0) and 0.4 along
+// (1, -1, 0), x towards the screen's upper left, y up
+void groundLight(const int h[4], float light[4]) {
+  auto lit = [](float du, float dv) { // (the slopes down-right and down-left)
+    const float nx = du * kHeightUnitInTiles, nz = dv * kHeightUnitInTiles;
+    const float len = std::sqrt(nx * nx + nz * nz + 1.0f);
+    const float a = 0.7f * std::max(0.0f, nx + 10.0f) / std::sqrt(101.0f);
+    const float b = 0.4f * std::max(0.0f, 1.0f - nx) / std::sqrt(2.0f);
+    return std::min(1.0f, (a + b) / len);
+  };
+  // (each half's slopes: folded top to bottom the right one and the left one,
+  // else the top one and the bottom one)
+  const bool tb = foldsTopToBottom(h);
+  const float u1 = static_cast<float>(h[1] - h[0]), v2 = static_cast<float>(h[3] - h[0]);
+  const float u2 = static_cast<float>(h[2] - h[3]), v1 = static_cast<float>(h[2] - h[1]);
+  const float first = tb ? lit(u1, v1) : lit(u1, v2), second = tb ? lit(u2, v2) : lit(u2, v1);
+  const float fold = lit((u1 + u2) * 0.5f, (v1 + v2) * 0.5f);
+  static const float flat = lit(0, 0);
+  const float k = kGroundLight / flat;
+  light[tb ? 1 : 0] = first * k;
+  light[tb ? 3 : 2] = second * k;
+  light[tb ? 0 : 1] = light[tb ? 2 : 3] = fold * k;
 }
 
 // Unit world normal as a colour, for the normal-map debug view
@@ -630,12 +657,13 @@ void WorldRenderer::terrainNeighbours(const WorldMap &map, SpriteDatabase &sprit
   }
 }
 
+void WorldRenderer::tileLight(const int h[4], float light[4]) { groundLight(h, light); }
+
 void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) {
   const int W = map.getWidth(), H = map.getHeight();
   cache.map = &map;
   cache.generation = map.getGeneration();
   cache.fenced = fencedEpoch;
-  cache.cornerLight.assign(static_cast<size_t>(W) * H * 4, 1.0f);
   cache.cornerNormal.assign(static_cast<size_t>(W) * H * 12, 0.0f);
   cache.overlayStart.assign(static_cast<size_t>(W) * H + 1, 0);
   cache.overlays.clear();
@@ -691,7 +719,6 @@ void WorldRenderer::rebuildCache(const WorldMap &map, SpriteDatabase &spriteDB) 
             }
           }
         }
-        cache.cornerLight[ti * 4 + c] = groundLight(nx, ny, nz);
         float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
         if (nlen > 0) {
           cache.cornerNormal[ti * 12 + c * 3 + 0] = nx / nlen;
@@ -1104,17 +1131,14 @@ void WorldRenderer::renderTerrain(SDL_Renderer *renderer, const WorldMap &map,
         drawWall(p[VL], h[VL], p[VB], h[VB], nv.h[VT], nv.h[VR], 1, kLeftCliffLight);
 
       // --- Floor Layer: lit, sloped surface plus terrain blends ---
-      float light[4];
-      for (int i = 0; i < 4; i++)
-        light[i] = elevationEnabled ? cache.cornerLight[ti * 4 + vt.corner[i]]
-                                    : kGroundLight;
+      float light[4] = {kGroundLight, kGroundLight, kGroundLight, kGroundLight};
+      if (elevationEnabled && (h[VT] != h[VR] || h[VT] != h[VB] || h[VT] != h[VL]))
+        groundLight(h, light);
 
-      // Split along the flatter diagonal so ridges and valleys keep shape
       const int(*tris)[3];
       static const int splitTB[2][3] = {{VT, VR, VB}, {VT, VB, VL}};
       static const int splitLR[2][3] = {{VT, VR, VL}, {VL, VR, VB}};
-      tris = std::abs(h[VT] - h[VB]) <= std::abs(h[VL] - h[VR]) ? splitTB
-                                                                 : splitLR;
+      tris = foldsTopToBottom(h) ? splitTB : splitLR;
 
       // Paint one terrain over this tile with per-corner alpha
       auto paint = [&](int layer, int terrain, const uint8_t alpha[4],

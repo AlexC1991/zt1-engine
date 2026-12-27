@@ -1,5 +1,6 @@
 #include "PlacedObjects.hpp"
 #include "ItemCatalog.hpp"
+#include "OriginalConstants.hpp"
 #include "Utils.hpp"
 #include "PalletManager.hpp"
 #include "IniReader.hpp"
@@ -27,6 +28,7 @@ PlacedObjects::~PlacedObjects() { this->clear(); }
 
 void PlacedObjects::clear() {
   this->list.clear();
+  this->hovered = -1;
   this->nextId = 1;
   this->counts.clear();
   for (auto &kv : this->art)
@@ -196,6 +198,9 @@ void PlacedObjects::loadLayers(Object &o) {
         o.nameId = ai->getInt(ints, "cnameid", 0);
       // (cSelectable, default 0: zoo.exe sceneryTypeLoad 0x4ba5b0, type +0x128)
       o.selectable = ai->getInt(ints, "cselectable", 0) == 1;
+      // (cDeletable, +0x129: 0 and the bulldozer passes it by - bulldozeRect
+      // 0x50953c, deleteHovered 0x509241, bulldozerRelease 0x509938)
+      o.deletable = ai->getInt(ints, "cdeletable", 1) != 0;
       o.onWater=ai->getInt(ints,"csurface",0)!=0;
       // (a thing that stands half in the water: its underidle is the part below
       // the surface, idle the part on it)
@@ -390,16 +395,27 @@ void PlacedObjects::remove(int index) {
   if (index < 0 || index >= static_cast<int>(this->list.size()))
     return;
   this->list.erase(this->list.begin() + index);
-  this->highlight = -1;
+  this->highlight = this->hovered = -1;
 }
 
-int PlacedObjects::pick(float px, float py, const WorldRenderer &view, const WorldMap &map) const {
+std::string PlacedObjects::nameOf(const Object &o) const {
+  if (o.nameId == Original::namelessWhenPointedAt)
+    return "";
+  if (!o.label.empty())
+    return o.label;
+  return this->rm && o.nameId > 0 ? this->rm->getString(o.nameId) : o.name;
+}
+
+int PlacedObjects::pick(float px, float py, const WorldRenderer &view, const WorldMap &map, float *depthOut) const {
   int found = -1;
   float best = -1e30f;
   for (size_t i = 0; i < this->list.size(); i++) {
     const Object &o = this->list[i];
-    // Scenery, and buildings bought (not the map's own, like the entrance)
-    if (o.fence || (o.className != "objects" && o.className != "rubble" && !o.bought) || !o.art || this->hiddenNow(o))
+    // Anything but a fence, the map's own things too: the bulldozer passes by
+    // what's not deletable, a click what's not selectable. (ours only knew
+    // buildings bought in it: one in a zoo the original saved couldn't be
+    // clicked or sold)
+    if (o.fence || !o.art || this->hiddenNow(o))
       continue;
     float z = o.z;
     if (const MapTile *t = map.getTile(static_cast<int>(std::floor(o.x)), static_cast<int>(std::floor(o.y)))) {
@@ -422,6 +438,8 @@ int PlacedObjects::pick(float px, float py, const WorldRenderer &view, const Wor
       found = static_cast<int>(i);
     }
   }
+  if (depthOut)
+    *depthOut = best;
   return found;
 }
 
@@ -554,10 +572,12 @@ void PlacedObjects::drawInTank(SDL_Renderer *renderer, const WorldRenderer &view
     all.push_back({depth, sx, sy, &o, side});
   }
   std::stable_sort(all.begin(), all.end(), [](const One &a, const One &b) { return a.depth < b.depth; });
-  static const SDL_Color red{255, 60, 50, 255};
+  static const SDL_Color red = Animation::kRefused, yellow = Animation::kPointedAt;
   for (const One &d : all) {
     // (the bulldozer over it: red, as everywhere)
-    const SDL_Color *tint = this->lit(static_cast<int>(d.o - this->list.data())) ? &red : nullptr;
+    const SDL_Color *tint = this->lit(static_cast<int>(d.o - this->list.data())) ? &red
+                            : this->isHovered(*d.o)                              ? &yellow
+                                                                                 : nullptr;
     if (d.o->bg)
       d.o->bg->drawAnchored(renderer, d.sx, d.sy, d.side, tint, animationFrame(*d.o, d.o->bg));
     // (under the water, the underidle; on the surface, idle)
@@ -612,6 +632,9 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     float clipX0 = 0, clipX1 = 0;
     float clipY1 = 1e9f;
     bool seamless = false; // (a tank wall's piece: drawLayered with its neighbours)
+    // (stands on the open ground there, footprint half its size: cutByGround)
+    bool onGround = false;
+    float gx = 0, gy = 0, gz = 0, reach = 0;
   };
   std::vector<Drawn> drawn;
   drawn.reserve(this->list.size());
@@ -677,10 +700,15 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     // Under a walkway deck: drawn before it (a deck sorts half a tile on)
     if (under && under(x, y))
       depth -= 1.0f;
-    static const SDL_Color red{255, 60, 50, 255};
-    bool lit = this->lit(static_cast<int>(&o - this->list.data()));
-    if ((o.inUse || o.randomActive) && o.used)
-      art = o.used;
+    static const SDL_Color red = Animation::kRefused, yellow = Animation::kPointedAt;
+    const SDL_Color *mark = this->lit(static_cast<int>(&o - this->list.data())) ? &red
+                            : this->isHovered(o)                                 ? &yellow
+                                                                                 : nullptr;
+    // (dead, its idledead; in use, its used. measured 12-27, the Lab's Play
+    // original: kelp on dry land lies flat and brown; ours marked it dead
+    // and drew it alive, the dead look only drawn in a tank)
+    if (Animation *look = displayArt(o); look != o.art)
+      art = look;
     if (o.half && o.fill > 12)
       art = o.half;
     // A big one (more than a tile across): drawn in strips a quarter tile
@@ -690,14 +718,11 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     // its back went through it)
     std::pair<int, int> fp = o.fence ? std::pair<int, int>{0, 0} : this->footprintOf(o);
     // The selected building (its Building Information open): the selection
-    // arrow over it, at its art's height - measured: the Lab's Play
-    // original put the arrow over a hot dog stand picked on the map, ours
-    // none (11-22)
+    // arrow over it
     if (!o.fence && o.id == this->selected && this->selectArrow && art) {
-      int aw = 0, ah = 0;
-      art->queryTexture(side, &aw, &ah);
-      drawn.push_back({depth + 1000.0f, sx, sy - static_cast<float>(std::max(40, ah)), &o, this->selectArrow,
-                       CompassDirection::N, nullptr, -1});
+      float ax = sx, ay = sy;
+      Animation *arrow = this->selectArrow.over(art, side, animationFrame(o, art), fp, ax, ay);
+      drawn.push_back({depth + 1000.0f, ax, ay, &o, arrow, CompassDirection::N, nullptr, -1});
     }
     if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
       std::swap(fp.first, fp.second);
@@ -734,11 +759,13 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
         float d = front((xa + xb) * 0.5f) - 0.02f;
         if (under && under(x, y))
           d -= 1.0f;
-        Drawn strip{d, sx, sy, &o, art, side, lit ? &red : nullptr, animationFrame(o, art)};
+        Drawn strip{d, sx, sy, &o, art, side, mark, animationFrame(o, art)};
         strip.clip = true;
         // (the first and last reach out to the art's edges: eaves)
         strip.clipX0 = k == 0 ? -1e9f : xa;
         strip.clipX1 = k == strips - 1 ? 1e9f : xb;
+        strip.onGround = !o.fence && !inTank && !(under && under(x, y));
+        strip.gx = x, strip.gy = y, strip.gz = z, strip.reach = std::max(hx, hy);
         if (o.bg) {
           Drawn back = strip;
           back.art = o.bg;
@@ -751,20 +778,22 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
       continue;
     }
     if (o.bg)
-      drawn.push_back({depth - 0.01f, sx, sy, &o, o.bg, side, lit ? &red : nullptr, animationFrame(o, o.bg)});
+      drawn.push_back({depth - 0.01f, sx, sy, &o, o.bg, side, mark, animationFrame(o, o.bg)});
     // (rubble just made: its explode, frame by frame from the first)
     if (o.exploding >= 0 && o.explodeArt && o.explodeArt->frameTimeMs() > 0) {
       int f = static_cast<int>(o.exploding * 1000.0f / o.explodeArt->frameTimeMs());
-      drawn.push_back({depth, sx, sy, &o, o.explodeArt, side, lit ? &red : nullptr,
+      drawn.push_back({depth, sx, sy, &o, o.explodeArt, side, mark,
                        std::min(f, std::max(0, o.explodeArt->frameCount() - 1))});
       continue;
     }
-    drawn.push_back({depth, sx, sy, &o, art, side, lit ? &red : nullptr, animationFrame(o, art)});
+    drawn.push_back({depth, sx, sy, &o, art, side, mark, animationFrame(o, art)});
+    drawn.back().onGround = !o.fence && !inTank && !(under && under(x, y));
+    drawn.back().gx = x, drawn.back().gy = y, drawn.back().gz = z;
   }
   for (const Fences::Drawable &f : fences)
     drawn.push_back({f.depth, f.sx, f.sy, nullptr, f.art, f.side,
                      f.tinted ? &f.tint : nullptr, f.frame, f.custom ? &f.custom : nullptr,
-                     f.clip, f.clipX0, f.clipX1, f.clipY1, f.seamless});
+                     f.clip, f.clipX0, f.clipX1, f.clipY1, f.seamless, f.onGround, f.gx, f.gy, f.gz});
   // Do not sort or submit art that cannot touch the view. In particular,
   // off-screen fence halves used to change SDL's clip for every map edge,
   // flushing the renderer even though no pixels from those pieces were visible.
@@ -790,6 +819,147 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
       if (!d.art->anchoredBounds(d.sx, d.sy, d.side, left, top, right, bottom)) return false;
       return right < -margin || left > width + margin || bottom < -margin || top > height + margin;
     }), drawn.end());
+  }
+  // Behind higher ground: the original draws the ground among the things on it,
+  // each tile after what stands behind it (zoo.exe 0x4342ac: its order list's
+  // tiles, -2, and the things on them, -3), so a tile standing higher than
+  // the ground a thing is on hides it from that tile's top edge down.
+  // measured 2026-12-27, the Lab's Play original: the jumping fountains sunk a
+  // step into a freeform zoo's entrance, their stone sides out of sight. Here
+  // the ground's drawn first, all of it, so the thing's cut along those edges
+  // instead, in narrow strips
+  // (ours: the highest ground within nine tiles of each, made once a change
+  // of the map, so nothing's looked for where the ground is level)
+  constexpr int kNear = 9;
+  const int mapW = map.getWidth(), mapH = map.getHeight();
+  if (this->nearHighestOf != &map || this->nearHighestGeneration != map.getGeneration()) {
+    this->nearHighestOf = &map;
+    this->nearHighestGeneration = map.getGeneration();
+    std::vector<int> row(static_cast<size_t>(mapW) * mapH), &all = this->nearHighest;
+    all.assign(row.size(), -1000000);
+    auto spread = [](const std::vector<int> &from, std::vector<int> &to, int lines, int length, int line, int step) {
+      for (int l = 0; l < lines; l++)
+        for (int i = 0; i < length; i++) {
+          int best = -1000000;
+          for (int j = std::max(0, i - kNear); j <= std::min(length - 1, i + kNear); j++)
+            best = std::max(best, from[static_cast<size_t>(l) * line + static_cast<size_t>(j) * step]);
+          to[static_cast<size_t>(l) * line + static_cast<size_t>(i) * step] = best;
+        }
+    };
+    for (int y = 0; y < mapH; y++)
+      for (int x = 0; x < mapW; x++)
+        if (const MapTile *t = map.getTile(x, y))
+          all[static_cast<size_t>(y) * mapW + x] = *std::max_element(t->cornerHeight, t->cornerHeight + 4);
+    spread(all, row, mapH, mapW, mapW, 1);
+    spread(row, all, mapW, mapH, 1, mapW);
+  }
+  std::vector<Drawn> cut;
+  for (Drawn &d : drawn) {
+    if (!d.onGround || !d.art || d.custom)
+      continue;
+    const int cx = static_cast<int>(std::floor(d.gx)), cy = static_cast<int>(std::floor(d.gy));
+    if (cx < 0 || cy < 0 || cx >= mapW || cy >= mapH)
+      continue;
+    const float highest = static_cast<float>(this->nearHighest[static_cast<size_t>(cy) * mapW + cx]);
+    if (highest <= d.gz + 0.01f)
+      continue;
+    float L, T, R, B;
+    if (!d.art->anchoredBounds(d.sx, d.sy, d.side, L, T, R, B))
+      continue;
+    if (d.clip) {
+      L = std::max(L, d.clipX0);
+      R = std::min(R, d.clipX1);
+    }
+    if (L >= R)
+      continue;
+    // The higher tiles near it: each corner's place on the screen, where it
+    // would be at the thing's own height, and its back corner
+    struct Higher { SDL_FPoint at[4]; float level[4]; float backX, backDepth; };
+    std::vector<Higher> higher;
+    const float unitPx = view.getHeightUnitPixels(), half = view.getTileWidth() * 0.5f;
+    const float rise = highest - d.gz + std::max(0.0f, B - d.sy) / unitPx;
+    const int reach = std::min(kNear, static_cast<int>(std::ceil(rise + d.reach)) + 1);
+    static const int dx[4] = {0, 1, 1, 0}, dy[4] = {0, 0, 1, 1};
+    static const int corner[4] = {CORNER_X0Y0, CORNER_X1Y0, CORNER_X1Y1, CORNER_X0Y1};
+    for (int ty = cy - reach; ty <= cy + reach; ty++)
+      for (int tx = cx - reach; tx <= cx + reach; tx++) {
+        const MapTile *t = map.getTile(tx, ty);
+        if (!t || static_cast<float>(*std::max_element(t->cornerHeight, t->cornerHeight + 4)) <= d.gz + 0.01f)
+          continue;
+        Higher q;
+        q.backDepth = 1e9f;
+        for (int k = 0; k < 4; k++) {
+          const float h = static_cast<float>(t->cornerHeight[corner[k]]);
+          float depth;
+          view.worldToScreenF(static_cast<float>(tx + dx[k]), static_cast<float>(ty + dy[k]), h, q.at[k].x, q.at[k].y, depth);
+          q.level[k] = q.at[k].y + (h - d.gz) * unitPx;
+          if (depth < q.backDepth)
+            q.backDepth = depth, q.backX = q.at[k].x;
+        }
+        higher.push_back(q);
+      }
+    if (higher.empty())
+      continue;
+    // (a strip of a big one is sorted by the depth at its middle, a quarter
+    // tile wide; the first and last reach further out)
+    const float quarter = std::max(4.0f, view.getTileWidth() / 4.0f);
+    float middle = 0;
+    if (d.clip)
+      middle = d.clipX1 - d.clipX0 <= quarter * 1.25f ? (d.clipX0 + d.clipX1) * 0.5f
+               : d.clipX1 < d.sx                      ? d.clipX1 - quarter * 0.5f
+                                                      : d.clipX0 + quarter * 0.5f;
+    // (the highest of those in front of it over a column: 1e9 for none)
+    auto topAt = [&](float x) {
+      float best = 1e9f;
+      for (const Higher &q : higher) {
+        if (std::fabs(x - q.backX) >= half)
+          continue;
+        const float at = d.clip && std::fabs(middle) < 1e8f ? std::min(half, std::fabs(middle - q.backX))
+                                                            : std::fabs(x - q.backX);
+        if (q.backDepth + at / half < d.depth)
+          continue;
+        for (int k = 0; k < 4; k++) {
+          const int j = (k + 1) & 3;
+          const float x0 = q.at[k].x, x1 = q.at[j].x;
+          if (x < std::min(x0, x1) || x > std::max(x0, x1) || std::fabs(x1 - x0) < 0.01f)
+            continue;
+          const float s = (x - x0) / (x1 - x0), y = q.at[k].y + (q.at[j].y - q.at[k].y) * s;
+          if (y < q.level[k] + (q.level[j] - q.level[k]) * s - 0.5f)
+            best = std::min(best, y);
+        }
+      }
+      return best;
+    };
+    // (strips two pixels wide, as the tiles' edges step; ones cut alike joined)
+    const size_t first = cut.size();
+    bool any = false;
+    for (float x = std::floor(L); x < R; x += 2.0f) {
+      float y = std::min(d.clipY1, topAt(x + 1.0f));
+      if (y >= B)
+        y = 1e9f;
+      else
+        any = true;
+      if (cut.size() > first && cut.back().clipY1 == y) {
+        cut.back().clipX1 = std::min(x + 2.0f, d.clip ? d.clipX1 : 1e9f);
+        continue;
+      }
+      Drawn strip = d;
+      strip.clip = true;
+      strip.clipX0 = d.clip ? std::max(x, d.clipX0) : x;
+      strip.clipX1 = std::min(x + 2.0f, d.clip ? d.clipX1 : 1e9f);
+      strip.clipY1 = y;
+      cut.push_back(strip);
+    }
+    if (!any) {
+      cut.resize(first);
+      continue;
+    }
+    d.art = nullptr; // (its strips instead)
+  }
+  if (!cut.empty()) {
+    drawn.erase(std::remove_if(drawn.begin(), drawn.end(), [](const Drawn &d) { return !d.art && !d.custom; }), drawn.end());
+    cut.erase(std::remove_if(cut.begin(), cut.end(), [](const Drawn &d) { return d.clipY1 < -2.0f; }), cut.end());
+    drawn.insert(drawn.end(), cut.begin(), cut.end());
   }
   std::stable_sort(drawn.begin(), drawn.end(),
                    [](const Drawn &a, const Drawn &b) { return a.depth < b.depth; });

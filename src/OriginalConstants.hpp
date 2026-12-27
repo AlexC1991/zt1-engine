@@ -547,6 +547,26 @@ inline constexpr int dinoDungNameIdFirst = 0x17ce, dinoDungNameIdLast = 0x17d0;
 inline constexpr int copraliteRockNameId = 0x23f0;
 } // namespace Cheat
 
+// The zoo view's marks (its +0x4f8..+0x50c, set in uiSettingsLoad 0x51f80c;
+// read in the running game: 0xe1e1 yellow - pointed at, 0xe100 green - can go
+// there, 0xe1 red - can't, or the bulldozer's, 0x70e1 orange): a marked
+// thing's every pixel is half its own colour and half the mark's. measured
+// 12-27: a restroom held, then put down, pixel by pixel: 195,142,52 held
+// 97,183,26; in red 209,71,26; pointed at 209,183,26 - its shadow too
+namespace Mark {
+inline constexpr int full = 0xe1, half = 0x70;
+} // namespace Mark
+
+// What's pointed at gives its name (zoo.exe 0x4fb45d), but one type: the
+// outside world's parked cars and lorries (cNameID 6138) say nothing
+inline constexpr int namelessWhenPointedAt = 6138;
+// A pile of food's name says how much is left (zoo.exe 0x4fd3d4, its level
+// 0x4fd494): its type's name with string 6450 + the level - "Meat %s" and
+// "(almost empty)", "(half full)", "(full)" - under 0.3333 (0x635560) of a
+// whole pile 0, under 0.6667 (0x635564) 1, else 2
+inline constexpr int foodLevelText = 6450;
+inline int foodLevel(float share) { return share < 0.3333f ? 0 : share < 0.6667f ? 1 : 2; }
+
 // A show wants its specialist, and opens its stands, this many seconds before
 // its start (showWaitingTick 0x59e773 through 0x59ec16: 0x3c at 0x6355bc)
 inline constexpr float showCallLead = 60;

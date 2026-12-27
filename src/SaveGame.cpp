@@ -298,6 +298,8 @@ static int restoreOriginalFilters(const ZooReader &reader, Fences &fences, const
     const auto &kind = fences.filterType();
     int x = static_cast<int>(std::floor(obj.x / 64.0f - kind.footprintX * 0.5f + 0.001f));
     int y = static_cast<int>(std::floor(obj.y / 64.0f - kind.footprintY * 0.5f + 0.001f));
+    // (the way it was saved, where that's a tank's wall)
+    fences.filterFacing = static_cast<int>(obj.direction & 6);
     if (fences.placeFilter(x, y, map)) {
       auto *filter = fences.filter(static_cast<int>(fences.filters().size()) - 1);
       if (obj.filterHealth >= 0)
@@ -325,6 +327,7 @@ static int restoreOriginalFilters(const ZooReader &reader, Fences &fences, const
     }
   }
   fences.selectFilter(previous);
+  fences.filterFacing = 2;
   return missed;
 }
 
@@ -486,6 +489,7 @@ bool SaveGame::loadOriginal(World &world, ZooSim &sim, UiGameScreen &hud) {
     // (its content filter: loadZoo 0x453162 -> ui_buya_4f06a5, a value not
     // one of the four All)
     hud.setFilter(15, z.contentFilter <= 3 ? static_cast<int>(z.contentFilter) : 0);
+    hud.setTerraformSize(z.getView()[4]);
   }
   return true;
 }
@@ -1608,6 +1612,7 @@ std::string SaveGame::checkOriginalImport(World &world) {
           const auto &after=importedView.getCamera();
           check("current camera export/import turn "+std::to_string(turn)+" zoom "+std::to_string(zoom),
                 ok&&importedView.getRotation()==turn&&after.zoom==zoom&&
+                (testHud.terraformSize()==0||v[4]==testHud.terraformSize())&&
                 std::abs(after.x-cam.x)<=1&&std::abs(after.y-cam.y)<=1);
         }
         world.worldRenderer.rotateView(turnBefore-world.worldRenderer.getRotation());
@@ -2123,7 +2128,9 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
       for (size_t c = 0; c < picks.size(); c++)
         po.setColour(x, static_cast<int>(c), picks[c]);
     }
-    if (x.art && x.bought)
+    // (the map's own as well: without, a building that came with the map lost
+    // its people, its smoke and its click once saved and loaded)
+    if (x.art && !x.fence)
       po.loadLayers(x);
     if (!x.art) missingContent(i, PlacedObjects::fileOf(x));
     if (x.art) po.list.push_back(x);
@@ -2569,6 +2576,8 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
           sim.openedDayOf(PlacedObjects::Object::kUnknownDay, x.placedMonth, static_cast<int>(sim.history().size()));
       x.monthsRunning = std::max(1, Original::monthsSince(x.builtDay, sim.today()));
     }
+  // (a zoo saved before 12-27 kept them facing the tank's middle)
+  f.faceFilters();
   // Items
   world.items.list.clear();
   for (uint32_t n = i.count(); n > 0 && !i.bad; n--) {
@@ -2862,6 +2871,7 @@ bool SaveGame::load(const std::string &path, World &world, ZooSim &sim, UiGameSc
       ZooReader decoded;
       if (!decoded.load(original) || !decoded.hasGame()) return false;
       world.zooReader = std::move(decoded);
+      hud.setTerraformSize(world.zooReader.getView()[4]); // (0x5929a5)
     } else world.zooReader = ZooReader();
     i.at += size;
   }
@@ -3286,6 +3296,8 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   z.view[1] = (4-turn)&3;
   z.view[2] = int32_t(std::lround((originX[turn]*32-camera.x)*scale-camera.screenCenterX/world.viewScale));
   z.view[3] = int32_t(std::lround((originY[turn]*16-camera.y)*scale-camera.screenCenterY/world.viewScale));
+  if (hud.terraformSize() > 0)
+    z.view[4] = hud.terraformSize(); // (the terrain brush, read back at 0x5929a5)
   z.startCameraX=std::clamp(world.guests.entranceX>=0?world.guests.entranceX:z.startCameraX,0,map.width-1);
   z.startCameraY=std::clamp(world.guests.entranceY>=0?world.guests.entranceY:z.startCameraY,0,map.height-1);
   for(int y=0;y<map.height;++y)for(int x=0;x<map.width;++x) {
