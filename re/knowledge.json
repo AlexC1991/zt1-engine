@@ -4144,6 +4144,13 @@
    "provisional": false,
    "summary": "Reads an integer from a parsed config file: cfgLookupValue (0x4098c1) then the whole-number reader 0x405218 (after an empty-string check); false when the key is missing"
   },
+  "0x409cf3": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "cfgSectionLines",
+   "provisional": false,
+   "summary": "A config section's lines ([Sells], [Satisfies]) as a list of strings, out of a sorted tree: the alphabet's order, not the file's"
+  },
   "0x409ee3": {
    "by": "Claude",
    "confidence": "sure",
@@ -4297,6 +4304,13 @@
    "provisional": false,
    "summary": "Returns +0x17e - class slot 0xc4 of ZTAnimalType, ZTGuestType, ZTHelicopterType, ZTKeeperType, ZTMaintType, ZTStaffType, ZTTourGuideType, ZTUnitType"
   },
+  "0x40fcdb": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "zooViewSetHovered",
+   "provisional": false,
+   "summary": "The zoo view's pointed-at unit (+0x434) set: the old one's colour let go, the new one's set through its class slot 0xd0(1, &colour); 0 = none"
+  },
   "0x40fd7f": {
    "by": "batty251 (from the live steps: same class slot as ZTFoodType's)",
    "class": "ZTAmbientAnimalType",
@@ -4312,6 +4326,13 @@
    "name": "isKindOf",
    "provisional": false,
    "summary": "True if the class name asked about is its own, the base 'objects' (0x638670), or what its className (slot 0x14) returns: how the game asks 'is this a ...?' (the rating, predators, fence state call it) - read: its own name is 0x6386c0, 'food'"
+  },
+  "0x41028c": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "unitSetMark",
+   "provisional": false,
+   "summary": "A unit's mark (class slot 0xd0): flag +0x144, colour +0x134. A marked unit is drawn half its own colour and half the mark's, its shadow too (measured 12-27)"
   },
   "0x410309": {
    "by": "batty251 (getters and setters in the class tables, read one by one)",
@@ -7394,6 +7415,13 @@
    "name": "guestDrawPalette",
    "provisional": false,
    "summary": "ZTGuest class slot 0x50: the palette it's drawn with - cSickPalName's (type +0x2cc) while +0x336"
+  },
+  "0x4342ac": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "drawWorldInOrder",
+   "provisional": false,
+   "summary": "Draws the world by its order list (+0x1800, kept up to date by the code after 0x4ccb95): -2 and a tile's index draws its ground (0x432ed2) once, then its shadows if a path; -3 the things standing on that tile (0x4330ae); -6..-9 the fence in one of its four slots (+0x16b4..+0x16c0). So ground is drawn among the things: a higher tile in front hides what's sunk behind it"
   },
   "0x434899": {
    "by": "Claude",
@@ -14481,6 +14509,20 @@
    "source": "gx/gxpalette.cpp",
    "summary": "Named by its own debug text (\"GXPalette::create - ...\")"
   },
+  "0x4adff8": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tileGroundRender",
+   "provisional": false,
+   "summary": "Draws one ground tile's picture with Direct3D (call 0x4aca29 in tileGroundPicture 0x4ac218), by its slope code turned with the view (0x4ac28d: >>2, <<6 a turn, so the light keeps to the screen): five points - four corners 3 apart, heights x 1.225 (0x630bbc), and a middle - in four triangles. Fold along the level pair of opposite corners, the lower of two (0x4ae088). Normals of the tile's own two halves only: the fold's ends and the middle take their average, the other two corners their half's; normalised (render state 0x8f). Lit by terrain/tilevar.cfg's two lights (0x464284..)"
+  },
+  "0x4ae4b3": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "tileDrawTriangles",
+   "provisional": false,
+   "summary": "Draws the tile's five points (+0xc4, 36 bytes each, FVF 0x152) as four triangles (indices +0x178), one terrain layer, the corners' alphas given"
+  },
   "0x4aecb2": {
    "by": "batty251",
    "confidence": "likely",
@@ -15420,6 +15462,13 @@
    "provisional": true,
    "summary": "Works on terraforming (ui/teraform.lyt): Cancelbutton, SaveButton"
   },
+  "0x4da045": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "bulldozerButtonEnable",
+   "provisional": false,
+   "summary": "Lights (1) or greys (0) the bulldozer button 0x404: greyed as Modify Terrain is shown (0x4da4ef), lit as it hides (0x4da450)"
+  },
   "0x4da07d": {
    "by": "batty251 (read its code, from the recording it alone ran in: opening the Construction panel)",
    "confidence": "likely",
@@ -16138,6 +16187,13 @@
    "provisional": false,
    "summary": "Hire Staff's list refilled: the staff types, the DRT base (0x1f5f) if available (+0xcc, 0x4e8cc8), drawn facing 0x63e46c (0x4e90c2), the last type (0x63e474) picked again (0x4e9fea, personel_Staff_click)"
   },
+  "0x4e6ef3": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "personelStaffSort",
+   "provisional": false,
+   "summary": "Hire Staff's list sorted by personelStaffRank 0x4e6fd6, called by personelListFill 0x4e6bbd"
+  },
   "0x4e6f87": {
    "by": "batty251 (read every uiRegisterHandler call; element names from the game's layout files)",
    "confidence": "likely",
@@ -16151,6 +16207,13 @@
    "name": "personel_Panel_show",
    "provisional": false,
    "summary": "UI handler (registered with uiRegisterHandler): personel:LayoutInfo shown (opened)"
+  },
+  "0x4e6fd6": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "personelStaffRank",
+   "provisional": false,
+   "summary": "Hire Staff's sort: a staff type's rank by its class - keepers (scientist and marine specialist among them) first, tour guides, then maintenance workers. The DRT base isn't sorted, it's added after the list"
   },
   "0x4e7364": {
    "by": "Claude",
@@ -16287,6 +16350,13 @@
    "provisional": false,
    "summary": "UI handler (registered with uiRegisterHandler): infoanm:CloseWindow clicked"
   },
+  "0x4ed85d": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "drawSelectArrow",
+   "provisional": false,
+   "summary": "The selection arrow over a thing (class slot 0x5c of every kind): by its footprint (slot 0x94) selsmall 0x643490 up to 1 each way, sellarge 0x6431c0 over 4 either way, else selmed 0x6430e8; drawn a quarter of its picture's x offset left, and y offset + half the arrow + 5 over it (0x4329f0's frame; the background frame where it has one, 0x488081). Engine: SelectArrow::over"
+  },
   "0x4edbfc": {
    "by": "batty251 (read its code, from the recordings it alone ran in: Zoo Status, its graphs, selecting a guest, funding research)",
    "confidence": "likely",
@@ -16305,9 +16375,9 @@
    "by": "Claude",
    "class": "",
    "confidence": "likely",
-   "name": "drtPanelHelicopterShow",
-   "provisional": true,
-   "summary": "drt_Panel_show 0x48ccc1's helper: TrackDRT shown with its helicopter in it (named from the comment in our code that cites it, not re-read)"
+   "name": "uiShowInRoundWindow",
+   "provisional": false,
+   "summary": "A unit's picture put in a panel's round window (animal, guest, staff and DRT panels): the type's idle animation (+0xb0) facing SE (4), placed at (-30005, -30005) = centred, not clipped, played by the game's clock 0x638f68"
   },
   "0x4ee4c9": {
    "by": "batty251 (the UI element numbers it asks uiFind for, from the game's layout files)",
@@ -16985,6 +17055,20 @@
    "provisional": false,
    "summary": "Removes the filter's two bubble objects (+0x1a0 and +0x1a4 are ids looked up in the world, told slot 0xa8 to go) and clears both"
   },
+  "0x4fb45d": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "zooViewPointerName",
+   "provisional": false,
+   "summary": "What the pointer's on says its name by the pointer: the pointed-at unit's own (+0x108); a fence piece only when its type key starts with 'g' (a gate: its exhibit's name); a path nothing; a type named 6138 (jeep1.ai) nothing; a tank wall's top its hint 1079. Seen in the original 2026-12-27: benches, trees, rocks, docks, 'Meat (full)', 'Large Poo' unlit; buildings, gates, the entrance (the zoo's name) lit. Engine: World::pointedThing, mouseMove"
+  },
+  "0x4fb681": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "zooViewHoverColour",
+   "provisional": false,
+   "summary": "The colour a pointed-at unit is marked with: the zoo view's +0x508 (red) with the bulldozer out, else +0x4f8 (yellow)"
+  },
   "0x4fb995": {
    "by": "Claude",
    "confidence": "sure",
@@ -17041,6 +17125,20 @@
    "name": "create",
    "provisional": false,
    "summary": "ZTFoodType's create (its table's slot 0x5c): a new object of its class / Confirmed: class slot 0x5c of ZTFoodType - creates its object (the object's constructor stores its class table)"
+  },
+  "0x4fd3d4": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "foodNameSet",
+   "provisional": false,
+   "summary": "A food pile's name: its type's name as a format ('Meat %s') with string 6450 + foodLevel, set through slot 0x1c. Engine: ZooItems::nameOf"
+  },
+  "0x4fd494": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "foodLevel",
+   "provisional": false,
+   "summary": "How full a food pile is: +0x154 over the type's +0x118 (at least 1): under 0.3333 (0x635560) 0, under 0.6667 (0x635564) 1, else 2. Engine: Original::foodLevel"
   },
   "0x4fd66a": {
    "by": "batty251 (the task class tables read from memory; unitMakeTask, the shared tick 0x43679e)",
@@ -17217,6 +17315,13 @@
    "name": "scenarioDtor",
    "provisional": false,
    "summary": "The scenario manager's deleting destructor (class slot 0)"
+  },
+  "0x5054f6": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "tankFilterFacing",
+   "provisional": false,
+   "summary": "The way a tank filter would stand on a tile: round its four sides (north, east, south, west: 0,2,4,6), each with a wall on it (tile +0x14) and a tank beyond that has no filter (habitat +0x1b0 == -1); the way it's held (2nd argument) if that's one, else the last of them; -1 none (message 10517)"
   },
   "0x50558c": {
    "by": "Claude",
@@ -18416,6 +18521,13 @@
    "name": "loadConfig",
    "provisional": true,
    "summary": "Reads UIGraph's config keys (VertPaddingPct...) into its fields"
+  },
+  "0x51efcd": {
+   "by": "Claude",
+   "confidence": "likely",
+   "name": "loadSelectArrows",
+   "provisional": false,
+   "summary": "Loads ui/select/selsmall (0x643490), selmed (0x6430e8) and sellarge (0x6431c0)"
   },
   "0x51f59b": {
    "by": "Lab loader mapper",
@@ -50641,6 +50753,151 @@
    "by": "Claude",
    "on": "2026-12-27",
    "what": "Note at 0x415143: Read 2026-12-27: the route search gives up once it has made +0x78 >= +0x3c tiles (500, set in the shared pathfinder at 0x638098+0x10). measured the same day: a zoo with 4 fences broken 55 tiles and more from its two maintenance workers - their tiles on both workers' no-way lists (+0x27c), never mended in two months, only litter swept. Ours has no such limit: it gets there"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4e6fd6 personelStaffRank"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4e6ef3 personelStaffSort"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4ee2ba uiShowInRoundWindow"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x40fcdb zooViewSetHovered"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4fb681 zooViewHoverColour"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x41028c unitSetMark"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x51f80c: The zoo view (0x638068) mark colours set here: +0x4f8 yellow 0xe1e1 pointed at, +0x500 green 0xe100 can go, +0x504 and +0x508 red 0xe1 can't / bulldozer, +0x50c orange 0x70e1 in the way, +0x4fc blue"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x47158c: The Staff List's row follows the selection: called by 0x5b66b1 with -1 when a member is let go (closing Staff Information, picking them up)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x46836c: Opened with nothing picked: 0x58b5ce(0) then 0x58b5f2(0) - Modify Tank greyed, Status chosen"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4fb45d zooViewPointerName"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4fd3d4 foodNameSet"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4fd494 foodLevel"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4ba5b0: +0x128 = cSelectable, +0x129 = cDeletable (default 1): 0 and the bulldozer passes the thing by (0x509241, bulldozeRect 0x50953c, bulldozerRelease 0x509938): the entrance, docks, street lamps, food, dung, litter"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x508f36: Measured 2026-12-27: over the entrance and over a tree outside the zoo wall the bulldozer lights nothing and says no name"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x5054f6 tankFilterFacing"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Field ZTHabitat+0x1b0 = filterId"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4ed85d drawSelectArrow"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x51efcd loadSelectArrows"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x409cf3 cfgSectionLines"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x48816f: Which Building Information shuts (0x488aa0: opens) for the selected building: name id 0x1f5f (the DRT helibase) its own window, else its type's cCommerce (+0x23d): commercial infocom 0x15 or non-commercial infoncom 0x14; grandstands 0x1941 / 0x1a92 the show panel too"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4ed85d: measured 2026-12-27, the Lab's Play original: over a tank's gate the arrow goes by the ladder's picture (g/ladrin) at the platform's height; over a gate by its fence picture, small"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x473978: Nothing offered (no linked home tank with a show animal): the shown species 0x63e450 stays 0 from 0x468968, so $0.00, both arrows, the frequency off and both trick lists empty, whatever the show had. measured 2026-12-27, the Lab's Play original: freeadm-jun.zoo's Show Tank 1"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4adff8 tileGroundRender"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4ae4b3 tileDrawTriangles"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4342ac drawWorldInOrder"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x45b92f: Two tanks side by side each draw their own wall on the shared edge (measured 2026-12-27, Lab playBoth)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Named 0x4da045 bulldozerButtonEnable"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x40f26c: A held or hired unit's place: its slot 0x94 footprint on the half tiles (1: a quarter's middle; 2: the tile's middle; 4: its corner), measured on a zookeeper, a guest-size unit, leopard, tapir, camel and dolphin"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "what": "Note at 0x4ded90: Held things' animation: the placing node's +8 is 'fits here' (set at 0x4df030, cleared by each refusal); while set, 0x4df3b9 gives the held thing's slot 0x40 (unitAnimAdvance) the real ms since the last frame (0x6394cc), paused or not. Not affording it leaves +8 set. Measured 2026-12-27 paused: a zookeeper on open ground and a camel in its pen moved, a zookeeper outside the wall and the camel on open ground stood on one frame"
   }
  ],
  "notes": {
@@ -51581,8 +51838,8 @@
   },
   "0x40f26c": {
    "by": "Claude",
-   "on": "2026-11-19",
-   "text": "plumbing: container, allocator or string template code - it calls only the allocator, the C runtime and other such code (found by call pattern, not read one by one)"
+   "on": "2026-12-27",
+   "text": "A held or hired unit's place: its slot 0x94 footprint on the half tiles (1: a quarter's middle; 2: the tile's middle; 4: its corner), measured on a zookeeper, a guest-size unit, leopard, tapir, camel and dolphin"
   },
   "0x40f2f8": {
    "by": "Claude",
@@ -54086,8 +54343,8 @@
   },
   "0x45b92f": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "Param 4 (the 4th, char) gates the sink: 0 - no initialSink taken off (0x45bb26). 0x44e389 passes its own flag through. Ported #274: Fences::makeTank floors from the tiles' average height (+0x3c = MapTile::height, the corner tileCornerHeight 0x40f4f9 returns as it is), truncated, less the sink, clamped -12..12 (0x458c6a)"
+   "on": "2026-12-27",
+   "text": "Two tanks side by side each draw their own wall on the shared edge (measured 2026-12-27, Lab playBoth)"
   },
   "0x45bc0f": {
    "by": "Claude",
@@ -54123,6 +54380,11 @@
    "by": "Claude",
    "on": "2026-11-17",
    "text": "mulhab_Panel_hide: the exhibit pick cleared (0x58b5ce(0), as mulhab_Panel_show), info panels back (0x4ef99b(0)), the Exhibit List button 0x41a off, a selected fence (gate) deselected (0x4ef75b), 0x4681b5. Ours r10: the list's pick cleared on open and shut (setPanelOpen)"
+  },
+  "0x46836c": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Opened with nothing picked: 0x58b5ce(0) then 0x58b5f2(0) - Modify Tank greyed, Status chosen"
   },
   "0x4690cd": {
    "by": "Claude",
@@ -54224,6 +54486,11 @@
    "on": "2026-11-16",
    "text": "Round 7: 10307 'Entering %s' is pushed nowhere in zoo.exe (no 0x2843 immediate); task 0x65/0x7e show 10303 'Going to %s' (10306 when the destination is zoo ground), task 0x7f 10306, task 1 10304. Ours now matches for entering and after the duties"
   },
+  "0x47158c": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "The Staff List's row follows the selection: called by 0x5b66b1 with -1 when a member is let go (closing Staff Information, picking them up)"
+  },
   "0x4715ed": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -54246,8 +54513,8 @@
   },
   "0x473978": {
    "by": "Claude",
-   "on": "2026-11-25",
-   "text": "Species list filled (0x47375c); no row matching the show's species (0x64e810 stays -1) -> row 0 selected, and 0x474ced takes it: a new show opens on the first offered species (measured 11-25: Orca)"
+   "on": "2026-12-27",
+   "text": "Nothing offered (no linked home tank with a show animal): the shown species 0x63e450 stays 0 from 0x468968, so $0.00, both arrows, the frequency off and both trick lists empty, whatever the show had. measured 2026-12-27, the Lab's Play original: freeadm-jun.zoo's Show Tank 1"
   },
   "0x4743cf": {
    "by": "Claude",
@@ -54528,6 +54795,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: a getter - returns the float at +0x1ac (a building's price, read by the price up/down buttons); no rule (round 17, read)"
+  },
+  "0x48816f": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Which Building Information shuts (0x488aa0: opens) for the selected building: name id 0x1f5f (the DRT helibase) its own window, else its type's cCommerce (+0x23d): commercial infocom 0x15 or non-commercial infoncom 0x14; grandstands 0x1941 / 0x1a92 the show panel too"
   },
   "0x488446": {
    "by": "Claude",
@@ -55432,7 +55704,7 @@
   "0x4ba5b0": {
    "by": "Claude",
    "on": "2026-12-27",
-   "text": "Dead-look keys (each == 1): cDeadOnLand +0x136, cDeadOnFlatWater +0x137, cDeadUnderwater +0x138, cSurface +0x131, cSubmerge +0x132, cOnlySwims +0x133, cHeight +0x64 (default 0), cDeadStateHeight +0x124 (default the old +0x64), cBlocksLOS, cAvoidEdges +0x74. Engine: PlacedObjects::loadLayers (#240) (Claude, 2026-11-17). cSelectable: default 0, kept as type +0x128 (1 only when the file says 1). measured: 2026-12-27, the Lab's Play original: a click opens Building Information for a restroom and stands (1); nothing for a pine, a lean-to, a wood shelter, a bench, a trash can or a rock (0 or not given)."
+   "text": "+0x128 = cSelectable, +0x129 = cDeletable (default 1): 0 and the bulldozer passes the thing by (0x509241, bulldozeRect 0x50953c, bulldozerRelease 0x509938): the entrance, docks, street lamps, food, dung, litter"
   },
   "0x4bae0a": {
    "by": "Claude",
@@ -55916,8 +56188,8 @@
   },
   "0x4ded90": {
    "by": "Claude",
-   "on": "2026-11-25",
-   "text": "Measured 11-25 (MM tutorial 2): the snap at 0x4df6f9 (slot 0x94 footprint: 1 -> quarter middle, else tile middle/corner by half the footprint odd/even, then 0x40f26c) runs for every held unit, animals too - the orca (4x6) went down at 31.0, 34.5. Engine: World adopt preview"
+   "on": "2026-12-27",
+   "text": "Held things' animation: the placing node's +8 is 'fits here' (set at 0x4df030, cleared by each refusal); while set, 0x4df3b9 gives the held thing's slot 0x40 (unitAnimAdvance) the real ms since the last frame (0x6394cc), paused or not. Not affording it leaves +8 set. Measured 2026-12-27 paused: a zookeeper on open ground and a camel in its pen moved, a zookeeper outside the wall and the camel on open ground stood on one frame"
   },
   "0x4df3e8": {
    "by": "Claude",
@@ -56101,8 +56373,8 @@
   },
   "0x4ed85d": {
    "by": "Claude",
-   "on": "2026-11-21",
-   "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
+   "on": "2026-12-27",
+   "text": "measured 2026-12-27, the Lab's Play original: over a tank's gate the arrow goes by the ladder's picture (g/ladrin) at the platform's height; over a gate by its fence picture, small"
   },
   "0x4eda10": {
    "by": "Claude",
@@ -56814,6 +57086,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x508f36": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "Measured 2026-12-27: over the entrance and over a tree outside the zoo wall the bulldozer lights nothing and says no name"
+  },
   "0x509071": {
    "by": "Claude",
    "on": "2026-11-16",
@@ -56988,6 +57265,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x51f80c": {
+   "by": "Claude",
+   "on": "2026-12-27",
+   "text": "The zoo view (0x638068) mark colours set here: +0x4f8 yellow 0xe1e1 pointed at, +0x500 green 0xe100 can go, +0x504 and +0x508 red 0xe1 can't / bulldozer, +0x50c orange 0x70e1 in the way, +0x4fc blue"
   },
   "0x525961": {
    "by": "Claude",
@@ -183440,6 +183722,13 @@
      "name": "tankBaseStepPrice",
      "summary": "Tanks: a base step's price: tiles x world float +0x64 (0x459b19); the panel's 4882",
      "type": "float"
+    },
+    "0x1b0": {
+     "by": "Claude",
+     "confidence": "likely",
+     "name": "filterId",
+     "summary": "The id of the tank's filter (-1 none); let go when the filter's gone (0x5055d8)",
+     "type": "int"
     }
    },
    "size": 512,
