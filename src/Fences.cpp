@@ -3236,10 +3236,12 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     view.worldToScreenF(static_cast<float>(bx), static_cast<float>(by), static_cast<float>(h1), s1x, s1y, d1);
     if (s0x > s1x) {
       std::swap(s0x, s1x);
+      std::swap(s0y, s1y);
       std::swap(d0, d1);
     }
-    // (its line on the ground, for the big animals' strips: sideOfFences)
+    // (its line on the ground, for what stands against it: sideOfFences)
     d.lineAxis = ay == by ? 0 : 1;
+    d.laid = placed;
     d.lineAt = static_cast<float>(ay == by ? ay : ax);
     d.lineFrom = static_cast<float>(ay == by ? std::min(ax, bx) : std::min(ay, by));
     {
@@ -3258,6 +3260,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     left.clipX1 = sx;
     left.sx0 = s0x;
     left.sx1 = sx;
+    left.foot0 = s0y;
+    left.foot1 = right.foot0 = (s0y + s1y) * 0.5f;
+    right.foot1 = s1y;
     right.depth = (d0 + 3 * d1) / 4;
     right.clipX0 = sx;
     right.clipX1 = 1e9f;
@@ -4176,7 +4181,9 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
                    : st == FilterState::Broken  ? (fk.broken ? fk.broken : fk.off)
                    : st == FilterState::Decayed ? fk.decayed
                                                 : fk.idle;
-    bool red = this->highlightFilter == static_cast<int>(&f - this->filterList.data());
+    const int at = static_cast<int>(&f - this->filterList.data());
+    bool red = this->highlightFilter == at ||
+               std::find(this->filtersInTheWay.begin(), this->filtersInTheWay.end(), at) != this->filtersInTheWay.end();
     const bool yellow = !red && this->hoverFilter == static_cast<int>(&f - this->filterList.data());
     a = a ? a : fk.idle;
     addFilter(f, a, red || yellow,
@@ -4209,18 +4216,27 @@ void Fences::collect(const WorldRenderer &view, const WorldMap &map,
     SDL_Color tint = this->previewFilterFit == Fit::Ok       ? Animation::kFits
                      : this->previewFilterFit == Fit::Outside ? Animation::kRefused
                                                               : Animation::kInTheWay;
+    const size_t first = out.size();
     addFilter(f, fk.idle, true, tint);
+    for (size_t k = first; k < out.size(); k++) // (held: Fences::heldOver, filter1.ai's footprint 2 x 2)
+      out[k].over = heldOver(this->previewFilterFit == Fit::Ok, 2, 2);
   }
   if (this->previewType >= 0)
     for (const auto &pv : this->preview) {
       Piece p = ownerFor(pv.first, map);
       if(this->deleting)if(const Piece *placed=this->at(pv.first))p=*placed;
       p.type = this->previewType;
+      const size_t first = out.size();
       add(pv.first, p, this->previewType, true,
           pv.second ? Animation::kFits
           : this->deleting || this->fit(pv.first, map) == Fit::Outside
               ? Animation::kRefused
               : Animation::kInTheWay);
+      // (a piece held that can't go there: over everything, as anything held -
+      // heldOver; the bulldozer's mark isn't held)
+      if (!this->deleting)
+        for (size_t k = first; k < out.size(); k++)
+          out[k].over = heldOver(pv.second, 0, 0);
     }
 }
 
@@ -4295,30 +4311,153 @@ void Fences::drawWater(SDL_Renderer *renderer, const WorldRenderer &view,
 }
 
 
-void Fences::sideOfFences(std::vector<Drawable> &list) {
+// What stands on the open ground, against the fences in its own columns. The
+// original draws a unit whole, on its own tile's turn, in groups of tiles no
+// fence divides (order builder zoo.exe 0x491210, replay 0x4342ac / 0x4330ae):
+// a group's back fences, then all its units, then its front fences (0x4919df,
+// 0x491ad7, 0x491bf4, 0x491cd0) - and each tile's ground with its own group
+// (0x491562, 0x491813), the ground outside a front fence later, over whatever
+// of the unit's picture hangs past the fence's foot.
+// measured 2026-12-31, the Lab's Play original and ours on the same zoo:
+// elephants, hippos, bison, tigers and dinosaurs stood against each side of
+// their fences. Sorted by depth alone, a head or tail came over the front
+// fence beside it, and feet and shadows showed on the grass outside.
+// ours: the ground's drawn first, all of it, and the fences in halves by
+// depth, so the picture's cut into columns instead, each put behind or over
+// the piece there and ended at a front one's foot. A group is taken as the
+// exhibit (or the zoo outside them all). Not copied: a loose fence that shuts
+// nothing off, along a row, is inside one group there (only the rows' first
+// tiles are tested, 0x491e2f), so a foot past it still shows
+void Fences::sideOfFences(std::vector<Drawable> &list, const WorldRenderer &view, float width, float height) const {
   std::vector<size_t> pieces;
+  float widest = 0;
   for (size_t i = 0; i < list.size(); i++)
-    if (list[i].lineAxis >= 0)
+    if (list[i].lineAxis >= 0) {
       pieces.push_back(i);
+      widest = std::max(widest, list[i].sx1 - list[i].sx0);
+    }
   if (pieces.empty())
     return;
-  for (Drawable &s : list) {
-    if (!s.animalStrip)
+  std::sort(pieces.begin(), pieces.end(), [&](size_t a, size_t b) { return list[a].sx0 < list[b].sx0; });
+  const float tile = view.getTileWidth();
+  // (a level fence's foot moves a pixel in two)
+  const float step = std::max(1.0f, tile / 32.0f);
+  struct Near {
+    float x0, x1, y0, y1, depth;
+    bool behind, ground;
+    float art0, art1; // (its picture's columns: a post stands out past its end)
+  };
+  std::map<std::pair<const Animation *, CompassDirection>, std::pair<float, float>> wide;
+  auto columns = [&](const Drawable &f) {
+    auto [it, fresh] = wide.try_emplace({f.art, f.side}, 0.0f, 0.0f);
+    float l, t, r, b;
+    if (fresh && f.art && f.art->anchoredBounds(f.sx, f.sy, f.side, l, t, r, b))
+      it->second = {l - f.sx, r - f.sx};
+    // (each half's own outer end: they meet at its middle)
+    return std::pair<float, float>{f.clipX0 < -1e8f ? std::min(f.sx0, f.sx + it->second.first) : f.sx0,
+                                   f.clipX1 > 1e8f ? std::max(f.sx1, f.sx + it->second.second) : f.sx1};
+  };
+  std::vector<Near> near;
+  std::vector<Drawable> out; // (each one's columns where it was in the list)
+  out.reserve(list.size() * 2);
+  for (const Drawable &s : list) {
+    out.push_back(s);
+    if (!s.onGround || !s.art)
       continue;
-    for (size_t k : pieces) {
-      const Drawable &f = list[k];
-      // (the pieces whose columns this strip shares, near the animal)
-      if (s.clipX1 <= f.sx0 || s.clipX0 >= f.sx1)
-        continue;
-      float across = f.lineAxis == 0 ? s.wy : s.wx, along = f.lineAxis == 0 ? s.wx : s.wy;
-      if (std::fabs(across - f.lineAt) > 3.0f || along < f.lineFrom - 3.0f || along > f.lineFrom + 4.0f)
-        continue;
-      // (behind it: on its side the view draws first - which side that is
-      // turns with the view)
-      if ((across < f.lineAt) == f.lowBehind)
-        s.depth = std::min(s.depth, f.depth - 0.002f);
-      else
-        s.depth = std::max(s.depth, f.depth + 0.002f);
+    float L, T, R, B;
+    if (!s.art->anchoredBounds(s.sx, s.sy, s.side, L, T, R, B))
+      continue;
+    if (R < 0 || L > width || B < 0 || T > height)
+      continue;
+    if (s.clip) {
+      L = std::max(L, s.clipX0);
+      R = std::min(R, s.clipX1);
     }
+    if (L >= R)
+      continue;
+    const int home = this->exhibitAt(static_cast<int>(std::floor(s.gx)), static_cast<int>(std::floor(s.gy)));
+    float cx, cy, centre;
+    view.worldToScreenF(s.gx, s.gy, s.gz, cx, cy, centre);
+    near.clear();
+    bool change = false;
+    auto k = std::lower_bound(pieces.begin(), pieces.end(), L - widest - tile * 0.5f,
+                              [&](size_t a, float x) { return list[a].sx0 < x; });
+    for (; k != pieces.end() && list[*k].sx0 < R + tile * 0.5f; ++k) {
+      const Drawable &f = list[*k];
+      const auto [art0, art1] = columns(f);
+      if (art1 <= L || art0 >= R || std::max(f.foot0, f.foot1) < T || std::min(f.foot0, f.foot1) - tile * 3.0f > B)
+        continue;
+      const float across = f.lineAxis == 0 ? s.gy : s.gx, along = f.lineAxis == 0 ? s.gx : s.gy;
+      const bool behind = (across < f.lineAt) == f.lowBehind;
+      const int at = static_cast<int>(f.lineAt) - (behind == f.lowBehind ? 1 : 0), from = static_cast<int>(f.lineFrom);
+      const bool own = (f.lineAxis == 0 ? this->exhibitAt(from, at) : this->exhibitAt(at, from)) == home;
+      // (outside the exhibits only the pieces near it: the zoo goes all the
+      // way round them)
+      if ((!own || home < 0) &&
+          (std::fabs(across - f.lineAt) > 3.0f || along < f.lineFrom - 3.0f || along > f.lineFrom + 4.0f))
+        continue;
+      // (another exhibit's, or past the end of its own: by which is nearer)
+      if (!own && behind != (f.depth > centre))
+        continue;
+      const bool ground = behind && own && f.laid;
+      near.push_back({f.sx0, f.sx1, f.foot0, f.foot1, f.depth, behind, ground, art0, art1});
+      change = change || (behind ? s.depth > f.depth - 0.002f || (ground && std::min(f.foot0, f.foot1) < B)
+                                 : s.depth < f.depth + 0.002f);
+    }
+    if (!change)
+      continue;
+    out.pop_back();
+    const Drawable &whole = s;
+    Drawable strip = whole;
+    strip.clip = true;
+    strip.split = true;
+    strip.own = whole.depth;
+    // (a big one's strip is sorted at its middle, a quarter tile wide; its
+    // first and last reach further out)
+    const float quarter = std::max(4.0f, tile / 4.0f);
+    if (whole.clip)
+      strip.ownAt = whole.clipX1 - whole.clipX0 <= quarter * 1.25f ? (whole.clipX0 + whole.clipX1) * 0.5f
+                    : whole.clipX1 < whole.sx                      ? whole.clipX1 - quarter * 0.5f
+                                                                   : whole.clipX0 + quarter * 0.5f;
+    bool open = false;
+    for (float x = std::floor(L), to; x < R; x = to) {
+      // (a new column where a piece's picture starts or ends: a post is on
+      // one side of the animal whole)
+      to = x + step;
+      for (const Near &n : near)
+        for (float edge : {n.art0, n.art1})
+          if (edge > x + 0.01f && edge < to)
+            to = edge;
+      const float m = (x + to) * 0.5f;
+      float depth = whole.depth, under = 1e9f, foot = whole.clipY1;
+      for (const Near &n : near) {
+        if (m < n.art0 || m >= n.art1)
+          continue;
+        if (!n.behind) {
+          depth = std::max(depth, n.depth + 0.002f);
+          continue;
+        }
+        under = std::min(under, n.depth - 0.002f);
+        if (n.ground && m >= n.x0 && m < n.x1)
+          foot = std::min(foot, n.y0 + (n.y1 - n.y0) * (m - n.x0) / std::max(0.001f, n.x1 - n.x0));
+      }
+      depth = std::min(depth, under);
+      if (foot >= B)
+        foot = whole.clipY1;
+      if (open && strip.depth == depth && strip.clipY1 == foot) {
+        strip.clipX1 = whole.clip ? std::min(to, whole.clipX1) : to;
+        continue;
+      }
+      if (open)
+        out.push_back(strip);
+      open = true;
+      strip.depth = depth;
+      strip.clipY1 = foot;
+      strip.clipX0 = whole.clip ? std::max(x, whole.clipX0) : x;
+      strip.clipX1 = whole.clip ? std::min(to, whole.clipX1) : to;
+    }
+    if (open)
+      out.push_back(strip);
   }
+  list = std::move(out);
 }

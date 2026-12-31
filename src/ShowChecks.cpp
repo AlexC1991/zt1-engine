@@ -739,6 +739,17 @@ std::string runShowStartChecks(World &world) {
   check("continuous show completes and returns performer home",s->completed>0 && a.member(animal) && a.member(animal)->exhibit==home && !a.member(animal)->boxed);
   out<<shows.describe();
   shows.cancel(tank,"regression reset");
+  // (picked up off the platform between two shows: no longer the show's, or
+  // it was held unseen and stood still wherever it was put)
+  {
+    Shows::Show kept=*s;auto keeper=*st.member(trainer);
+    m=st.member(trainer);s->phase=Shows::Phase::Waiting;s->trainer=trainer;s->clock=7;
+    m->showTank=tank;m->phase=2;m->climbing=false;
+    shows.specialistPickedUp(trainer);
+    check("a specialist picked up off the platform is let go by its show, the wait going on",
+          m->showTank<0 && m->phase==0 && s->trainer<0 && s->clock==7);
+    *s=kept;*st.member(trainer)=keeper;
+  }
   m=st.member(trainer);m->exhibits.clear();m->showTank=-1;m->water=false;m->climbing=false;
   m->job=Staff::Job::None;m->path.clear();m->pathAt=0;m->z=0;m->workCheck=100000;m->idleLeft=100000;
   check("specialist assigned to home tank",st.assign(trainer,home,f)==0);

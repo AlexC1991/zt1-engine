@@ -20,9 +20,21 @@ void PalletManager::setOverride(const std::string &from, const std::string &to) 
   g_overrides[Utils::string_to_lower(from)] = Utils::string_to_lower(to);
 }
 
-void PalletManager::clearOverrides() { g_overrides.clear(); }
+static thread_local std::string g_paintKey;
+static thread_local std::vector<std::pair<int, uint32_t>> g_paint;
 
-bool PalletManager::overriding() { return !g_overrides.empty(); }
+void PalletManager::setPaint(const std::string &key, const std::vector<std::pair<int, uint32_t>> &entries) {
+  g_paintKey = key;
+  g_paint = entries;
+}
+
+void PalletManager::clearOverrides() {
+  g_overrides.clear();
+  g_paintKey.clear();
+  g_paint.clear();
+}
+
+bool PalletManager::overriding() { return !g_overrides.empty() || !g_paintKey.empty(); }
 
 void PalletManager::addPallet(const std::string &name, const Pallet &pallet) {
   std::lock_guard<std::mutex> lock(this->mutex);
@@ -39,6 +51,20 @@ Pallet *PalletManager::getPallet(std::string &file_name_raw) {
       file_name = o->second;
   }
   std::lock_guard<std::mutex> lock(this->mutex);
+  if (!g_paintKey.empty()) {
+    const std::string painted = file_name + "#" + g_paintKey;
+    if (this->pallet_map.contains(painted))
+      return &this->pallet_map[painted];
+    if (!this->pallet_map.contains(file_name) && this->pallet_files_map.contains(file_name))
+      this->loadPallet(file_name);
+    if (this->pallet_map.contains(file_name)) {
+      Pallet variant = this->pallet_map[file_name];
+      for (const auto &[at, colour] : g_paint)
+        if (at >= 0 && static_cast<uint32_t>(at) < variant.color_count && at < 256)
+          variant.colors[at] = colour;
+      return &(this->pallet_map[painted] = variant);
+    }
+  }
   if (this->pallet_map.contains(file_name)) {
     return &this->pallet_map[file_name];
   }

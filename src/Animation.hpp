@@ -44,10 +44,11 @@ public:
   // World art: draws the frame with its anchor point (where the object
   // stands) at x, y (logical pixels). False when it has no such frame.
   // frame >= 0 picks the frame (counted round), for art that plays (a bird
-  // flapping)
+  // flapping). shrink: drawn that many times smaller about its anchor (an
+  // icon zoom of -2: 2)
   bool drawAnchored(SDL_Renderer *renderer, float x, float y,
                     CompassDirection direction, const SDL_Color *tint = nullptr,
-                    int frame = -1);
+                    int frame = -1, int shrink = 1);
   // Its frame stretched over a four-cornered shape on the screen: dst
   // corners, each with its spot in the art (0-1 across and down), tinted
   // (a water surface tile laid exactly on its tile: drawn as art, the
@@ -85,6 +86,9 @@ public:
   // How far a frame's corner is left of and above its anchor, as its header
   // says (+6 and +4) - of art with a background frame, the background's
   SDL_Point frameReach(CompassDirection direction, int frame);
+  // A frame's own rows, as its header says (+2) - of art with a background
+  // frame, all from the background's top down
+  int frameRows(CompassDirection direction, int frame);
   // How many frames it plays (its first direction's)
   int frameCount() const { return this->frame_count; }
   // Its frame after ms of play (drawn over and over)
@@ -211,6 +215,8 @@ private:
   // Per direction: each frame's header offsets, x and y (frameReach); one,
   // the background's, for art that has one
   std::unordered_map<std::string, std::vector<SDL_Point>> frame_reaches;
+  // Per direction: each frame's own rows (frameRows), as frame_reaches
+  std::unordered_map<std::string, std::vector<int>> frame_rows;
   bool upscale = false;
   bool world_art = false;
   std::string hd_dir;

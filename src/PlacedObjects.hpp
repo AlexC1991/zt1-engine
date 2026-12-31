@@ -286,8 +286,8 @@ public:
 private:
   // (each colour scheme's art, by file and picks)
   std::unordered_map<std::string, Animation *> paintedArt;
-  Animation *paintedArtOf(const Object &o, const std::string &layer = "idle");
 public:
+  Animation *paintedArtOf(const Object &o, const std::string &layer = "idle");
   // An object's other layers (bg, used) as its colours make them
   void loadLayers(Object &o);
 private:

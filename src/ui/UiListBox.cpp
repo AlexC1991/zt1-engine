@@ -125,6 +125,14 @@ void UiListBox::clear() {
 // toggleselect lists: an item is as tall as its wrapped lines (measured:
 // 30 px for two lines of Arial Bold 9, 16 for one)
 int UiListBox::itemHeight(const ListBoxItem& item) const {
+    if (ownRows()) {
+        int iw = 0, ih = 0;
+        if (item.iconArt) item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
+        else if (item.iconTex) ArtScaler::querySize(item.iconTex, &iw, &ih);
+        const int lines = item.cells.empty() ? std::max<int>(1, (int)item.lines.size()) : 1;
+        const int h = std::max(minicon_height, lines * linePitch());
+        return ih > h && ih <= dy ? ih : h;
+    }
     int lines = std::max<int>(1, (int)item.lines.size());
     int h = lines * linePitch() + (wrapped ? spacing : 2);
     // ours: a wrapped row with an icon (the scenario page's goals) is as
@@ -162,7 +170,7 @@ int UiListBox::fittingFrom(int first) const {
 }
 
 int UiListBox::getScrollMaximum() const {
-    if (toggle_select || wrapped) {
+    if (toggle_select || wrapped || ownRows()) {
         // Scrolls until the last item is in view
         int room = dy - border * 2;
         int first = (int)items.size();
@@ -176,6 +184,11 @@ int UiListBox::getScrollMaximum() const {
 }
 
 void UiListBox::setScrollPosition(int position) {
+    // (its rows' heights first)
+    if (ownRows()) {
+        loadIcons();
+        wrapItems(nullptr);
+    }
     scroll_offset = std::clamp(position, 0, getScrollMaximum());
 }
 
@@ -194,7 +207,9 @@ std::string UiListBox::getSelectedText() const {
 }
 
 void UiListBox::wrapItems(SDL_Renderer* renderer) {
-    int room = dx - minicon_width;
+    // (0x517f98: with no column= the text's runs to the list's width less its
+    // border twice)
+    int room = dx - minicon_width - (ownRows() ? border * 2 : 0);
     // (measured: the original breaks a row's words on the font's own widths,
     // as its DrawText does - FontManager::getWrapWidth - not on the drawn
     // line's picture, which is wider by its outline: "Select the Zoom Out
@@ -226,7 +241,7 @@ int UiListBox::getItemAtPoint(int px, int py) {
         return -1;
     }
     int relative_y = py - cached_rect.y - border;
-    if (toggle_select || wrapped) {
+    if (toggle_select || wrapped || ownRows()) {
         for (int i = scroll_offset; i < (int)items.size(); i++) {
             relative_y -= itemHeight(items[i]);
             if (relative_y < 0) return i;
@@ -305,6 +320,10 @@ UiAction UiListBox::handleInputs(std::vector<Input>& inputs) {
                 selected_index = clicked;
                 onPick(clicked);
             }
+            if (clicked < 0 && onEmpty && SDL_PointInRect(&input.position, &cached_rect)) {
+                selected_index = -1;
+                onEmpty();
+            }
         }
         else if (input.event == InputEvent::SCROLL_UP) {
             if (getItemAtPoint(mx, my) >= 0 ||
@@ -326,6 +345,12 @@ UiAction UiListBox::handleInputs(std::vector<Input>& inputs) {
     return result;
 }
 
+void UiListBox::loadIcons() {
+    for (ListBoxItem& item : items)
+        if (!item.iconArt && !item.iconPath.empty() && item.iconPath.find('.') == std::string::npos)
+            item.iconArt = resource_manager->sharedAnimation(item.iconPath);
+}
+
 void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
     cached_rect.x = layout_rect->x + x;
     cached_rect.y = layout_rect->y + y;
@@ -341,25 +366,14 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
     // No outline: border= is only the inset (the original's map, filter and
     // research lists have none)
 
-    // Wide icons with no miniconheight: drawn their own size, the rows as tall
-    // as they are (measured 2026-12-27, the Lab's Play original: the Show
-    // Script's tricks and Zoo Status' completed research, both miniconwidth 50,
-    // icons 44 x 32 on rows 32 px apart; ours squeezed them into 30). The
-    // Staff List's rows there are each their own icon's height, 32 or 31;
-    // ours: all the tallest's
-    if (minicon_width >= 30 && minicon_height == 0 && !toggle_select)
-        for (ListBoxItem& item : items) {
-            if (!item.iconArt && (item.iconPath.empty() || item.iconPath.find('.') != std::string::npos)) continue;
-            if (!item.iconArt) item.iconArt = resource_manager->getAnimation(item.iconPath);
-            int iw = 0, ih = 0;
-            if (item.iconArt) item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
-            if (ih <= item_height || ih > dy) continue;
-            item_height = ih;
-            visible_items = std::max(1, (dy - border * 2) / item_height);
-        }
+    // (the rows' heights are their pictures': ownRows)
+    if (ownRows()) {
+        loadIcons();
+        wrapItems(renderer);
+    }
 
     int item_y = cached_rect.y + border;
-    int max_items = std::min(visible_items, (int)items.size() - scroll_offset);
+    int max_items = std::min(ownRows() ? fittingFrom(scroll_offset) : visible_items, (int)items.size() - scroll_offset);
 
     if (toggle_select || wrapped) {
         // Checkbox in the mini-icon column, then the name wrapped to the
@@ -430,13 +444,17 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
         if (item_index >= (int)items.size()) break;
 
         ListBoxItem& item = items[item_index];
+        const int item_height = ownRows() ? itemHeight(item) : this->item_height;
 
         // Measured from the original: the selection box starts 2 px left
         // of the list and runs to its right edge (the scrollbar sits outside)
+        // - at the list's own left with big pictures (12-31, the Animal,
+        // Guest, Staff and Exhibit lists)
+        const int before = ownRows() ? 0 : 2;
         SDL_Rect item_rect = {
-            cached_rect.x - 2,
+            cached_rect.x - before,
             item_y,
-            cached_rect.w + 2,
+            cached_rect.w + before,
             item_height
         };
 
@@ -465,6 +483,8 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             SDL_SetRenderDrawColor(renderer, highlightcolor.r, highlightcolor.g, highlightcolor.b, 100);
             if (art) ZT_RenderFillRect(renderer, &item_rect);
         }
+        item_rect.x = cached_rect.x - 2; // (its picture and text from here)
+        item_rect.w = cached_rect.w + 2;
 
         // --- FIXED LAZY LOAD ---
         // Only try to load if we haven't tried before.
@@ -484,11 +504,8 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             item.iconArt->queryTexture(CompassDirection::N, &iw, &ih);
             int column = minicon_width > 0 ? minicon_width : 24;
             SDL_Rect iconRect;
-            if (anchorsIcons()) {
+            if (anchorsIcons() || ownRows()) {
                 iconRect = anchoredIcon(item.iconArt, item_rect.y, item_height, iw, ih);
-            } else if (minicon_width >= 30 && minicon_height == 0 && ih >= item_height) {
-                // (its own size, from the list's edge: the rows made for it above)
-                iconRect = {cached_rect.x, item_rect.y + (item_height - ih) / 2, iw, ih};
             } else {
             float fit = std::min(1.0f,std::min((column-6.0f)/std::max(1,iw),(item_height-4.0f)/std::max(1,ih)));
             iw = std::max(1,static_cast<int>(iw*fit));ih = std::max(1,static_cast<int>(ih*fit));
@@ -555,6 +572,32 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             if (text_texture) {
                 int tex_w, tex_h;
                 resource_manager->getTextSize(text_texture, &tex_w, &tex_h);
+                // (a row as tall as its lines has them all)
+                if (ownRows() && item.lines.size() > 1 && item.right.empty()) {
+                    int line_y = item_rect.y + (item_height - (int)item.lines.size() * linePitch()) / 2;
+                    const int room = std::max(0, item_rect.w - text_x_offset - 2);
+                    for (std::string line : item.lines) {
+                        SDL_Texture* t = resource_manager->getStringTexture(renderer, font_id, line, color, font_size_id, shadowText() && !item.disabled);
+                        int lw = 0, lh = 0;
+                        if (t) resource_manager->getTextSize(t, &lw, &lh);
+                        // (a word wider than the column cut short: DrawText's
+                        // 0x40c10 at 0x417d94, DT_WORD_ELLIPSIS)
+                        while (t && lw > room && !line.empty()) {
+                            size_t end = line.size() - 1;
+                            while (end > 0 && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) --end;
+                            line.resize(end);
+                            t = resource_manager->getStringTexture(renderer, font_id, line + "...", color, font_size_id, shadowText() && !item.disabled);
+                            if (t) resource_manager->getTextSize(t, &lw, &lh);
+                        }
+                        if (t && RenderSettings::drawsUiText()) {
+                            SDL_Rect dst = {item_rect.x + text_x_offset, line_y, lw, lh};
+                            ZT_RenderCopy(renderer, t, nullptr, &dst);
+                        }
+                        line_y += linePitch();
+                    }
+                    item_y += item_height;
+                    continue;
+                }
                 int available = std::max(0,item_rect.w-text_x_offset-2-right_w);
                 // A name too long for the row goes onto two lines, broken at
                 // a space, as the original draws it (measured: the Lab's Play
@@ -607,7 +650,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 SDL_Rect text_rect = {
                     centered ? item_rect.x + (item_rect.w - tex_w) / 2
                              : item_rect.x + text_x_offset,
-                    item_rect.y + (item_height - (anchorsIcons() ? linePitch() : tex_h)) / 2,
+                    item_rect.y + (item_height - (anchorsIcons() || ownRows() ? linePitch() : tex_h)) / 2,
                     tex_w, tex_h
                 };
                 if (text_texture && tex_w <= available && RenderSettings::drawsUiText())

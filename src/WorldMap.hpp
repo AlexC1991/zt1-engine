@@ -82,6 +82,8 @@ public:
     // the eight round it (0x45d935 marks the changed area and a tile round it)
     void updateSideCodes(int x, int y);
     void updateSideCodesAround(int x, int y);
+    // ours: every tile's, for a save from before the engine kept them
+    void updateAllSideCodes();
 
     // Incremented on every successful load, so renderers can tell when
     // cached per-map data is stale

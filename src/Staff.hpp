@@ -94,6 +94,9 @@ public:
     // (Original::unitTilesPerSecond), cCleanTrashRadius (maintenance: over
     // 0, sweeping takes the litter all round, not just beside),
     // cFixFenceModifier
+    // cIconZoom (type +0x50): its picture's size in the round window, -2 a
+    // half - the helicopter's; the rest give none
+    int iconZoom = 0;
     int slowRate = 33, fastRate = 66, cleanTrashRadius = 0, fixFenceModifier = 0;
     // Maintenance: how often (ms) the work it couldn't get to is forgotten -
     // cClearInvalidListInterval (ZTMaintType +0x1fc, 10000 by setDefaults
@@ -487,12 +490,17 @@ public:
   // The art an animation of a member draws with (its colours)
   // (asIs: not its water version while in a tank)
   Animation *art(const Member &m, const std::string &name, bool asIs = false) const;
+  // A member's size in the round window (its type's cIconZoom)
+  int iconZoom(const Member &m) const {
+    return m.type >= 0 && m.type < static_cast<int>(this->typeList.size()) ? this->typeList[m.type].iconZoom : 0;
+  }
   Animation *preview(int type) const;
   Animation *baseArt(const Member &m) const;
   int baseFrame(const Member &m,Animation *art=nullptr) const;
   int helicopterFrame(const Member &m,Animation *) const;
 
   int selected = -1, hovered = -1, carried = -1;
+  std::vector<int> inTheWay; // lit red under an animal held (World::lightInTheWay)
   bool carriedFit = true; // where the one held can be put down (its tint)
   int heldMs = 0; // its likeness's animation, held or hiring (World::tickHeld)
   // (debug) every route planned goes to the log

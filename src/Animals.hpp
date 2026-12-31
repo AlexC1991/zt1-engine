@@ -96,6 +96,9 @@ public:
     // walkableByTall (scenery type +0x57), not what's only walkable (+0x56)
     // - 0x4147b5; its young by [y/] (a young plesiosaur isn't tall)
     bool tall = false, youngTall = false;
+    // cAvoidEdges (unit type +0x74, 0x4b9397): in a tank it isn't put down on
+    // a tile with a wall on a side (1), or within n - 1 tiles of one (0x4149e6)
+    int avoidEdges = 0, youngAvoidEdges = 0;
     // cOnlyUnderwater (+0x17f): a tank's its whole home; without it a
     // cUnderwater animal needs land too (type slot 0xcc, 0x410e41).
     // cDepthMin, cDepthMax (+0x35c, +0x360): the water depth it likes
@@ -164,6 +167,10 @@ public:
     // Getting out (cIsJumper, cIsClimber, cBashStrength, cCrushesFences)
     bool jumper = false, climber = false;
     int bash = 0, crush = 0;
+    // Its picture's size in the round window, for the male, female and young
+    // (cIconZoom, type +0x50; in its crate cBoxedIconZoom, +0x3f0; an egg
+    // cEggIconZoom, +0x40c): -2 a half, -3 a third, -4 a quarter
+    int iconZoom[3] = {}, boxedIconZoom[3] = {}, eggIconZoom[3] = {};
     // A young one's own numbers: zoo.exe keeps a type for each subtype, the
     // young's [y/Characteristics/Integers] over the grown one's (a young
     // T. rex walks at half the pace, can't jump fences, is more attractive)
@@ -265,7 +272,7 @@ public:
     // In a tank: [AmbientAnimsUnderwater] / [AmbientAnimsSurface], by where
     // it swims
     std::vector<Ambient> ambientUnder, ambientSurface;
-    std::string listImage;
+    std::string listImage[3]; // cListImageName: male, female, young
   };
   // The original's tasks (unitMakeTask's numbered classes; Guests.hpp lists
   // the guests'). Every one shares the base task (class table 0x6323c4):
@@ -561,6 +568,10 @@ public:
   int typeOfFile(const std::string &file) const;
   const std::vector<Member> &members() const { return this->list; }
   Member *member(int id);
+  // ours: the height it's drawn at (a swimmer's over its tank's floor)
+  float heightOf(const Member &m, const WorldMap &map) const {
+    return groundAt(map, m.x, m.y) + (this->tankAt && this->tankAt(m.x, m.y) >= 0 ? m.swimZ : 0.0f);
+  }
   const Member *member(int id) const;
   // Zoo animals (not the dinosaurs or marine animals, yet)
   bool isZooAnimal(int type) const;
@@ -574,6 +585,8 @@ public:
   // its egg's footprint)
   Fences::Fit canPlace(int type, float x, float y, const WorldMap &map, const Fences &fences,
                        int facing = Original::placedUnitFacing, bool asEgg = false) const;
+  // Another in the way of one put down at x, y (canPlace's last)
+  bool acrossAnother(int type, float x, float y, int facing, bool asEgg) const;
   // The footprint-wide check (zoo.exe 0x4f7fbd) for one put down at x, y:
   // a big one's every half tile on the map and in the zoo, no fence or
   // cliff inside it (and, from its crate, more: see Animals.cpp)
@@ -596,6 +609,11 @@ public:
   // The tiles it's listed on in the map (0x4137df, slot 0x94 with the flag)
   std::vector<std::pair<int, int>> mapTiles(const Member &m) const;
   float placementDepth(int type,int tank) const;
+  // Half its box each way, in tiles (class slot 0x24, 0x42721a)
+  static std::pair<float, float> halfBox(int footX, int footY, int facing);
+  // A guest or staff member on tile tx, ty whose box crosses one at x, y
+  // (World's: 0x427360 looks at everything on the tile)
+  std::function<bool(int tx, int ty, float x, float y, float halfX, float halfY)> personAcross;
   int adopt(int type, bool female, float x, float y, const WorldMap &map, const Fences &fences,
             bool restoring = false, int facing = -1);
   // (restoring: an animal of a saved zoo put back as it was - wherever it
@@ -765,9 +783,13 @@ public:
   // else - a sea animal's aquabox, a dinosaur's dinobox: ZTAnimalType's
   // +0xd4, 0x4b64cf, names the box state's animation "box_idle"), else
   // the plain objects/box
-  Animation *crate(const Member &m) const;
+  Animation *crate(const Member &m, bool still = false) const;
   // Its picture in Animal Information's round window
   Animation *picture(const Member &m) const;
+  // Its size there (the unit's class slot 0xc4: zoo.exe 0x4edb32)
+  int pictureZoom(const Member &m) const;
+  // Its picture in the lists
+  const std::string &listImage(const Member &m) const { return this->typeList[m.type].listImage[this->sub(m)]; }
   Animation *artNamed(const Type &t, int s, const std::string &name, bool orStand) const;
   // "Recently", "A short time ago", "A long time ago"
   static int agoText(double since, bool slept);
@@ -782,6 +804,7 @@ public:
   double clock() const { return this->now; }
 
   int selected = -1, hovered = -1, carried = -1;
+  std::vector<int> inTheWay; // lit red under the one held (World::lightInTheWay)
   // The one being adopted, at the cursor (type < 0: none)
   int previewType = -1;
   bool previewFemale = false;

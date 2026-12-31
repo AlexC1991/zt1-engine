@@ -322,6 +322,8 @@ void Animals::loadTypes(ResourceManager *rm) {
     t.needDepth = num("cdepth", 0);
     t.tall = num("ctall", 0) == 1;
     t.youngTall = ai->getInt("y/characteristics/integers", "ctall", t.tall ? 1 : 0) == 1;
+    t.avoidEdges = num("cavoidedges", 0);
+    t.youngAvoidEdges = ai->getInt("y/characteristics/integers", "cavoidedges", t.avoidEdges);
     t.breathThreshold = num("cbreaththreshold", 100); // (0x4b6c51: +0x1fc; setDefaults 0x4b659e: 100)
     t.breathIncrement = num("cbreathincrement", 0);   // (+0x200; 0)
     t.surfaceOnly = num("csurface", 0) == 1; // (0x4b5932: "== 1", into +0x17d)
@@ -419,6 +421,22 @@ void Animals::loadTypes(ResourceManager *rm) {
     t.climber = num("cisclimber", 0) == 1;
     t.bash = num("cbashstrength", 0);
     t.crush = num("ccrushesfences", 0);
+    {
+      // (the DefaultSubtype's section - setDefaults 0x4b659e - the plain one
+      // over it, 0x4b4b04, then its own, 0x4b57f8: most files give a size
+      // once, campto.ai another to its young)
+      auto sizes = [&](const char *key, int (&out)[3]) {
+        const char *const own[3] = {"m", "f", "y"};
+        for (int s = 0; s < 3; ++s) {
+          out[s] = ai->getInt(defInts, key, 0);
+          out[s] = ai->getInt("characteristics/integers", key, out[s]);
+          out[s] = ai->getInt(std::string(own[s]) + "/characteristics/integers", key, out[s]);
+        }
+      };
+      sizes("ciconzoom", t.iconZoom);
+      sizes("cboxediconzoom", t.boxedIconZoom);
+      sizes("ceggiconzoom", t.eggIconZoom);
+    }
     t.testFenceChance = num("ctestfencechance", 0);
     t.testFenceChanceDrop = num("ctestfencechancedrop", 0);
     t.minTestFenceChance = num("cmintestfencechance", 0);
@@ -488,7 +506,17 @@ void Animals::loadTypes(ResourceManager *rm) {
         file = folder + "/" + file + ".wav";
       t.sounds[lower(kv.first)] = {file, atten};
     }
-    t.listImage = lower(ai->get("m/characteristics/strings", "clistimagename"));
+    // (layered as the sizes above: the lioness has her own, lsflion, the
+    // young the DefaultSubtype's; measured 12-31, the Lab, both games: the
+    // elephant seals' three. Given twice, the first: orngutan.ai's female,
+    // lsorngf and then the male's again; measured the same day)
+    for (int s = 0; s < 3; ++s) {
+      const char *const own[3] = {"m", "f", "y"};
+      std::string v = ai->get((defSub.empty() ? std::string("m") : defSub) + "/characteristics/strings", "clistimagename", "");
+      v = ai->get("characteristics/strings", "clistimagename", v);
+      v = ai->get(std::string(own[s]) + "/characteristics/strings", "clistimagename", v);
+      t.listImage[s] = lower(trim(v.substr(0, v.find(';'))));
+    }
     // Its animations, per subtype: "walk = walk" (<AnimPath>/walk/walk) or
     // a whole path; a subtype without its own list uses the male's names
     // with its own art
@@ -1347,13 +1375,23 @@ Animation *Animals::art(const Member &m, const std::string &nameIn, bool orStand
 
 // zoo.exe 0x4ee5be: its type's "idle" (+0xb0, 0x4b551d), whatever it's doing
 // or stands in (a sea animal's is its swim); its crate's (+0x484) or its
-// egg's (+0x488) while it's one
+// egg's (+0x488) while it's one. The crate's is its still one: a crate that
+// rattles in the zoo doesn't here
 Animation *Animals::picture(const Member &m) const {
   if (m.boxed)
-    return this->crate(m);
+    return this->crate(m, true);
   if (m.egg)
     return this->art(m, "egg_idle");
   return this->artNamed(this->typeList[m.type], sub(m), "idle", true);
+}
+
+// (zoo.exe 0x4edb32: +0x394 in its crate, +0x395 an egg)
+int Animals::pictureZoom(const Member &m) const {
+  if (m.type < 0 || m.type >= static_cast<int>(this->typeList.size()))
+    return 0;
+  const Type &t = this->typeList[m.type];
+  const int s = sub(m);
+  return m.boxed ? t.boxedIconZoom[s] : m.egg ? t.eggIconZoom[s] : t.iconZoom[s];
 }
 
 // ours: a type's animation by its exact name, from its art loaded once
@@ -1389,11 +1427,11 @@ Animation *Animals::artNamed(const Type &t, int s, const std::string &name, bool
   return a;
 }
 
-Animation *Animals::crate(const Member &m) const {
+Animation *Animals::crate(const Member &m, bool still) const {
   if (m.type >= 0 && m.type < static_cast<int>(this->typeList.size())) {
     const Type &t = this->typeList[m.type];
     int s = sub(m);
-    if (m.rattleLeft > 0)
+    if (m.rattleLeft > 0 && !still)
       if (Animation *a = this->art(m, "box_used", false))
         return a;
     if (t.anims[s].count("box_idle") || t.anims[0].count("box_idle"))
@@ -1455,8 +1493,10 @@ bool Animals::standable(int x, int y, const Type &t, int exhibit, const WorldMap
     // Floor scenery does not seal the water column above it. Land walkers
     // still avoid it; tank swimmers can pass over plants and rocks.
     const auto *pool=physical>=0?fences.exhibit(physical):nullptr;
+    // (grass and the like, walkable = 1, blocks nobody: 0x4404d9)
     if(!(t.underwater && pool && pool->tank &&
-         this->index->at(x,y)==WorldIndex::What::Object))return false;
+         this->index->at(x,y)==WorldIndex::What::Object) &&
+       !(this->index->at(x,y)==WorldIndex::What::Object && this->index->quarterWalkable(x,y)))return false;
   }
   return true;
 }
@@ -1503,6 +1543,17 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   const Fences::Exhibit *e = ex >= 0 ? fences.exhibit(ex) : nullptr;
   const Type &t = this->typeList[type];
   this->placeMessage = 0;
+  // The one held: in its crate it may go on any ground of the zoo's, no
+  // exhibit needed (zoo.exe 0x4e12ca, 0x4e1f77: +0x394 skips both tests); an
+  // egg goes on land only, whatever its kind swims in (+0x395: 0x4e1f05,
+  // 0x4107d4)
+  const Member *inHand = this->carried >= 0 ? this->member(this->carried) : nullptr;
+  if (inHand && inHand->type != type)
+    inHand = nullptr;
+  const bool crate = inHand && inHand->boxed, egg = inHand ? inHand->egg : asEgg;
+  // (each refusal's message only where none was given before it: outside the
+  // zoo's wall, 0x4f876d, comes first)
+  const int outside = fences.insideZoo(tx, ty) ? 0 : 10311;
   // A big one's whole footprint (0x4f7fbd, from animalPlacementRule
   // 0x4f86fb before tankCheckPlacement, which runs only when it fits)
   const bool footOk = footprintFits(type, x, y, map, fences, facing, asEgg);
@@ -1510,10 +1561,27 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   // doesn't swim in tanks..."), with water ("...a tank with water in it.")
   // deep enough for it (cDepth: "...a deeper tank.")
   if (e && e->tank) {
-    if (!footOk)
+    // (another across it, 0x4e126c, or a thing filling the tile, 0x5a0894 -
+    // but not for one that lives underwater, 0x4e1899 - is asked first: then
+    // the tank isn't, 0x4e1316)
+    if (!footOk || acrossAnother(type, x, y, facing, asEgg) || (!t.underwater && this->index && this->index->full(tx, ty)))
       return Fences::Fit::InTheWay;
-    if (e->show && !t.showAnimal) {
-      this->placeMessage = 10561;
+    // On the tile inside the ladder, or its box over that tile's middle:
+    // "...too close to the ladder or platform of the tank." (0x4e156b ->
+    // 0x4e16f1 with habitatGateTile 0x410349 -> 0x5b0997)
+    {
+      const auto [fx, fy] = inHand ? footprint(*inHand, false)
+                                   : asEgg ? std::pair<int, int>{t.eggX, t.eggY} : std::pair<int, int>{t.footX, t.footY};
+      const auto [hx, hy] = halfBox(fx, fy, inHand ? facingOf(*inHand) : facing);
+      for (auto [lx, ly] : e->tiles)
+        if (((lx == tx && ly == ty) || (std::fabs(lx + 0.5f - x) <= hx && std::fabs(ly + 0.5f - y) <= hy)) &&
+            fences.byTankLadder(*e, lx, ly)) {
+          this->placeMessage = 10562;
+          return Fences::Fit::Outside;
+        }
+    }
+    if (egg) { // ("Eggs must be placed on land.", 0x4e1f05 -> 0x5cda35)
+      this->placeMessage = 10570;
       return Fences::Fit::Outside;
     }
     if (!t.underwater) {
@@ -1524,7 +1592,7 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
     ZT_STEP("0x4df688", "In a tank: its water against what it needs", {"lives underwater (cUnderwater)", t.underwater ? 1 : 0},
             {"tank water (height units)", level}, {"needs (cDepth)", t.needDepth},
             {"verdict", level <= 0 ? "no water" : level < t.needDepth ? "not deep enough" : "deep enough"});
-    if (level <= 0) {
+    if (level <= 0 && !crate) { // (0x4e1f21)
       this->placeMessage = 10554;
       return Fences::Fit::Outside;
     }
@@ -1532,7 +1600,23 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
       this->placeMessage = 10560;
       return Fences::Fit::Outside;
     }
-  } else if (e && t.underwater && !t.swims) {
+    if (e->show && !t.showAnimal) { // (0x4e1622)
+      this->placeMessage = 10561;
+      return Fences::Fit::Outside;
+    }
+    // Too near a wall for one that keeps off them (0x4e167d -> 0x4149e6),
+    // or under a thing that floats (cSurface) in the tile's south-east
+    // quarter (0x4e1691): refused with no message of its own
+    const int avoid = inHand && inHand->baby ? t.youngAvoidEdges : t.avoidEdges;
+    if (avoid > 0 && fences.byTankWall(*e, tx, ty, avoid - 1))
+      return Fences::Fit::InTheWay;
+    if (this->index && this->index->floatingAt(tx, ty))
+      return Fences::Fit::InTheWay;
+  } else if (e && t.underwater && !t.swims && !crate) {
+    // (another across it or a thing filling the tile: that's asked first,
+    // 0x4e1564, and this then isn't, 0x4e1338)
+    if (!footOk || acrossAnother(type, x, y, facing, asEgg) || (this->index && this->index->full(tx, ty)))
+      return Fences::Fit::InTheWay;
     // (a sea animal on land: a tank's its only home)
     this->placeMessage = 10554;
     return Fences::Fit::Outside;
@@ -1542,14 +1626,23 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
   // ("...a tank with water in it."), an egg 10570 ("Eggs must be placed on
   // land."), any other 10569 ("This animal cannot swim and must be placed
   // on land.")
-  if (!(e && e->tank) && !t.swims && isWater(map, tx, ty)) {
-    const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
-    this->placeMessage = t.underwater ? 10554 : held && held->egg ? 10570 : 10569;
+  if (!(e && e->tank) && (egg || !t.swims) && isWater(map, tx, ty)) {
+    this->placeMessage = outside ? outside : t.onlyUnderwater ? 10554 : egg ? 10570 : 10569;
     return Fences::Fit::Outside;
   }
-  // A zoo animal: a land exhibit
-  if (!e || !standable(tx, ty, t, ex, map, fences))
+  // A zoo animal: a land exhibit, unless it's in its crate ("Animals can
+  // only be placed in exhibits, ...", a sea animal's 10554: 0x4e12e3, slot
+  // 0x170)
+  if (!e && (!crate || outside)) {
+    this->placeMessage = outside ? outside : t.onlyUnderwater ? 10554 : 10108;
     return Fences::Fit::Outside;
+  }
+  if (!map.getTile(tx, ty))
+    return Fences::Fit::Outside;
+  // (a thing filling the tile that it can't walk through: refused with no
+  // message of its own, 0x4e11fd -> 0x5a0894)
+  if (!(e && e->tank) && this->index && this->index->full(tx, ty))
+    return Fences::Fit::InTheWay;
   // (the footprint's refusal has no message: the exhibit's, above, wins)
   if (!footOk)
     return Fences::Fit::InTheWay; // (red, no message)
@@ -1572,11 +1665,46 @@ Fences::Fit Animals::canPlace(int type, float x, float y, const WorldMap &map,
     if (fx * fy >= Original::animalSteepFootprintArea && !map.pathShapeOk(tx, ty))
       return Fences::Fit::InTheWay; // (red, no message: +0x14 left unset)
   }
-  // Not on top of another (the original shows red over one)
-  for (const Member &m : this->list)
-    if (m.id != this->carried && std::fabs(m.x - x) < 0.5f && std::fabs(m.y - y) < 0.5f)
-      return Fences::Fit::InTheWay;
-  return Fences::Fit::Ok;
+  return acrossAnother(type, x, y, facing, asEgg) ? Fences::Fit::InTheWay : Fences::Fit::Ok;
+}
+
+// zoo.exe 0x42721a (a unit's class slot 0x24, its box on the map): its
+// footprint (slot 0x94: x and y swapped when its facing & 3 isn't 0) at half
+// a tile each, round where it stands; standing diagonally, square, the
+// longer way both ways
+std::pair<float, float> Animals::halfBox(int footX, int footY, int facing) {
+  if (facing & Original::footprintSwapMask)
+    std::swap(footX, footY);
+  if (facing & 1)
+    footX = footY = std::max(footX, footY);
+  return {footX * 0.25f, footY * 0.25f};
+}
+
+// zoo.exe zooViewMouse 0x4ded90's animal branch at 0x4e126c ->
+// tileThingsCross 0x427360: something on the held one's own tile whose box
+// crosses its box, whatever height each is at. measured 2026-12-31, the
+// Lab's Play original: a hammerhead held over a dolphin in its tank, red
+bool Animals::acrossAnother(int type, float x, float y, int facing, bool asEgg) const {
+  const Type &t = this->typeList[type];
+  const Member *held = this->carried >= 0 ? this->member(this->carried) : nullptr;
+  if (held && held->type != type)
+    held = nullptr;
+  const auto [fx, fy] = held ? footprint(*held, false)
+                             : asEgg ? std::pair<int, int>{t.eggX, t.eggY} : std::pair<int, int>{t.footX, t.footY};
+  const auto [hx, hy] = halfBox(fx, fy, held ? facingOf(*held) : facing);
+  const std::pair<int, int> tile{static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))};
+  for (const Member &m : this->list) {
+    if (m.id == this->carried || m.eaten || std::fabs(m.x - x) > 6.0f || std::fabs(m.y - y) > 6.0f)
+      continue;
+    const auto [ox, oy] = footprint(m, false);
+    const auto [mx, my] = halfBox(ox, oy, facingOf(m));
+    if (std::fabs(m.x - x) >= hx + mx || std::fabs(m.y - y) >= hy + my)
+      continue;
+    const auto on = mapTiles(m);
+    if (std::find(on.begin(), on.end(), tile) != on.end())
+      return true;
+  }
+  return this->personAcross && this->personAcross(tile.first, tile.second, x, y, hx, hy);
 }
 
 // zoo.exe 0x4f7fbd (world, unit, position, lenient, unit to skip - the
@@ -1793,12 +1921,15 @@ float Animals::tankTargetHeight(Member &m, const std::string &target) {
   return static_cast<float>(z);
 }
 
+// Held over a tank, and put down in one: at the water's surface, whichever
+// it is. measured 2026-12-31, the Lab's Play original: a dolphin's height
+// (unit +0x120) 64 held over and put down in a tank with its water at 4 (x
+// 16), 0 over the ground, and at 64 until its next move took it down; a
+// hammerhead held there looks the same. (Was 2 under the surface: its own)
 float Animals::placementDepth(int type,int tank) const {
   if(type<0 || type>=static_cast<int>(typeList.size()) || tank<0 || !tankDepth)return 0;
   const auto &t=typeList[type];if(!t.underwater)return 0;
-  const float top=std::max(0.0f,tankDepth(tank));
-  const float low=std::clamp(static_cast<float>(t.needDepth),0.0f,top);
-  return t.surfaceOnly?top:std::clamp(top-2.0f,low,top);
+  return std::max(0.0f,tankDepth(tank));
 }
 
 int Animals::adopt(int type, bool female, float x, float y, const WorldMap &map,
@@ -4155,11 +4286,19 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
   for (const Member &m : this->list) {
     // (in a tank: drawn with the tank, unless that's being drawn now)
     bool inTank = this->tankAt && this->tankAt(m.x, m.y) >= 0;
-    if (this->onlyTank != -2 ? (!inTank || this->tankAt(m.x, m.y) != this->onlyTank) : inTank)
+    // (held over everything: not with the tank, Fences::heldOver)
+    const auto [heldX, heldY] = m.id == this->carried ? this->footprint(m, false) : std::pair<int, int>{0, 0};
+    const bool over = m.id == this->carried && Fences::heldOver(this->carriedFit, heldX, heldY);
+    if (this->onlyTank != -2 ? (over || !inTank || this->tankAt(m.x, m.y) != this->onlyTank) : inTank && !over)
       continue;
     // (held: standing, whatever it was at, but in a crate or an egg as it is -
     // infoPickUp 0x46ab75 at 0x46ad0f)
-    Animation *a = m.boxed ? this->crate(m) : this->art(m, m.id == this->carried && !m.egg ? "stand" : m.anim);
+    // (a sea animal over a tank its type's "idle", as on land: its water state
+    // is 0 held, so not its surface swim with the splash round it)
+    const bool heldSea = m.id == this->carried && inTank && !m.boxed && !m.egg && this->typeList[m.type].underwater;
+    Animation *a = m.boxed ? this->crate(m)
+                   : heldSea ? this->artNamed(this->typeList[m.type], sub(m), "idle", true)
+                             : this->art(m, m.id == this->carried && !m.egg ? "stand" : m.anim);
     if (!a)
       continue;
     // Inside a shelter: not seen
@@ -4169,14 +4308,17 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     if (m.id == this->carried) {
       float sx, sy, depth;
       view.worldToScreenF(m.x, m.y, groundAt(map, m.x, m.y)+(inTank?m.swimZ:0), sx, sy, depth);
-      if(inTank) {
-        Animation *under=!m.boxed?this->underArt(m,a):nullptr;
-        if(this->onlySurface && !under)continue;
-        if(!this->onlySurface && under)a=under;
-      }
+      // (a sea animal over the water, as on land: its water state +0x258 is 0
+      // held - measured with placementDepth's above - so no "under" art and
+      // nothing of the water over it)
+      const bool dry = inTank && this->typeList[m.type].underwater;
+      if (inTank && !over && this->onlySurface != dry)
+        continue;
       SDL_Color tint = this->carriedFit ? Animation::kFits : Animation::kRefused;
       Fences::Drawable g{depth, sx, sy, a, m.boxed ? CompassDirection::SE : facing(view, m), tint, true};
       g.frame = a->frameAfter(this->heldMs);
+      g.airborne = dry;
+      g.over = over;
       out.push_back(g);
       continue;
     }
@@ -4196,6 +4338,9 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     view.worldToScreenF(m.x, m.y, groundAt(map, m.x, m.y) + (inTank ? m.swimZ : 0.0f), sx, sy, depth);
     // (the fight's dust ball isn't lit; the one caught is inside it)
     bool lit = m.id == this->hovered && m.victim < 0;
+    SDL_Color mark = Animation::kPointedAt;
+    if (!this->inTheWay.empty() && std::find(this->inTheWay.begin(), this->inTheWay.end(), m.id) != this->inTheWay.end())
+      lit = true, mark = Animation::kRefused;
     if (m.caughtBy >= 0)
       depth -= 0.01f;
     // (one-view art - the dust ball - drawn as it is, whichever way it faces)
@@ -4221,12 +4366,12 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
       continue;
     if (under && !this->onlySurface) {
       Fences::Drawable ud{depth, sx, sy, under, under->hasFrames(side) ? side : CompassDirection::N,
-                          Animation::kPointedAt, lit};
+                          mark, lit};
       ud.frame = std::min(f, std::max(1, under->frameCount()) - 1);
       out.push_back(ud);
       continue;
     }
-    Fences::Drawable d{depth, sx, sy, a, side, Animation::kPointedAt, lit};
+    Fences::Drawable d{depth, sx, sy, a, side, mark, lit};
     d.frame = f;
     d.onGround = this->onlyTank == -2;
     d.gx = m.x, d.gy = m.y, d.gz = groundAt(map, m.x, m.y);
@@ -4331,16 +4476,21 @@ void Animals::collect(const WorldRenderer &view, const WorldMap &map,
     // +0x12c into the frame, animSetFrame)
     {const float a=(this->previewFacing&7)*3.14159265f/4.0f;preview.fx=std::sin(a);preview.fy=-std::cos(a);}
     const int tank=this->tankAt?this->tankAt(preview.x,preview.y):-1;
-    const bool include=this->onlyTank==-2?tank<0:tank==this->onlyTank;
+    const auto [heldX,heldY]=this->footprint(preview,false);
+    const bool over=Fences::heldOver(this->previewFit==Fences::Fit::Ok,heldX,heldY);
+    const bool include=this->onlyTank==-2?tank<0||over:tank==this->onlyTank&&!over;
     preview.swimZ=this->placementDepth(preview.type,tank);
-    if(include)if(Animation *a=this->art(preview,preview.egg?"egg_idle":"stand")) {
-      Animation *under=tank>=0?this->underArt(preview,a):nullptr;
-      if(!this->onlySurface || under) {
-        if(!this->onlySurface && under)a=under;
+    if(include)if(Animation *a=tank>=0 && !preview.egg && this->typeList[preview.type].underwater
+                                    ? this->artNamed(this->typeList[preview.type],sub(preview),"idle",true)
+                                    : this->art(preview,preview.egg?"egg_idle":"stand")) {
+      // (over the water, as one held)
+      const bool dry=tank>=0 && this->typeList[preview.type].underwater;
+      if(tank<0 || over || this->onlySurface==dry) {
         float sx,sy,depth;
         view.worldToScreenF(preview.x,preview.y,groundAt(map,preview.x,preview.y)+preview.swimZ,sx,sy,depth);
         const SDL_Color tint=this->previewFit==Fences::Fit::Ok && !this->previewPoor?Animation::kFits:Animation::kRefused;
         out.push_back({depth,sx,sy,a,this->facing(view,preview),tint,true,a->frameAfter(this->heldMs)});
+        out.back().airborne=dry;out.back().over=over;
       }
     }
   }

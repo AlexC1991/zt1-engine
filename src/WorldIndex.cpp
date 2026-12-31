@@ -77,7 +77,8 @@ void WorldIndex::rebuild(const WorldMap &map, const PlacedObjects &objects, cons
   this->h = map.getHeight();
   this->grid.assign(static_cast<size_t>(this->w) * this->h, What::Nothing);
   this->quarters.assign(static_cast<size_t>(this->w) * this->h, 0);
-  this->avoiders.assign(static_cast<size_t>(this->w) * this->h, 0);
+  this->walkables.assign(static_cast<size_t>(this->w) * this->h, 0);
+  this->floats.assign(static_cast<size_t>(this->w) * this->h, 0);
   // The map's objects (rocks, trees, the entrance building)
   for (const PlacedObjects::Object &o : objects.objects()) {
     if (o.fence)
@@ -90,7 +91,7 @@ void WorldIndex::rebuild(const WorldMap &map, const PlacedObjects &objects, cons
       std::swap(fx, fy);
     float hx = fx / 4.0f, hy = fy / 4.0f; // half the footprint, in tiles
     What what = o.className == "building" ? What::Building : What::Object;
-    const bool avoids = o.className != "building" && this->avoidEdges(o.subClass, o.typeName, rm);
+    const auto [walkable, floats] = this->walkableType(o.subClass, o.typeName, rm);
     // The quarter-tiles it covers (zoo.exe keeps four object slots a tile:
     // a quarter is taken when its middle is under the footprint), and a
     // tile with any taken is blocked - a one-tile rock on a tile corner
@@ -105,7 +106,9 @@ void WorldIndex::rebuild(const WorldMap &map, const PlacedObjects &objects, cons
           if (tx >= 0 && ty >= 0 && tx < this->w && ty < this->h) {
             const size_t cell = static_cast<size_t>(ty) * this->w + tx;
             this->quarters[cell] |= static_cast<unsigned char>(1 << ((qx & 1) + 2 * (qy & 1)));
-            this->avoiders[cell] |= avoids ? 1 : 0;
+            this->walkables[cell] |= walkable ? 1 : 0;
+            if (floats && (qx & 1) && (qy & 1))
+              this->floats[cell] = 1;
           }
         }
       }
@@ -123,33 +126,46 @@ int WorldIndex::quarterMask(int x, int y) const {
   return this->quarters[static_cast<size_t>(y) * this->w + x];
 }
 
-bool WorldIndex::quarterAvoids(int x, int y) const {
-  if (x < 0 || y < 0 || x >= this->w || y >= this->h || this->avoiders.empty())
-    return false;
-  return this->avoiders[static_cast<size_t>(y) * this->w + x] != 0;
+bool WorldIndex::full(int x, int y) const {
+  const What what = this->at(x, y);
+  if (what == What::Filter || what == What::Base)
+    return true;
+  return this->quarterMask(x, y) == 15 && !this->quarterWalkable(x, y);
 }
 
-// A scenery type's cAvoidEdges is 1 (zoo.exe sceneryTypeLoad 0x4ba5b0 sets
-// type +0x56, which the object's class slot 0xb4, 0x40fbbd, returns)
-bool WorldIndex::avoidEdges(const std::string &subClass, const std::string &type, ResourceManager *rm) {
+bool WorldIndex::floatingAt(int x, int y) const {
+  if (x < 0 || y < 0 || x >= this->w || y >= this->h || this->floats.empty())
+    return false;
+  return this->floats[static_cast<size_t>(y) * this->w + x] != 0;
+}
+
+bool WorldIndex::quarterWalkable(int x, int y) const {
+  if (x < 0 || y < 0 || x >= this->w || y >= this->h || this->walkables.empty())
+    return false;
+  return this->walkables[static_cast<size_t>(y) * this->w + x] != 0;
+}
+
+// A scenery type's walkable is 1 (zoo.exe sceneryTypeLoad 0x4ba5b0 sets type
+// +0x56 at 0x4bab77, which the object's class slot 0xb4, 0x40fbbd, returns)
+std::pair<bool, bool> WorldIndex::walkableType(const std::string &subClass, const std::string &type, ResourceManager *rm) {
   const std::string key = Utils::string_to_lower(subClass) + "/" + Utils::string_to_lower(type);
-  auto found = this->avoidCache.find(key);
-  if (found != this->avoidCache.end())
+  auto found = this->walkableCache.find(key);
+  if (found != this->walkableCache.end())
     return found->second;
-  bool avoids = false;
+  bool walkable = false, floats = false;
   if (rm)
     for (const char *ext : {".ai", ".ucs", ".ucb", ".uca"}) {
       const std::string file = "scenery/" + key + ext;
       if (!rm->hasResource(file))
         continue;
       if (IniReader *ai = rm->getIniReader(file)) {
-        avoids = ai->getInt("characteristics/integers", "cavoidedges", 0) == 1;
+        walkable = ai->getInt("characteristics/integers", "walkable", 0) == 1;
+        floats = ai->getInt("characteristics/integers", "csurface", 0) == 1;
         delete ai;
       }
       break;
     }
-  this->avoidCache[key] = avoids;
-  return avoids;
+  return this->walkableCache[key] = {walkable, floats};
 }
 
 void WorldIndex::addBlock(int x0, int y0, int bw, int bh, What what) {

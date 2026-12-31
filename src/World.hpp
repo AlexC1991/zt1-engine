@@ -138,6 +138,8 @@ public:
         int guest = -1;                // a guest clicked
         int guestDown = -1;            // a held guest put down (its panel again)
         int building = -1;             // a building clicked (its id)
+        bool again = false;            // no tool: the animal, guest or staff member clicked is the one selected (zoo.exe 0x4edbb3)
+        bool nothing = false;          // no tool: a click on nothing that can be selected (zoo.exe 0x4d8934 -> 0x5ce37c)
         int animalCost = 0;            // an animal adopted: its price
         double tankWalls = 0;          // a tank's walls dragged: their price, negative for money back (zoo.exe 0x489f53)
         bool zooEntrance = false;      // the zoo's entrance clicked: Zoo Status
@@ -184,6 +186,8 @@ public:
     ToolResult mouseUp(int x, int y);
     // A right click: a drag taken back (true), or else what's assigned
     bool cancelTool();
+    float heldFromZ = 0; // (an animal's height in the water there, +0x418)
+    float heldFromX = 0, heldFromY = 0; // where the animal or staff member held was picked up (zoo.exe +0x410)
     // The cursor left the map (over the HUD): no piece or price shown
     void hoverOff();
     // Placing a tank filter (picked in the fence list)
@@ -222,6 +226,14 @@ public:
     int getStaffTool() const { return staffTool; }
     // (an animal where a unit would be put down: zoo.exe 0x427360)
     bool animalInTheWay(float x, float y) const;
+    void lightInTheWay(float x, float y, int footX, int footY, int facing, bool tall = false);
+    void clearInTheWay();
+    // The animal held or being adopted: whether it fits where it is, and
+    // what's in its way lit
+    void refitHeld();
+    // Why it was refused: the message to show, 0 none
+    int refusedMessage(Fences::Fit fit) const;
+    bool litInTheWay = false; // (something's lit so)
     // (a DRT base over another object or a fence: zoo.exe 0x4f189a, the objects' fit)
     bool baseInTheWay(int type, float wx, float wy, int facing);
     Staff &getStaff() { return staff; }
@@ -319,8 +331,11 @@ public:
     void pickUpGuest(int id);
     void assignStaff(int id) { assigning = id; }
     bool isAssigning() const { return assigning >= 0; }
-    // The camera follows a staff member (-1: none)
-    void trackStaff(int id) { tracked = id; }
+    // The view follows an animal, guest or staff member (-1: none) - Track in
+    // its window
+    enum class Unit { Staff, Animal, Guest };
+    void track(Unit kind, int id) { trackedKind = kind; tracked = id; }
+    void followTracked();
     void centreOnStaff(int id);
     // The view centred on a point of the ground (at its height)
     void centreOn(float x, float y);
@@ -553,6 +568,7 @@ private:
     std::map<std::string, std::pair<int, int>> footprints; // half tiles
     std::map<std::string, int> rubbleKeys; // (file|key: cRubbleable, cUsesTreeRubble)
     std::pair<int, int> footprintOf(const std::string &file);
+    bool heldObjectOver();
     // An object's tank flags (zoo.exe's scenery loader: cUnderwater def+0x130,
     // cSurface +0x131, cDepth +0x68, cAvoidEdges +0x74)
     struct TankFlags {
@@ -589,6 +605,7 @@ private:
     WorldIndex index;               // Where everything is
     float reindexIn = 0;
     int staffTool = -1, assigning = -1, tracked = -1;
+    Unit trackedKind = Unit::Staff;
     int staffFacing = 0; // (the staff tool's, as seen: Hire Staff's 0-3)
     std::string pathTool;
     int pathCost = 0;

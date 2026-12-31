@@ -48,6 +48,12 @@ public:
 
   UiAction handleInputs(std::vector<Input> &inputs) override;
   void draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) override;
+  // ours: with the UI's text drawn after its art (RenderSettings::UiPass), the
+  // open windows go in groups, back to front, each its art then its text: a
+  // window over another starts a new one, or the text of the one behind
+  // showed through it. How many; and the one draw() draws (-1: all)
+  int drawGroups(SDL_Renderer *renderer, SDL_Rect *layout_rect);
+  int drawGroup = -1;
 
   // addition: the optional visual cycle extends the native date well along the bar.
   // An empty time restores the untouched original date/pause presentation.
@@ -154,7 +160,7 @@ public:
   std::function<bool()> exhibitsExist;
   // Animal Information (ui/infoanm.lyt) and what its buttons ask of the
   // world
-  enum class AnimalRequest { PickUp, Sell, Select };
+  enum class AnimalRequest { PickUp, Sell, Select, Track };
   void setAnimals(Animals *animals, std::function<void(AnimalRequest, int)> request);
   void showAnimal(int id);
   // Opens an information window (6 animal, 9 guest, 17 staff, 20/21 building)
@@ -191,6 +197,7 @@ public:
   void showGuest(int id);
   // Its PickupGuest (3416, ZUPDATE1's infogst.lyt): the guest held
   std::function<void(int)> guestPickUp;
+  std::function<void(int)> guestTrack; // the view to follow it (-1 nothing)
   // A guest's name typed (its id, the name): set, then the rename cheats
   std::function<void(int, const std::string &)> guestRenamed;
   // A staff member's name typed (its id, the name): set, then the cheats
@@ -416,8 +423,22 @@ public:
   // The exhibit whose gate the Exhibit List picked, selected (the arrow over
   // it), or -1: the list's own pick, not a keeper's (#266)
   int selectedGateExhibit() const {
-    return this->isPanelOpen(30) && this->gateExhibit >= 0 && this->gateExhibit == this->shownExhibit ? this->gateExhibit : -1;
+    return this->isPanelOpen(30) && !this->exhibitLetGo && this->gateExhibit >= 0 &&
+                   this->gateExhibit == (this->shownExhibit < 0 ? this->gateKept : this->shownExhibit)
+               ? this->gateExhibit
+               : -1;
   }
+  // The exhibit shown, its tank's platform selected till a click on nothing
+  // lets it go (the arrow over it), or -1
+  int selectedTankExhibit() const {
+    return this->exhibitLetGo ? -1 : this->shownExhibit < 0 ? this->gateKept : this->shownExhibit;
+  }
+  // A click on the map with nothing to select under it
+  void pickNothing();
+  // A click on the animal, guest or staff member that's selected already
+  bool clickedAgain(int animal, int guest, int staff);
+  // Sell Animal allowed, or not by a scenario (trigger 9)
+  void allowSell(bool allowed);
   // Whether a point (layout units) is on an open panel (the wheel scrolls
   // its lists there rather than zooming the map)
   bool isOverPanel(int x, int y) const;
@@ -482,6 +503,7 @@ private:
     bool panel = false;
     bool open = false;
     unsigned openedAt = 0;        // when it last opened (ESC closes the latest)
+    bool crowded = false;         // (ours, smartstack: a bottom list with no room beside the others, so it lies over one)
     SDL_Rect rect = {0, 0, 0, 0}; // where it was last drawn
     // Its drag handle as the original marks it (the element with alias=-1:
     // Zoo Status' title, Recommendations', a plaque's...; 0: none)
@@ -502,6 +524,12 @@ private:
   // The entries back to front: as made, but (dragwindows) the windows by
   // when each was opened or last dragged
   std::vector<Entry *> drawOrder();
+  std::vector<int> groupsOf(const std::vector<Entry *> &order);
+  std::vector<Entry *> groupOrder; // (drawGroups' answer, kept for the frame's draws)
+  std::vector<int> groupIds;
+  // Whether a dragged window's place counts: with the dragwindows extra off,
+  // only one dragged by the original's own handle, since the game started
+  bool dragged(const Entry &e) const;
   // A window being dragged (its id; -1: none), where the mouse took it, and
   // whether it has moved yet (a click on the title doesn't move it)
   int dragId = -1, dragGrabX = 0, dragGrabY = 0, dragFromX = 0, dragFromY = 0;
@@ -704,7 +732,11 @@ private:
   UiLayout *staffPanel = nullptr, *staffList = nullptr;
   int shownStaff = -1, staffFilter = 0, staffListCount = -1;
   std::vector<int> listedStaff;
-  bool tracking = false;
+  // The Track button that's on, the view following what its window shows (0
+  // none)
+  int tracking = 0;
+  void setTrack(UiLayout *z, int button, std::function<void()> follow);
+  void trackOff();
   // Staff Information's exhibit list: the row last picked (-1 none)
   int keeperExhibitPick = -1;
   // The DRT base's panel, the base shown, when it's next refreshed (ms)
@@ -771,7 +803,8 @@ private:
     Uint32 drawn = 0, playedMs = 0;
   };
   std::map<int, RoundPicture> roundPictures;
-  void drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a);
+  void drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a, int zoom = 0,
+                        bool whilePaused = false);
   int shownFilter = -1;
   void setupFilterPanel();
   void refreshFilterPanel();
@@ -779,6 +812,7 @@ private:
   std::vector<std::string> listedIcons; // each one's mini icon
   // The shown exhibit's Animals and Thoughts tabs, as listed
   std::vector<int> listedExhibitAnimals;
+  std::vector<int> listedAnimalLooks, listedExhibitLooks; // which of its three list pictures each row has
   UiLayout *animalListPanel = nullptr, *guestListPanel = nullptr;
   // The Message List's messages, newest first, and how many are listed
   struct LoggedMessage {
@@ -806,6 +840,13 @@ private:
   std::vector<std::string> listedExhibitThoughts;
   int shownExhibit = -1, shownListCount = -1;
   int gateExhibit = -1;      // (the gate selected: selectedGateExhibit)
+  int gateKept = -1;         // (its exhibit, when the list has none picked any more: clicked below its rows)
+  bool exhibitLetGo = false; // (its gate or platform, let go: something else, or nothing, is selected)
+  bool exhibitRowClicked = false; // (a row of the Exhibit List clicked, the lit one too)
+  bool staffRowClicked = false;   // (and of the Staff List)
+  void letBuildingGo();
+  bool standShown = false; // (the building selected is a grandstand)
+  bool sellAllowed = true;    // (zoo.exe 0x638856)
   // (the first tank picked since the zoo loaded has gone to Modify Tank:
   // zoo.exe DAT_0063ead5, set by 0x58b5ce, cleared by the UI's setup
   // 0x5191b7; the list just opened, its pages to settle: 0x46836c)

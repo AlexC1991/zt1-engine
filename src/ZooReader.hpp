@@ -144,6 +144,12 @@ public:
       std::vector<std::pair<int32_t, int32_t>> exhibits;
       std::vector<uint32_t> followers;
       uint32_t captured = 0;
+      // ZTHelicopter::save 0x61a0af: +0x294 its base building's id, +0x298
+      // whether it's flying
+      uint32_t heliBase = 0;
+      bool flying = false;
+      // (written waiting at its base: its slot 0 +0x24d, task 0x6a)
+      bool parked = false;
     };
     bool hasStaff = false;
     Staff staff;
@@ -153,6 +159,15 @@ public:
   };
 
   const std::vector<ZooObject> &getObjects() const { return objects; }
+  // A DRT base with its helicopter (which names it, +0x294): the two are one
+  // of ours' staff (SaveGame::loadOriginal), not a placed building
+  bool drtBase(const ZooObject &o) const {
+    if (o.typeName == "helibase" && o.id)
+      for (const ZooObject &h : objects)
+        if (h.className == "helicopter" && h.staff.heliBase == o.id)
+          return true;
+    return false;
+  }
 
   // ---- The whole file, read in the original's order (exact: every section
   // read to its end - else only the tiles and objects, found by the search)

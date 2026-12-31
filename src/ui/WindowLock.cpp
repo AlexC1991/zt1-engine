@@ -1,4 +1,5 @@
 #include "WindowLock.hpp"
+#include "../RenderSettings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -126,6 +127,8 @@ SDL_Rect place(UiElement *root, const SDL_Rect &windowRect, const SDL_Rect &clos
 }
 
 void draw(SDL_Renderer *renderer, ResourceManager *rm, const SDL_Rect &at, bool locked, bool lit, bool pressed) {
+  if (!RenderSettings::drawsUiArt())
+    return;
   // (as a toggle button: held down or locked, the gold rim; under the
   // mouse, lit)
   const char frame = pressed ? 'S' : lit ? 'H' : locked ? 'S' : 'N';

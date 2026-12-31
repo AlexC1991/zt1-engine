@@ -457,6 +457,12 @@ static void mapInputsToLayout(std::vector<Input> &inputs, const UiTransform &t) 
   }
 }
 
+// Whether drawUiScaled draws the text by itself, after all the art
+static bool drawsUiTextAfter(float scale) {
+  return GpuFsr::upscales(scale) ||
+         (RenderSettings::artLook == RenderSettings::ArtLook::Smooth && std::fabs(scale - 1.0f) > 0.001f);
+}
+
 // Draws a UI at the UI scale. With GPU FSR the art goes into a 1:1 layer
 // that FSR upscales to the window, then the text is drawn at the window's
 // resolution on top; otherwise it is all drawn scaled in one go.
@@ -479,7 +485,7 @@ static void drawUiScaled(SDL_Renderer *renderer, ResourceManager *rm,
     GpuFsr::endLayer(renderer, GpuFsr::Layer::Ui, outW / t.scale,
                      outH / t.scale, true);
     RenderSettings::uiPass = RenderSettings::UiPass::Text;
-  } else if (RenderSettings::artLook == RenderSettings::ArtLook::Smooth && std::fabs(t.scale - 1.0f) > 0.001f) {
+  } else if (drawsUiTextAfter(t.scale)) {
     // Smooth (Art upscaling): the art drawn 1:1 into a clear layer and the
     // whole layer smoothed up to the window at once, as FSR's - each piece
     // smoothed on its own left lines where pieces meet - then the text sharp
@@ -842,7 +848,7 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
     case UiGameScreen::StaffRequest::PickUp: world->pickUpStaff(id); break;
     case UiGameScreen::StaffRequest::Fire: world->getStaff().fire(id); break;
     case UiGameScreen::StaffRequest::Assign: world->assignStaff(id); break;
-    case UiGameScreen::StaffRequest::Track: world->trackStaff(id); break;
+    case UiGameScreen::StaffRequest::Track: world->track(World::Unit::Staff, id); break;
     case UiGameScreen::StaffRequest::Select: world->centreOnStaff(id); break;
     }
   });
@@ -886,6 +892,7 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
     updateHudClock(rm);
   });
   g_hud->guestPickUp = [world](int id) { world->pickUpGuest(id); };
+  g_hud->guestTrack = [world](int id) { world->track(World::Unit::Guest, id); };
   g_hud->guestRenamed = [world, rm](int id, const std::string &name) {
     auto &list = world->getGuests().mutableGuests();
     for (size_t i = 0; i < list.size(); i++)
@@ -937,6 +944,7 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
       break;
     }
     case UiGameScreen::AnimalRequest::Select: world->centreOnAnimal(id); break;
+    case UiGameScreen::AnimalRequest::Track: world->track(World::Unit::Animal, id); break;
     }
   });
   updateHudClock(rm);
@@ -1007,8 +1015,15 @@ static void drawHud(SDL_Renderer *renderer, ResourceManager *rm) {
   UiTransform t = getUiTransform(renderer);
   if (g_widescreen) {
     SDL_Rect rect = hudLayoutRect(renderer, t);
-    drawUiScaled(renderer, rm, t,
-                 [&](SDL_Renderer *r) { g_hud->draw(r, &rect); });
+    // (windows over one another, the text drawn after the art: a group at a
+    // time, UiGameScreen::drawGroups)
+    const int groups = drawsUiTextAfter(t.scale) ? g_hud->drawGroups(renderer, &rect) : 1;
+    for (int i = 0; i < groups; i++) {
+      g_hud->drawGroup = groups > 1 ? i : -1;
+      drawUiScaled(renderer, rm, t,
+                   [&](SDL_Renderer *r) { g_hud->draw(r, &rect); });
+    }
+    g_hud->drawGroup = -1;
     if (g_hud->hasPopup())
       drawUiScaled(renderer, rm, t,
                    [&](SDL_Renderer *r) { g_hud->drawPopup(r, &rect); });
@@ -1019,6 +1034,10 @@ static void drawHud(SDL_Renderer *renderer, ResourceManager *rm) {
     return;
   }
   // Centred at 800x600, exactly like the menus
+  SDL_Rect box = {0, 0, UI_LAYOUT_W, UI_LAYOUT_H};
+  const int groups = drawsUiTextAfter(t.scale) ? g_hud->drawGroups(renderer, &box) : 1;
+  for (int i = 0; i < groups; i++) {
+  g_hud->drawGroup = groups > 1 ? i : -1;
   drawUiScaled(renderer, rm, t, [&](SDL_Renderer *r) {
     SDL_Rect viewport = {static_cast<int>(std::lround(t.offsetX / t.scale)),
                          static_cast<int>(std::lround(t.offsetY / t.scale)),
@@ -1028,6 +1047,8 @@ static void drawHud(SDL_Renderer *renderer, ResourceManager *rm) {
     g_hud->draw(r, &layoutRect);
     SDL_SetRenderViewport(r, nullptr);
   });
+  }
+  g_hud->drawGroup = -1;
   // A drop-down list goes over everything, text included
   if (g_hud->hasPopup())
     drawUiScaled(renderer, rm, t, [&](SDL_Renderer *r) {
@@ -1151,6 +1172,13 @@ static void handleToolResult(const World::ToolResult &r, ResourceManager *rm) {
         g_sim.earn(ZooSim::Recycling, refund);
       updateHudClock(rm);
     });
+  // The one selected clicked again: picked up, nothing more
+  if (r.again && g_hud->clickedAgain(r.animal, r.guest, r.staff))
+    return;
+  // (its gate or platform clicked is what's selected now, and what was
+  // before is let go: zoo.exe ui_main_4b2322, 0x4edd12)
+  if (r.nothing || r.exhibit >= 0)
+    g_hud->pickNothing();
   if (r.exhibit >= 0)
     g_hud->showExhibit(r.exhibit);
   if (r.outsideZoo)
@@ -1315,8 +1343,21 @@ static void rightClickOnMap() {
     }
     return;
   }
+  // (what was held is back where it was and selected, its window open:
+  // 0x4f96dc -> endPlacing with 1 -> ui_main_4b2322(it, 1), 0x46b472)
+  const int animal = g_world->getAnimals().carried, guest = g_world->getGuests().carried, staff = g_world->getStaff().carried;
   if (!g_world->cancelTool())
     g_hud->dropPicks();
+  else if (animal >= 0 && g_world->getAnimals().carried < 0)
+    g_hud->showAnimal(animal);
+  else if (guest >= 0 && g_world->getGuests().carried < 0)
+    g_hud->showGuest(guest);
+  else if (const Staff::Member *m = staff >= 0 && g_world->getStaff().carried < 0 ? g_world->getStaff().member(staff) : nullptr) {
+    if (g_world->getStaff().types()[m->type].kind == Staff::Kind::Helicopter)
+      g_hud->showDrt(staff);
+    else
+      g_hud->showStaff(staff);
+  }
 }
 
 // The terraform account settled: paid for (Construction) if the zoo can,
@@ -2109,7 +2150,7 @@ static void worldInputs(SDL_Renderer *renderer, ResourceManager *rm,
   if (!g_world->hoverTip().empty())
     g_hud->setWorldTip(g_world->hoverTip());
   // The tank whose panel is open: an arrow over its platform
-  g_world->getFences().selectedTank = g_hud->shownExhibitId();
+  g_world->getFences().selectedTank = g_hud->selectedTankExhibit();
   // The filter whose panel is open: the arrow over it
   g_world->getFences().arrowFilter = g_hud->isPanelOpen(46) ? g_hud->shownFilterIndex() : -1;
   // The building whose Building Information is open: the arrow over it
@@ -4230,7 +4271,7 @@ static void setupGoals(ResourceManager *rm) {
                             tile->cornerHeight[2] == tile->cornerHeight[3];
           const int mask = index.quarterMask(x, y);
           const int score = (flat && !map.isPath(x, y) ? 1 : 0) + (mask == 0 ? 1 : 0) +
-                            (mask != 15 || index.quarterAvoids(x, y) ? 1 : 0);
+                            (mask != 15 || index.quarterWalkable(x, y) ? 1 : 0);
           if (score > bestScore) {
             bestScore = score;
             bestX = x;
@@ -4278,8 +4319,8 @@ static void setupGoals(ResourceManager *rm) {
   // goalFire 9, Sell Animal in Animal Information (zoo.exe 0x592fe3: the
   // button, element 0xc27)
   h.sellAnimals = [](bool allowed) {
-    if (UiElement *e = g_hud ? g_hud->getElementById(3111) : nullptr)
-      e->setDisabled(!allowed);
+    if (g_hud)
+      g_hud->allowSell(allowed);
   };
   // goalFire 10, all research done (zoo.exe 0x47e657: each program's effect
   // done and, finishing, its progress filled; ours: a program done already
@@ -4553,8 +4594,7 @@ static void startGoals(ResourceManager *rm, const std::string &mapPath, bool res
       button->setDisabled(!scenario);
   // (Sell Animal allowed again: a scenario's [start] may grey it, trigger 9)
   if (g_hud)
-    if (UiElement *sell = g_hud->getElementById(3111))
-      sell->setDisabled(false);
+    g_hud->allowSell(true);
   g_goals.load(rm, mapPath, resume);
   if (g_hud) {
     g_hud->setObjective("");
@@ -5039,6 +5079,10 @@ static int runMapRenderCheck(SDL_Renderer *renderer, ResourceManager *rm,
   return count > 0 ? 0 : 1;
 }
 
+int runRoundPictureChecks(World &world, UiGameScreen &hud, SDL_Renderer *renderer, const std::string &outDir,
+                          const std::function<void()> &draw);
+int runFenceOrderChecks(World &world, SDL_Renderer *renderer, const std::string &outDir,
+                        const std::function<void(float, float)> &draw);
 int runShowChecks(World &,UiGameScreen &,ZooSim &,const std::string &,const std::string &,const std::function<void(const char*)> &);
 int runEverythingZoo(World &,UiGameScreen &,ZooSim &,ResourceManager *,const std::string &,const std::string &);
 int runShowAllChecks(World &,UiGameScreen &,ZooSim &,ResourceManager *,const std::string &);
@@ -8780,6 +8824,36 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     int result=runEverythingZoo(*world,*g_hud,g_sim,rm,outDir,g_currentMapPath);
     if(timings)std::fclose(timings);return result;
   }
+  // ZT_FENCE_CHECKS=1: animals against each side of a pen, over and under it
+  if (std::getenv("ZT_FENCE_CHECKS")) {
+    if (SDL_Window *window = SDL_GetRenderWindow(renderer))
+      SDL_SetWindowSize(window, 1024, 720);
+    SDL_PumpEvents();
+    const int result = runFenceOrderChecks(*world, renderer, outDir, [&](float x, float y) {
+      world->setView(gameViewRect(renderer), 1.0f);
+      world->getRenderer().centreOnWorld(x, y, 0);
+      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+      SDL_RenderClear(renderer);
+      world->draw(renderer);
+    });
+    if (timings)
+      std::fclose(timings);
+    return result;
+  }
+  // ZT_ROUND_CHECKS=1: the round windows' pictures, one of everything
+  if (std::getenv("ZT_ROUND_CHECKS")) {
+    if (SDL_Window *window = SDL_GetRenderWindow(renderer))
+      SDL_SetWindowSize(window, 800, 600); // (the UI at the original's size)
+    SDL_PumpEvents();
+    const int result = runRoundPictureChecks(*world, *g_hud, renderer, outDir, [&] {
+      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+      SDL_RenderClear(renderer);
+      drawHud(renderer, rm);
+    });
+    if (timings)
+      std::fclose(timings);
+    return result;
+  }
   if (std::getenv("ZT_SHOW_CHECKS")) {
     int result=runShowChecks(*world,*g_hud,g_sim,outDir,g_currentMapPath,capture);
     if(timings)std::fclose(timings);return result;
@@ -9654,6 +9728,103 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     std::vector<int> b = g_hud->windowOrder();
     check("the window dragged last is in front, whichever it is",
           !a.empty() && a.back() == 30 && !b.empty() && b.back() == 41);
+    // (the UI bigger, its text drawn after its art: none of the hidden
+    // window's text shows through the front one - ours, drawGroups)
+    {
+      const float scaleWas = RenderSettings::uiScaleSetting;
+      const auto lookWas = RenderSettings::artLook;
+      RenderSettings::uiScaleSetting = 1.2f;
+      RenderSettings::artLook = RenderSettings::ArtLook::Smooth;
+      SDL_Rect layout = hudLayoutRect(renderer, getUiTransform(renderer));
+      capture("windows_text_front");
+      const int over = g_hud->drawGroups(renderer, &layout);
+      g_hud->putWindow(30, -1, -1);
+      g_hud->putWindow(41, 60, 40);
+      capture("windows_text_apart");
+      const int apart = g_hud->drawGroups(renderer, &layout);
+      g_hud->putWindow(41, -1, -1);
+      g_hud->setPanelOpen(41, false);
+      // Two lists in this shorter window: side by side, neither over the
+      // other (each one's own place touches the bottom bar)
+      g_hud->setPanelOpen(31, true);
+      capture("windows_two_lists");
+      const int lists = g_hud->drawGroups(renderer, &layout);
+      check(("windows over one another: the hidden one's text doesn't show through (" + std::to_string(over) + " groups, apart " +
+             std::to_string(apart) + "); two lists side by side in a " + std::to_string(layout.h) + " high window (" +
+             std::to_string(lists) + ")").c_str(),
+            over >= 2 && apart == 1 && lists == 1);
+      // Dragging turned off with one dragged over the other: back beside it
+      g_hud->putWindow(30, 800, 240);
+      g_hud->drawGroups(renderer, &layout);
+      const int dragged = g_hud->drawGroups(renderer, &layout);
+      const bool dragWas = Features::dragWindows;
+      Features::dragWindows = false;
+      g_hud->drawGroups(renderer, &layout);
+      const int back = g_hud->drawGroups(renderer, &layout);
+      Features::dragWindows = dragWas;
+      g_hud->putWindow(30, -1, -1);
+      check(("a dragged list, dragging turned off: beside the other again (" + std::to_string(dragged) + " groups, then " +
+             std::to_string(back) + ")").c_str(),
+            dragged >= 2 && back == 1);
+      // ... and with it off, one of the original's own (Zoo Status by its
+      // title, alias=-1) still goes where it's dragged
+      Features::dragWindows = false;
+      const bool statusWas = g_hud->isPanelOpen(14);
+      g_hud->setPanelOpen(14, true);
+      capture("windows_status_place");
+      const SDL_Rect was14 = g_hud->getElementById(4104)->getLastRect(); // (a tab of its)
+      g_hud->putWindow(14, 120, 60);
+      capture("windows_status_dragged");
+      const SDL_Rect now14 = g_hud->getElementById(4104)->getLastRect();
+      g_hud->putWindow(14, -1, -1);
+      g_hud->setPanelOpen(14, statusWas);
+      Features::dragWindows = dragWas;
+      check(("Zoo Status dragged with the extra off, as the original's: from " + std::to_string(was14.x) + "," +
+             std::to_string(was14.y) + " to " + std::to_string(now14.x) + "," + std::to_string(now14.y)).c_str(),
+            was14.w > 0 && (was14.x != now14.x || was14.y != now14.y));
+      // The side panel with no room beside Zoo Status stays under the toolbar
+      g_hud->setPanelOpen(14, true);
+      g_hud->setPanelOpen(3, true);
+      g_hud->drawGroups(renderer, &layout);
+      capture("windows_side_panel");
+      g_hud->setPanelOpen(3, false);
+      g_hud->setPanelOpen(14, statusWas);
+      // The four lists, too many for its width: the last opened is in front
+      std::string front;
+      bool last = true;
+      std::string tips;
+      for (std::vector<int> lists4 : {std::vector<int>{30, 31, 16, 12}, std::vector<int>{12, 16, 31, 30}, std::vector<int>{12, 30, 31, 16},
+                                      std::vector<int>{16, 30, 31, 12}}) {
+        for (int id : lists4)
+          g_hud->setPanelOpen(id, false);
+        for (int id : lists4)
+          g_hud->setPanelOpen(id, true);
+        g_hud->drawGroups(renderer, &layout);
+        const int groups4 = g_hud->drawGroups(renderer, &layout);
+        const std::vector<int> now = g_hud->windowOrder();
+        capture(("windows_four_lists_" + std::to_string(lists4.back())).c_str());
+        front += " " + std::to_string(lists4.back()) + " opened last, " + std::to_string(now.empty() ? 0 : now.back()) +
+                 " in front, " + std::to_string(groups4) + " groups;";
+        last = last && groups4 > 1 && !now.empty() && now.back() == lists4.back();
+        // (the Animal and Guest Lists' angry filters, in the same place: the
+        // help is the front one's)
+        if (lists4[1] == 30) {
+          const int angry = lists4.back() == 16 ? 3817 : 3717;
+          const SDL_Rect a = g_hud->getElementById(angry)->getLastRect();
+          g_hud->setMouse(a.x + a.w / 2, a.y + a.h / 2, 0);
+          if (g_hud->tooltipText() != rm->getString(30000 + angry))
+            tips += " " + std::to_string(angry) + " says " + g_hud->tooltipText();
+          g_hud->setMouse(-1, -1, 0);
+        }
+      }
+      check(("the front list's help, not the hidden one's:" + (tips.empty() ? std::string(" right") : tips)).c_str(), tips.empty());
+      check(("four lists with no room for all:" + front).c_str(), last);
+      for (int id : {16, 12, 31})
+        g_hud->setPanelOpen(id, false);
+      g_hud->setPanelOpen(30, true);
+      RenderSettings::uiScaleSetting = scaleWas;
+      RenderSettings::artLook = lookWas;
+    }
     for (int id : {41, 30}) {
       g_hud->putWindow(id, -1, -1);
       g_hud->setPanelOpen(id, false);
@@ -11519,6 +11690,71 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                 !g_hud->isPanelOpen(17) && sl->getSelectedIndex() < 0 && g_hud->isPanelOpen(31));
           g_hud->showStaff(picked);
           g_hud->refreshStaff();
+          // Clicked below its last row, nobody's selected any more (zoo.exe
+          // 0x4ed344 with no row, 0x5e1f42); the lit row clicked again takes
+          // the view back to them (0x472196). measured 2027-01-01, the Lab,
+          // both games
+          auto clickList = [&](int x, int y) {
+            Input c{};
+            c.type = InputType::POSITIONED;
+            c.event = InputEvent::LEFT_CLICK;
+            c.position = {x, y};
+            c.x = x;
+            c.y = y;
+            std::vector<Input> one = {c};
+            g_hud->handleInputs(one);
+          };
+          capture("staff_list_rows");
+          SDL_Rect box = sl->getScrollBounds();
+          const int rows = static_cast<int>(sl->getItemCount());
+          if (rows * sl->getRowHeight() + 8 < box.h) {
+            clickList(box.x + box.w / 2, box.y + box.h - 3);
+            check("the Staff List clicked below its rows: nobody selected, the list open (0x5e1f42)",
+                  !g_hud->isPanelOpen(17) && g_hud->shownStaffId() < 0 && sl->getSelectedIndex() < 0 && g_hud->isPanelOpen(31));
+          } else {
+            check("the Staff List has room below its rows", false);
+          }
+          // Another list open behind it, in the same place: the click is the
+          // front one's alone (ours)
+          const int guestBefore = world->getGuests().selected;
+          g_hud->setPanelOpen(12, true);
+          g_hud->putWindow(12, box.x - 40, box.y - 40);
+          g_hud->putWindow(31, box.x - 40, box.y - 40);
+          capture("staff_list_over_guest_list");
+          box = sl->getScrollBounds();
+          clickList(box.x + box.w / 2, box.y + 2 + sl->getRowHeight() / 2);
+          check(("a click on a list over another list is the front one's alone: staff " + std::to_string(g_hud->shownStaffId()) +
+                 ", guest " + std::to_string(world->getGuests().selected)).c_str(),
+                g_hud->shownStaffId() == picked && g_hud->isPanelOpen(17) && !g_hud->isPanelOpen(9) &&
+                    world->getGuests().selected == guestBefore);
+          // (and lying over it a little aside, wherever it's clicked)
+          g_hud->pickNothing();
+          g_hud->refreshStaff();
+          g_hud->putWindow(12, box.x - 70, box.y - 60);
+          g_hud->putWindow(31, box.x - 40, box.y - 40);
+          capture("staff_list_beside_guest_list");
+          box = sl->getScrollBounds();
+          clickList(box.x + box.w / 2, box.y + 2 + sl->getRowHeight() / 2);
+          const bool aside = g_hud->shownStaffId() == picked && g_hud->isPanelOpen(17) && !g_hud->isPanelOpen(9);
+          clickList(box.x + box.w / 2, box.y - 12);
+          check("lying over it a little aside too, on a row or on its frame",
+                aside && g_hud->shownStaffId() == picked && g_hud->isPanelOpen(17) && world->getGuests().selected == guestBefore);
+          g_hud->setPanelOpen(12, false);
+          g_hud->putWindow(12, -1, -1);
+          g_hud->putWindow(31, -1, -1);
+          capture("staff_list_back");
+          // The lit row again: the view back, the window as it was
+          int px0 = 0, py0 = 0, px1 = 0, py1 = 0, px2 = 0, py2 = 0;
+          world->vertexToWindow(0, 0, px0, py0);
+          world->centreOn(5, 5);
+          world->vertexToWindow(0, 0, px1, py1);
+          box = sl->getScrollBounds();
+          clickList(box.x + box.w / 2, box.y + 2 + sl->getRowHeight() / 2);
+          world->vertexToWindow(0, 0, px2, py2);
+          check("the Staff List's lit row clicked again: the view back to them, their window still open (0x472196)",
+                (px1 != px2 || py1 != py2) && g_hud->isPanelOpen(17) && g_hud->shownStaffId() == picked);
+          g_hud->showStaff(picked);
+          g_hud->refreshStaff();
         }
       }
       // Hire Staff's order (zoo.exe 0x4e6fd6): keepers, tour guides, then
@@ -11671,6 +11907,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           keeper->exhibits = {pen};
           g_hud->showPanel(31, "");
           g_hud->showStaff(ids[1]);
+          capture("staff_keeper"); // (drawn where it is above the list, for the click)
           click(3564);
           g_hud->refreshStaff();
           capture("staff_keeper_exhibits");
@@ -12034,8 +12271,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
               for (int dx = -r; dx <= r && tx0 < 0; dx++) {
                 int x0 = 20 + dx, y0 = 36 + dy;
                 bool ok = true;
-                for (int y = y0 - 1; y <= y0 + 3 && ok; y++)
-                  for (int x = x0 - 1; x <= x0 + 3 && ok; x++)
+                for (int y = y0 - 1; y <= y0 + 4 && ok; y++)
+                  for (int x = x0 - 1; x <= x0 + 4 && ok; x++)
                     ok = st.canPlace(x + 0.5f, y + 0.5f, map, fn) == Fences::Fit::Ok &&
                          !fn.at({true, x, y}) && !fn.at({false, x, y});
                 if (ok) {
@@ -12046,11 +12283,11 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
           int tankType = fn.typeIndex("atltank");
           int tankNo = 0;
           if (tx0 >= 0 && tankType >= 0) {
-            for (int i = 0; i < 2; i++) {
+            for (int i = 0; i < 3; i++) { // (3 x 3: a hammerhead clear of the ladder, 0x4e16f1)
               fn.place({true, tx0 + i, ty0}, tankType, 99, map);
-              fn.place({true, tx0 + i, ty0 + 2}, tankType, 99, map);
+              fn.place({true, tx0 + i, ty0 + 3}, tankType, 99, map);
               fn.place({false, tx0, ty0 + i}, tankType, 99, map);
-              fn.place({false, tx0 + 2, ty0 + i}, tankType, 99, map);
+              fn.place({false, tx0 + 3, ty0 + i}, tankType, 99, map);
             }
             for (int id : fn.updateExhibits(map, 1, 0, 1))
               fn.finishExhibit(id, "Test Tank", map);
@@ -14369,6 +14606,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                   paintOpen && pickerOpen && picked.find("sky16") != std::string::npos && g_hud->isPanelOpen(302));
             click(4575);
             g_hud->handleInputs(none);
+            check("the paint tab open, the window's other tabs still take a click", !g_hud->isPanelOpen(302) && g_hud->isPanelOpen(21));
           }
           g_hud->showPanel(0, "");
         }
@@ -16415,14 +16653,12 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       Animals &an = world->getAnimals();
       int zebra = an.adopt(an.typeOfFile("animals/zebra.ai"), false, spot.first + 0.5f, spot.second + 0.5f, map, fn);
       int zebraWhy = an.placeMessage;
-      // (the hammerhead at the 2 x 2 tank's middle: its footprint, 4 half
-      // tiles, put down on a tile's middle would reach over the tank's wall,
-      // which 0x4f7fbd refuses - #279)
-      int minX = 1 << 30, minY = 1 << 30, maxX = -1, maxY = -1;
+      // (the hammerhead at a corner where its footprint, 4 half tiles, is off
+      // the tank's wall - 0x4f7fbd, #279 - and clear of the ladder, 0x4e16f1)
+      int shark = -1;
       for (auto [x, y] : te->tiles)
-        minX = std::min(minX, x), minY = std::min(minY, y), maxX = std::max(maxX, x), maxY = std::max(maxY, y);
-      int shark = an.adopt(an.typeOfFile("animals/hhshark.ai"), true, (minX + maxX + 1) * 0.5f, (minY + maxY + 1) * 0.5f,
-                           map, fn);
+        if (shark < 0)
+          shark = an.adopt(an.typeOfFile("animals/hhshark.ai"), true, static_cast<float>(x), static_cast<float>(y), map, fn);
       check(("a zebra not in a tank (" + std::to_string(zebraWhy) + "), a hammerhead in it").c_str(),
             zebra < 0 && zebraWhy == 10553 && shark >= 0);
       if (Animals::Member *sm = an.member(shark))

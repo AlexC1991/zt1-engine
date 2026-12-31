@@ -135,6 +135,31 @@ std::string runTerrainChecks(World &world, ResourceManager *rm, int &passed, int
             code(cx, cy + 1, 0) == Original::sideCodeCliffBelow && code(cx - 1, cy, 2) == Original::sideCodeCliffBelow);
   check("#294: ... the neighbours' other sides flat (0)", code(cx + 1, cy, 2) == 0 && code(cx + 1, cy, 0) == 0 &&
                                                          code(cx, cy - 1, 0) == 0);
+  // (ours: an old save's tiles, all their codes lost, worked out again)
+  {
+    const int w = map.getWidth(), h = map.getHeight();
+    std::vector<uint8_t> codes;
+    for (int yy = 0; yy < h; ++yy)
+      for (int xx = 0; xx < w; ++xx) {
+        MapTile *t = map.getTileMutable(xx, yy);
+        codes.push_back(t->edgeBits);
+        t->edgeBits = 0;
+      }
+    map.updateAllSideCodes();
+    int cliffs = 0, wrong = 0;
+    size_t k = 0;
+    for (int yy = 0; yy < h; ++yy)
+      for (int xx = 0; xx < w; ++xx) {
+        MapTile *t = map.getTileMutable(xx, yy);
+        cliffs += (codes[k] & 0xAA) != 0;
+        // (not the room's rim: it was zeroed above, beside the ground round it)
+        if (xx > bx && xx < bx + 8 && yy > by && yy < by + 8)
+          wrong += t->edgeBits != codes[k];
+        t->edgeBits = codes[k++];
+      }
+    check("an old save's side codes are worked out again (" + std::to_string(cliffs) + " tiles by a cliff, " +
+              std::to_string(wrong) + " wrong)", cliffs >= 5 && wrong == 0);
+  }
   // Undo: the ground back, and its codes with it
   tool.undo();
   check("#294: undone: the codes flat again", code(cx, cy, 0) == 0 && code(cx, cy, 2) == 0 && code(cx - 1, cy, 2) == 0 &&

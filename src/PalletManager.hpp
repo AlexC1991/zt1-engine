@@ -5,6 +5,8 @@
 #include <string>
 #include <atomic>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 #include "Pallet.hpp"
 
@@ -22,6 +24,9 @@ public:
   // While loading art on this thread, frames naming 'from' use 'to'
   static void setOverride(const std::string &from, const std::string &to);
   static void clearOverrides();
+  // While loading art on this thread, these entries of every palette its
+  // frames name are changed (a building's paint); 'key' names the choice
+  static void setPaint(const std::string &key, const std::vector<std::pair<int, uint32_t>> &entries);
   // Whether art loading now is in a recoloured palette (an override set)
   static bool overriding();
 

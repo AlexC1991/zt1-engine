@@ -626,7 +626,7 @@ bool SaveGame::loadOriginalWorld(World &world) {
       // Registry classes need not match their definition's resource folder
       // (the original gate is building/building/aqgate but lives in other).
       const bool livePile=record.typeName=="poo"||record.typeName=="dinopoo"||record.typeName=="trash";
-      if (!livePile && !world.placedObjects.byId(int(record.id)))
+      if (!livePile && !z.drtBase(record) && !world.placedObjects.byId(int(record.id)))
         required = record.typeName + ".ai";
     }
     if (!required.empty()) { describeMissing(required); return false; }
@@ -883,14 +883,26 @@ bool SaveGame::loadOriginalWorld(World &world) {
       for (size_t k = 0; k < st.types().size() && type < 0; k++)
         if (st.types()[k].kind == Staff::Kind::Helicopter)
           type = static_cast<int>(k);
-    int id = type >= 0 ? st.hire(type, o.x / 64.0f, o.y / 64.0f, map, f) : -1;
+    // (a DRT base: the building its helicopter names, +0x294, at its place
+    // and facing with its recoveries, +0x19c - the helicopter may be away)
+    const ZooReader::ZooObject *pad = nullptr;
+    if (o.className == "helicopter" && o.staff.heliBase)
+      for (const ZooReader::ZooObject &b : z.getObjects())
+        if (b.className == "building" && b.id == o.staff.heliBase)
+          pad = &b;
+    // (home: the base's place and facing, or where it stood)
+    const float homeX = (pad ? pad->x : o.x) / 64.0f, homeY = (pad ? pad->y : o.y) / 64.0f;
+    const int homeFacing = pad ? static_cast<int>(pad->direction & 7) : 0;
+    int id = type < 0 ? -1
+             : pad    ? st.hire(type, pad->x / 64.0f, pad->y / 64.0f, map, f, static_cast<int>(pad->direction & 7))
+                      : st.hire(type, o.x / 64.0f, o.y / 64.0f, map, f);
     if (id < 0 && type >= 0) {
       // An original save may catch a specialist halfway up a ladder, or a
       // keeper inside an exhibit. Its private task stack cannot be resumed;
       // restart on accessible ground, preferably beside that exhibit's gate.
       // New-hire placement rules must not discard an existing saved worker.
       std::vector<std::pair<float, float>> candidates;
-      const int occupied = f.exhibitAt(o.tileX(), o.tileY());
+      const int occupied = f.exhibitAt(static_cast<int>(std::floor(homeX)), static_cast<int>(std::floor(homeY)));
       for (const auto &[edge, piece] : f.pieces()) if (piece.gate) {
         const int ax = edge.alongX ? edge.x : edge.x-1;
         const int ay = edge.alongX ? edge.y-1 : edge.y;
@@ -900,13 +912,13 @@ bool SaveGame::loadOriginalWorld(World &world) {
             candidates.emplace_back(point.first+0.5f,point.second+0.5f);
       }
       auto distance = [&](const auto &point) {
-        const float dx=point.first-o.x/64.0f,dy=point.second-o.y/64.0f;
+        const float dx=point.first-homeX,dy=point.second-homeY;
         return dx*dx+dy*dy;
       };
       auto nearest = [&] {
         std::stable_sort(candidates.begin(),candidates.end(),[&](const auto &a,const auto &b) {return distance(a)<distance(b);});
         for (auto [x,y] : candidates)
-          if ((id=st.hire(type,x,y,map,f)) >= 0) break;
+          if ((id=st.hire(type,x,y,map,f,homeFacing)) >= 0) break;
       };
       nearest();
       if (id < 0) {
@@ -926,6 +938,25 @@ bool SaveGame::loadOriginalWorld(World &world) {
     }
     if (Staff::Member *m = st.member(id)) {
       if (!o.name.empty()) m->name = o.name;
+      if (pad && pad->decoded && pad->commonEnd && pad->commonEnd <= pad->payload.size()) {
+        auto word = [&](size_t at) {
+          uint32_t n = 0;
+          if (pad->commonEnd + at + 4 <= pad->payload.size())
+            std::memcpy(&n, pad->payload.data() + pad->commonEnd + at, 4);
+          return n;
+        };
+        const size_t users = word(16);
+        if (users < 100000)
+          m->recoveries = static_cast<int>(std::min<uint32_t>(word(20 + users * 8), INT32_MAX));
+        if (!pad->name.empty()) m->name = pad->name;
+        // (in the air: from where it is, home or after what it finds loose
+        // on the way - its task 0x67; the original goes on with its own)
+        if (o.staff.flying) {
+          m->heliX = o.x / 64.0f; m->heliY = o.y / 64.0f; m->heliZ = o.z / 16.0f;
+          m->heliStage = Staff::HeliStage::Return; m->anim = "fly"; m->animTime = 0; m->dutyId = 10319;
+          st.resumeWork(*m);
+        }
+      }
       if (o.id > 0 && o.id < static_cast<uint32_t>(INT32_MAX)) {
         m->id = static_cast<int>(o.id); st.nextId = std::max(st.nextId, m->id + 1);
       }
@@ -1233,8 +1264,13 @@ std::string SaveGame::checkOriginalImport(World &world) {
     // (or on after its loose animal, task 0x6f)
     const bool visiting = worker && ((worker->job == Staff::Job::Visit && o.task == 0x65) ||
                                      (worker->job == Staff::Job::Catch && o.task == 0x6f));
+    // (a DRT base's helicopter goes by the base's name)
+    std::string called = o.name;
+    for (const auto &b : z.getObjects())
+      if (o.className == "helicopter" && b.id == o.staff.heliBase && z.drtBase(b) && !b.name.empty())
+        called = b.name;
     check("original worker " + o.name + " identity and safe task restart", worker &&
-          worker->name == o.name && (worker->job == Staff::Job::None || visiting) &&
+          worker->name == called && (worker->job == Staff::Job::None || visiting) &&
           worker->showTank < 0 && !worker->climbing && worker->tank < 0);
   }
   // A saved damaged fence must not become new, and a saved pump must
@@ -1364,6 +1400,13 @@ std::string SaveGame::checkOriginalImport(World &world) {
     }
     Features::tankGroundBack=restoreGround;
     In reset{snapshot.b};check("native world reloads after tank-demolition probe",getWorld(&reset,bootstrap,kVersion));
+    // (an old save's tiles have no side codes: worked out again as they were)
+    WorldMap &ground=bootstrap.worldMap;std::vector<uint8_t> codes;
+    for(auto &row:ground.tiles)for(MapTile &t:row){codes.push_back(t.edgeBits);t.edgeBits=0;}
+    ground.updateAllSideCodes();
+    size_t k=0;int cliffs=0,wrong=0;
+    for(auto &row:ground.tiles)for(MapTile &t:row){const uint8_t was=codes[k++];cliffs+=(was&0xAA)!=0;wrong+=t.edgeBits!=was;}
+    check("an old save's side codes are worked out again ("+std::to_string(cliffs)+" tiles by a cliff, "+std::to_string(wrong)+" wrong)",wrong==0);
   }
 
   // Exercise the real full-file v13 writer/reader, including non-default
@@ -1958,6 +2001,12 @@ bool SaveGame::getWorld(void *in, World &world, uint32_t version) {
   }
   for (int type : usedPaths)
     requireContent(i, world.resourceManager, "paths/" + map.pathTypes[type] + ".ai");
+  // (ours: the zoos of the first three releases, saved before a tank or a
+  // terrain edit set its tiles' side codes: shared from there, the original
+  // drew no pit walls round their tanks - plain dark water. Seen 2027-01-01,
+  // the Lab's Play original. The same answer where they were set already)
+  if (version < 27)
+    map.updateAllSideCodes();
   map.touch();
   world.walkways.decks.clear();
   for (uint32_t n = i.count(); n > 0 && !i.bad; n--) {
@@ -2975,7 +3024,11 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   // become available for purchase." each time; its own save of the same
   // zoo, at its own version, didn't)
   const bool goalsNeedNewer=SaveGame::goals && !SaveGame::goals->script().empty() && !SaveGame::goals->statesFit(z.version);
-  if((needsMarine && z.version<100) || (hasShows && z.version<103) || goalsNeedNewer) {
+  // (a DRT base's helicopter names it only from version 75: older, the
+  // original finds it none and takes it away, 0x506855)
+  const bool hasDrt=std::any_of(world.staff.list.begin(),world.staff.list.end(),
+      [&](const auto &m){return world.staff.typeList[m.type].kind==Staff::Kind::Helicopter;});
+  if((needsMarine && z.version<100) || (hasShows && z.version<103) || (hasDrt && z.version<75) || goalsNeedNewer) {
     // The native section keeps the full older archive. For the compatible
     // stream, promote to Marine Mania's stock manager layout and build every
     // live record afresh in that version.
@@ -3025,7 +3078,25 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
   };
   auto ground=[&](float x,float y) {return world.animals.groundAt(world.worldMap,x,y);};
   std::map<int,uint32_t> objectIds;
-  for(const auto &object:world.placedObjects.list) {
+  // A DRT base is a building to the original (building/building/helibase),
+  // its helicopter naming it and it naming its helicopter (ZTHelicopter
+  // +0x294; ZTBuilding's last list): written with the rest, after them.
+  // Without it the original has a helicopter with no base
+  auto placed=world.placedObjects.list;
+  std::vector<const Staff::Member*> pads;std::map<int,uint32_t> padIds;
+  for(const auto &m:world.staff.list) {
+    const auto &type=world.staff.typeList[m.type];
+    if(type.kind!=Staff::Kind::Helicopter||!originalAsset(type.file)||z.version<75)continue;
+    PlacedObjects::Object base;base.className="building";base.subClass="building";base.typeName="helibase";
+    base.id=0;base.x=m.x;base.y=m.y;base.facing=m.baseFacing;base.name=base.label=m.name;base.fill=m.recoveries;
+    base.openedDay=sim.today();
+    const uint32_t was=source("helicopter",m.id).staff.heliBase;
+    if(was&&was<uint32_t(INT32_MAX)&&!source("building",was).payload.empty())base.id=int(was);
+    placed.push_back(base);pads.push_back(&m);
+  }
+  for(const auto &object:placed) {
+    const size_t at=size_t(&object-placed.data()),stock=placed.size()-pads.size();
+    const Staff::Member *pad=at>=stock?pads[at-stock]:nullptr;
     if(object.fence)continue;
     // Stock entrance pieces and map decorations can have art with no .ai.
     // A custom item only qualifies if the stock game owns its definition/art.
@@ -3058,7 +3129,8 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       o.rubbleOf=object.rubbleOf;o.rubbleIds.clear();
       for(int id:object.rubbleGroup)o.rubbleIds.push_back(uint32_t(id)); // (our ids: made the original's below)
     }
-    o.id=identity(object.id,!o.payload.empty());objectIds[object.id]=o.id;
+    o.id=identity(object.id,!o.payload.empty());
+    if(pad)padIds[pad->id]=o.id;else objectIds[object.id]=o.id;
     o.name=object.label.empty()?object.name:object.label;
     // (at the ground under it, as it's drawn - PlacedObjects keeps no height
     // of its own, 0 - and as the original saves its own: a tank's toys and
@@ -3066,6 +3138,14 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     // floor the original may drop: the mermaid statue, census-verified)
     position(o,object.x,object.y,ground(object.x,object.y));o.direction=object.facing;
     o.colours.clear();for(int n:object.colours)o.colours.push_back(uint8_t(n));
+    // (never painted, or one part of it: its type's own colours, as the original's list holds
+    // from the start - 0x4c211b. With none it's drawn in whatever its type
+    // was last drawn in, 0x433fbd)
+    if(const auto *c=world.placedObjects.colouringOf(PlacedObjects::fileOf(object))) {
+      if(o.colours.size()<c->parts.size())o.colours.resize(c->parts.size());
+      for(size_t p=0;p<c->parts.size();++p)
+        o.colours[p]=uint8_t(std::max(0,world.placedObjects.colourOf(object,int(p))));
+    }
     if(o.className=="building") {
       auto &post=o.suffixOverride;
       if(o.commonEnd && o.commonEnd<=o.payload.size())post.assign(o.payload.begin()+o.commonEnd,o.payload.end());
@@ -3081,6 +3161,7 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       // 0x4842b7. What ours took in since the record was made goes on this
       // month's too, as a sale adds to both - 0x42d903)
       auto real=[&](size_t at){float f=0;if(at+4<=post.size())std::memcpy(&f,post.data()+at,4);return double(f);};
+      const auto kept=post;
       const double previousIncome=real(8);
       const float income=float(std::max(0.0,object.income));
       put(0,uint32_t(0));put(4,uint32_t(object.visitorsTotal));put(8,income);
@@ -3099,6 +3180,16 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
         const double day=sim.openedDayOf(object.openedDay,object.openedMonth,world.fences.month());
         const double ft=double(Original::fileTime2001)+day*double(Original::fileTimeDay);
         put(40,uint64_t(std::max(0.0,ft)));
+      }
+      if(pad && !o.payload.empty()) { // (its own books are only the original's)
+        // (a parked helicopter is a user of it, 0x48cf41: that entry is gone
+        // with the others, so the counts with it)
+        post=kept;put(0,uint32_t(0));put(16,uint32_t(0));put(20,uint32_t(std::max(0,object.fill)));
+      }
+      if(pad) { // (its helicopter's id: filled in below, once it has one)
+        post.resize(56);
+        const uint32_t list[2]={1,0};
+        post.insert(post.end(),reinterpret_cast<const uint8_t*>(list),reinterpret_cast<const uint8_t*>(list)+8);
       }
     }
     z.objects.push_back(std::move(o));
@@ -3352,10 +3443,28 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
     auto o=source(cls,m.id);o.id=identity(m.id,!o.payload.empty());o.subClass=type.kind==Staff::Kind::Helicopter?"helicopter":type.key;o.typeName=type.kind==Staff::Kind::Helicopter?"":m.female?"f":"m";o.name=m.name;
     const bool wet=m.tank>=0 || m.water!=0 || m.climbing;
     const float x=wet?m.outX:m.x,y=wet?m.outY:m.y;position(o,x,y,ground(x,y));o.direction=direction(m.fx,m.fy);
-    o.colours={uint8_t(m.hair),uint8_t(m.skin)};o.hasStaff=true;o.movementMode=2;
+    // (its movement, 0x456f0a: 2 a walker's, 1 the helicopter's. measured
+    // 12-31, the Lab's Play original: saved as 2 it took off and hung there)
+    o.colours={uint8_t(m.hair),uint8_t(m.skin)};o.hasStaff=true;o.movementMode=type.kind==Staff::Kind::Helicopter?1:2;
     auto &s=o.staff;s.work=int(m.workCheck);s.crowd=int(m.crowdClock);
     std::copy(std::begin(m.duties),std::end(m.duties),s.duties.begin());s.exhibits.clear();
     for(int id:m.exhibits)if(auto *ex=world.fences.exhibit(id))if(!ex->tiles.empty())s.exhibits.push_back(*ex->tiles.begin());
+    if(auto base=padIds.find(m.id);base!=padIds.end()) {
+      s.heliBase=base->second;s.flying=m.heliStage!=Staff::HeliStage::Parked;s.parked=!s.flying;
+      // (where it is itself: on its pad, or in the air)
+      const auto on=Staff::baseTurn(m.baseFacing,type.padX,type.padY);
+      if(s.flying)position(o,m.heliX,m.heliY,m.heliZ);
+      else position(o,m.x+on.first,m.y+on.second,ground(m.x,m.y)+type.padZ);
+      for(auto &b:z.objects)if(b.className=="building"&&b.id==base->second&&b.suffixOverride.size()>=20) {
+        auto &post=b.suffixOverride;
+        std::memcpy(post.data()+post.size()-4,&o.id,4);
+        if(s.parked) { // (it's in the base: its one user, in slot 0 - 0x42ce0a)
+          const uint32_t one=1,user[2]={o.id,0};
+          std::memcpy(post.data(),&one,4);std::memcpy(post.data()+16,&one,4);
+          post.insert(post.begin()+20,reinterpret_cast<const uint8_t*>(user),reinterpret_cast<const uint8_t*>(user)+8);
+        }
+      }
+    }
     z.objects.push_back(std::move(o));
   }
   for(const auto &g:world.guests.list) {

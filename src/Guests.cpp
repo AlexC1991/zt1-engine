@@ -450,45 +450,18 @@ std::string Guests::outfitCheck() const {
          (firstBad.empty() ? "" : "; first different: " + firstBad) + ")";
 }
 
+// (measured: the Lab's Play original 12-31, the Guest List: every man's, woman's,
+// boy's and girl's row the kind's own picture as its file colours it, not the
+// guest's clothes, hair and skin)
 Animation *Guests::listIcon(const Guest &g) const {
-  const Type &t = this->typeList[g.type];
   static const char *icons[4] = {"guests/lsmguest/lsmguest", "guests/lsfguest/lsfguest",
                                  "guests/lsbguest/lsbguest", "guests/lsgguest/lsgguest"};
-  std::string path = icons[std::clamp(static_cast<int>(t.kind), 0, 3)];
-  std::string key = path;
-  for (int i = 0; i < 4; i++)
-    key += "#" + std::to_string(g.colours[i]);
-  auto c = this->artCache.find(key);
+  const std::string path = icons[std::clamp(static_cast<int>(this->typeList[g.type].kind), 0, 3)];
+  auto c = this->artCache.find(path);
   if (c != this->artCache.end())
     return c->second;
-  Animation *a = nullptr;
-  if (this->rm && this->rm->hasResource(path + ".ani")) {
-    PalletManager *pm = this->rm->getPalletManager();
-    std::string own = path + ".pal";
-    Pallet *base = pm->getPallet(own);
-    if (base) {
-      // (its own palette, the guest's shirt, pants or skirt, hair and skin
-      // in the same four ranges as its full one)
-      Pallet variant = *base;
-      for (int s = 0; s < 4; s++) {
-        if (t.slots[s].empty())
-          continue;
-        std::string slot = t.slots[s][g.colours[s] % t.slots[s].size()];
-        Pallet *p = pm->getPallet(slot);
-        for (int i = 0; p && i < 16; i++)
-          if (p->color_count > static_cast<uint32_t>(i + 1) && variant.color_count > static_cast<uint32_t>(192 + s * 16 + i))
-            variant.colors[192 + s * 16 + i] = p->colors[i + 1];
-      }
-      std::string name2 = own + "#" + key;
-      pm->addPallet(name2, variant);
-      PalletManager::setOverride(own, name2);
-      a = this->rm->getAnimation(path);
-      PalletManager::clearOverrides();
-    } else {
-      a = this->rm->getAnimation(path);
-    }
-  }
-  this->artCache[key] = a;
+  Animation *a = this->rm && this->rm->hasResource(path + ".ani") ? this->rm->getAnimation(path) : nullptr;
+  this->artCache[path] = a;
   return a;
 }
 
@@ -5748,6 +5721,7 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
       Fences::Drawable h{depth, sx, sy, stand ? stand : a, facing(view, g),
                          this->carriedFit ? Animation::kFits : Animation::kRefused, true};
       h.frame = h.art->frameAfter(this->heldMs);
+      h.over = Fences::heldOver(this->carriedFit, 1, 1);
       out.push_back(h);
       continue;
     }
@@ -5757,6 +5731,8 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
         const float bms = base->frameTimeMs() ? static_cast<float>(base->frameTimeMs()) : 100.0f;
         Fences::Drawable b{depth - 0.00001f, sx, sy, base, facing(view, g), Animation::kPointedAt, false};
         b.frame = static_cast<int>(g.animTime * 1000.0f / bms);
+        b.onGround = g.showSeat < 0; // (cut with it: Fences::sideOfFences)
+        b.gx = g.x, b.gy = g.y, b.gz = groundAt(g.x, g.y);
         out.push_back(b);
       }
     // Its animation runs on, over and over, between the sets it's given
@@ -5768,6 +5744,8 @@ void Guests::collect(const WorldRenderer &view, const WorldMap &map, std::vector
     // +0xf9, one more play of its current animation, unitPlayCurrentAnim
     // 0x421eb7). Its moves are its task's (Task1::tick 0x436244), not the set's
     Fences::Drawable d{depth, sx, sy, a, facing(view, g), Animation::kPointedAt, g.id == this->hovered};
+    if (!this->inTheWay.empty() && std::find(this->inTheWay.begin(), this->inTheWay.end(), g.id) != this->inTheWay.end())
+      d.tint = Animation::kRefused, d.tinted = true;
     d.frame = static_cast<int>(g.animTime * 1000.0f / ms);
     d.onGround = g.showSeat < 0;
     d.gx = g.x, d.gy = g.y, d.gz = groundAt(g.x, g.y);

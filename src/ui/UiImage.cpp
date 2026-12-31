@@ -381,7 +381,13 @@ void UiImage::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
               this->name.c_str(), SDL_GetError());
     }
   } else if (this->animation != nullptr) {
-    this->animation->draw(renderer, &dest_rect, CompassDirection::N);
+    // (from the middle of the .ani's box, as a button's: measured 12-31, the
+    // Lab's Play original, the animal and guest windows - their background,
+    // 226 x 212 anchored at 105, a pixel lower than its frame's middle gives)
+    int ax = 0, ay = 0;
+    this->animation->anchorOffset(CompassDirection::N, &ax, &ay);
+    SDL_Rect placed = {dest_rect.x + ax, dest_rect.y + ay, dest_rect.w, dest_rect.h};
+    this->animation->draw(renderer, &placed, CompassDirection::N);
   }
 
   this->last_rect = dest_rect;

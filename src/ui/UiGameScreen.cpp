@@ -2494,7 +2494,7 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
   // overlap)
   if (open && Features::infoClosesLists && (id == 30 || id == 31 || id == 16 || id == 12))
     for (Entry &e : this->entries)
-      if (e.panel && e.open && (e.id == 6 || e.id == 9 || e.id == 17 || e.id == 20 || e.id == 21 || e.id == 28 || e.id == 1400))
+      if (e.panel && e.open && (e.id == 6 || e.id == 9 || e.id == 17 || e.id == 20 || e.id == 21 || e.id == 28 || e.id == 46 || e.id == 1400))
         e.open = false;
   // A list at the bottom right opened: Zoo Status and the show panel shut
   // (closeOtherPanels 0x443af8 with 0: 0xe, 0x323, 0x29), and from the
@@ -2604,8 +2604,11 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
         // (and not picked again when the list is relisted: DAT_0063915c 0)
         this->shownExhibit = -1;
       }
-      if (id == 30 && open != e.open)
+      if (id == 30 && open != e.open) {
         this->gateExhibit = -1;
+        this->gateKept = -1;
+        this->exhibitLetGo = false;
+      }
       if (id == 30 && open && !e.open)
         this->exhibitPagesDue = true;
       const bool closingList = id == 30 && !open && e.open;
@@ -2627,10 +2630,16 @@ void UiGameScreen::setPanelOpen(int id, bool open) {
 // (ours, the infocloseslists switch: the list closes too, so it can't
 // cover the window)
 void UiGameScreen::openInfo(int id) {
+  // (one thing is selected at a time - zoo.exe's view +0x438, 0x4edd96..
+  // 0x4ede81 - so a gate or a platform, a building or a tank filter is let go
+  // too. measured 2026-12-31, the Lab's Play original: an animal's window
+  // open, the tank's filter clicked: only the filter's)
+  this->exhibitLetGo = true;
+  this->letBuildingGo();
   // (ours, smartstack: nothing else closes - the windows stand side by
   // side - only another information window, which this one replaces)
   if (Features::smartStack && !Features::infoClosesLists) {
-    for (int p : {6, 9, 17, 20, 21, 1400})
+    for (int p : {6, 9, 17, 20, 21, 46, 1400})
       this->setPanelOpen(p, p == id);
     return;
   }
@@ -2657,11 +2666,72 @@ void UiGameScreen::openInfo(int id) {
   // (the DRT base's 1400 among them: one thing is selected at a time, and
   // a new selection shuts the last one's panel - zoo.exe 0x5b66b1,
   // ui_drt_50f5fc)
-  for (int p : {6, 9, 17, 20, 21, 1400})
+  for (int p : {6, 9, 17, 20, 21, 46, 1400})
     this->setPanelOpen(p, p == id);
   // (and the last animal's Recommendations: ours, with the switch)
   if (Features::infoClosesLists)
     this->setPanelOpen(28, false);
+}
+
+// Nothing's selected any more: its information window shuts, and the rest
+// goes with it as when it's shut by its own button - the list's row let go,
+// following stopped, a carer's Recommendations shut; the lists stay (zoo.exe
+// 0x5ce37c -> ui_main_4b2322(0, 1): 0x4ee5a3 animal, 0x4b2afd guest, 0x58b750
+// staff, 0x50f5fc DRT, 0x58b735 / 0x5198d9 building, 0x516aef filter).
+// measured: 2026-12-31, the Lab's Play original - an animal followed, the
+// grass clicked: its window gone, picked again it isn't followed; an exhibit
+// picked in the list stays picked. Ours did nothing on such a click
+void UiGameScreen::pickNothing() {
+  for (int p : {6, 9, 17, 20, 21, 1400, 46})
+    if (this->isPanelOpen(p))
+      this->setPanelOpen(p, false);
+  this->letBuildingGo();
+  this->exhibitLetGo = true;
+}
+
+// The building selected let go: its paint pages shut, and a grandstand's
+// Show Script (zoo.exe 0x488187 -> 0x48d0e1 -> 0x4681b5)
+void UiGameScreen::letBuildingGo() {
+  if (this->shownBuilding < 0)
+    return;
+  // (by its type alone, joined to a show or not, sold or not)
+  if (this->standShown)
+    this->setPanelOpen(41, false);
+  this->standShown = false;
+  this->shownBuilding = -1;
+  this->setPanelOpen(302, false);
+  this->setPanelOpen(37, false);
+}
+
+// What's selected clicked again: an animal, a guest or a staff member is
+// picked up, as by its window's button (zoo.exe 0x4edbb3 -> infoPickUp
+// 0x46ab75, for a type with +0x55 set); a DRT base, or its helicopter, is let
+// go (0x5ce337, 0x48cc2a). measured 2026-12-31, the Lab's Play original: a
+// dolphin and a guest clicked twice are held, their windows shut, and open
+// again when put down. Ours opened the window again. (not done: the carts and
+// stands with cMoveable - hot dog, ice cream, popcorn, aquatic gift, gift cart
+// and gift stand - move so too)
+bool UiGameScreen::clickedAgain(int animal, int guest, int staff) {
+  if (staff >= 0 && staff == this->shownDrt && this->isPanelOpen(1400)) {
+    this->pickNothing();
+    return true;
+  }
+  const int button = animal >= 0 && animal == this->shownAnimal && this->isPanelOpen(6)   ? 3115
+                     : guest >= 0 && guest == this->shownGuest && this->isPanelOpen(9) ? 3416
+                     : staff >= 0 && staff == this->shownStaff && this->isPanelOpen(17) ? 3570
+                                                                                         : 0;
+  UiButton *b = button ? dynamic_cast<UiButton *>(this->getElementById(button)) : nullptr;
+  if (!b || b->isDisabled() || !b->onClick)
+    return false;
+  b->onClick();
+  return true;
+}
+
+// zoo.exe 0x592fe3 (goalFire 9): 0x638856 kept, the button greyed or not
+void UiGameScreen::allowSell(bool allowed) {
+  this->sellAllowed = allowed;
+  if (UiElement *e = this->getElementById(3111))
+    e->setDisabled(!allowed);
 }
 
 bool UiGameScreen::closeTopmost() {
@@ -2764,7 +2834,8 @@ bool UiGameScreen::lockable(const Entry &e) const {
 // addition: once a window's been dragged somewhere, one can lie over
 // another: the one opened or dragged last is in front (beginDrag has it so
 // already), under what the layouts put over all windows; the paint tab and
-// colour picker stay on their window. None dragged: as made
+// colour picker stay on their window. None dragged: as made - but for the
+// bottom lists smartstack found no room for: the last opened in front
 std::vector<UiGameScreen::Entry *> UiGameScreen::drawOrder() {
   std::vector<Entry *> order, moved;
   for (Entry &e : this->entries) {
@@ -2772,8 +2843,21 @@ std::vector<UiGameScreen::Entry *> UiGameScreen::drawOrder() {
     if (e.panel && e.open && e.moved)
       moved.push_back(&e);
   }
-  if (!Features::dragWindows || moved.empty())
+  if (!Features::dragWindows || moved.empty()) {
+    if (std::any_of(order.begin(), order.end(), [](const Entry *e) { return e->open && e->crowded; })) {
+      std::vector<size_t> at;
+      std::vector<Entry *> lists;
+      for (size_t i = 0; i < order.size(); i++)
+        if (order[i]->open && (order[i]->id == 30 || order[i]->id == 31 || order[i]->id == 16 || order[i]->id == 12)) {
+          at.push_back(i);
+          lists.push_back(order[i]);
+        }
+      std::stable_sort(lists.begin(), lists.end(), [](const Entry *a, const Entry *b) { return a->openedAt < b->openedAt; });
+      for (size_t i = 0; i < at.size(); i++)
+        order[at[i]] = lists[i];
+    }
     return order;
+  }
   // (the lists at the bottom right are made under the toolbar and its bar,
   // the other windows over them: one dragged, or with a dragged one over or
   // under it, goes with the windows over the bar)
@@ -2825,6 +2909,23 @@ std::vector<int> UiGameScreen::windowOrder() {
   return ids;
 }
 
+// (a control of this window under the mouse: a button, a list - not its
+// pictures or plain text)
+static bool controlAt(UiElement *el, const SDL_Point &p) {
+  if (el->isHidden())
+    return false;
+  if (!dynamic_cast<UiLayout *>(el) && !dynamic_cast<UiImage *>(el) && !dynamic_cast<UiStatusImage *>(el) &&
+      !(dynamic_cast<UiText *>(el) && !static_cast<UiText *>(el)->isEditable())) {
+    SDL_Rect r = el->getLastRect();
+    if (r.w > 0 && SDL_PointInRect(&p, &r))
+      return true;
+  }
+  for (UiElement *c : el->getChildren())
+    if (controlAt(c, p))
+      return true;
+  return false;
+}
+
 bool UiGameScreen::beginDrag(int x, int y) {
   SDL_Point p = {x, y};
   Entry *top = nullptr;
@@ -2840,21 +2941,7 @@ bool UiGameScreen::beginDrag(int x, int y) {
   }
   if (this->lockable(*top) && top->locked)
     return false;
-  std::function<bool(UiElement *)> onControl = [&](UiElement *el) {
-    if (el->isHidden())
-      return false;
-    if (!dynamic_cast<UiLayout *>(el) && !dynamic_cast<UiImage *>(el) && !dynamic_cast<UiStatusImage *>(el) &&
-        !(dynamic_cast<UiText *>(el) && !static_cast<UiText *>(el)->isEditable())) {
-      SDL_Rect r = el->getLastRect();
-      if (r.w > 0 && SDL_PointInRect(&p, &r))
-        return true;
-    }
-    for (UiElement *c : el->getChildren())
-      if (onControl(c))
-        return true;
-    return false;
-  };
-  if (onControl(top->layout))
+  if (controlAt(top->layout, p))
     return false;
   bool on = false;
   if (top->handle)
@@ -2874,6 +2961,10 @@ bool UiGameScreen::beginDrag(int x, int y) {
   this->dragMoving = false;
   top->openedAt = ++this->openCount;
   return true;
+}
+
+bool UiGameScreen::dragged(const Entry &e) const {
+  return e.moved && (Features::dragWindows || (e.handle && !e.movedSaved));
 }
 
 // Where each open window goes this frame, in the order they opened: where
@@ -2912,7 +3003,9 @@ void UiGameScreen::placePanels(SDL_Renderer *renderer, SDL_Rect *screen) {
     }
   for (Entry *e : order) {
     SDL_Rect r = this->panelRect(renderer, *e, screen);
-    if (e->moved) {
+    e->crowded = false;
+    // (dragwindows turned off with a list dragged: back where the original has it)
+    if (this->dragged(*e)) {
       // (its title kept on the screen)
       r.x = std::clamp(e->moveX, screen->x - r.w + 60, screen->x + screen->w - 60);
       r.y = std::clamp(e->moveY, screen->y, screen->y + screen->h - 24);
@@ -2934,9 +3027,13 @@ void UiGameScreen::placePanels(SDL_Renderer *renderer, SDL_Rect *screen) {
           if (SDL_HasRectIntersection(&c, &placed[i]))
             return false;
         }
+        // (a list's own place touches the bottom bar, as the original has it:
+        // beside another at the same height it may too - in a short window
+        // it found no room there and opened over the other)
+        const bool rests = std::any_of(bars.begin(), bars.end(), [&](const SDL_Rect &q) { return SDL_HasRectIntersection(&r, &q); });
         if (ofBars)
           for (const SDL_Rect &q : bars)
-            if (SDL_HasRectIntersection(&c, &q))
+            if (SDL_HasRectIntersection(&c, &q) && !(rests && c.y + c.h <= r.y + r.h && q.y >= c.y + c.h - 24))
               return false;
         return true;
       };
@@ -2956,6 +3053,7 @@ void UiGameScreen::placePanels(SDL_Renderer *renderer, SDL_Rect *screen) {
             }
           }
         r = best;
+        e->crowded = bestD < 0 && kind == 1;
       }
     }
     e->rect = r;
@@ -3341,6 +3439,53 @@ void UiGameScreen::drawDateTime(SDL_Renderer *renderer) {
     }
 }
 
+// (each open window's group, in the order they're drawn: the information
+// window above its list, and the paint tab and colours on their own window,
+// cover no text)
+std::vector<int> UiGameScreen::groupsOf(const std::vector<Entry *> &order) {
+  std::vector<int> of(order.size(), 0);
+  std::vector<std::pair<int, SDL_Rect>> text; // (this group's, that a window can cover, and whose)
+  int group = 0;
+  for (size_t i = 0; i < order.size(); i++) {
+    const Entry &e = *order[i];
+    of[i] = group;
+    if (!e.open)
+      continue;
+    if (!e.panel) {
+      // (the bottom bar's, wherever the money, date and clock are on it:
+      // main.lyt's root images)
+      if (e.layout == this->hud)
+        for (int id = 1032; id <= 1039; id++)
+          if (UiElement *t = this->hud->getElementById(id)) {
+            const SDL_Rect r = t->getLastRect();
+            if (r.w > 0 && r.h > 0)
+              text.push_back({0, r});
+          }
+      continue;
+    }
+    const bool part = e.id == 302 || e.id == 37;
+    for (const auto &[whose, t] : text) {
+      if (part && (whose == 20 || whose == 21 || whose == 302 || whose == 37))
+        continue;
+      SDL_Rect both;
+      if (SDL_GetRectIntersection(&t, &e.rect, &both) && both.w > 8 && both.h > 8) {
+        text.clear();
+        of[i] = ++group;
+        break;
+      }
+    }
+    text.push_back({e.id, e.rect});
+  }
+  return of;
+}
+
+int UiGameScreen::drawGroups(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
+  this->placePanels(renderer, layout_rect);
+  this->groupOrder = this->drawOrder();
+  this->groupIds = this->groupsOf(this->groupOrder);
+  return this->groupIds.empty() ? 1 : this->groupIds.back() + 1;
+}
+
 void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   // The gate button, live: enabled the moment there's an exhibit (the first
   // one finished with the panel open left it greyed until it was opened
@@ -3354,9 +3499,11 @@ void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
         }
   this->dragUiScale(renderer);
   this->placePanels(renderer, layout_rect);
-  for (Entry *entry : this->drawOrder()) {
-    Entry &e = *entry;
-    if (!e.open)
+  const std::vector<Entry *> order = this->drawGroup < 0 ? this->drawOrder() : this->groupOrder;
+  const std::vector<int> groups = this->drawGroup < 0 ? std::vector<int>(order.size(), -1) : this->groupIds;
+  for (size_t i = 0; i < order.size(); i++) {
+    Entry &e = *order[i];
+    if (!e.open || groups[i] != this->drawGroup)
       continue;
     if (!e.panel) {
       // addition: the optional clock owns Money's single draw, including in
@@ -3403,6 +3550,8 @@ void UiGameScreen::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     else if (e.id == 9 || e.id == 6)
       this->drawAnimalPortrait(renderer, e.id);
   }
+  if (this->drawGroup >= 0 && !groups.empty() && this->drawGroup != groups.back())
+    return;
   this->drawMessage(renderer, layout_rect);
   // (the Options window goes over all this at a size of its own: main.cpp's
   // drawOptions)
@@ -3441,10 +3590,20 @@ std::string UiGameScreen::tooltipText() const {
       !speedCovered && !this->optionsOpen() && !this->filter.open)
     return "Game speed: " + std::to_string(this->selectedSpeed) + "x. Click for " +
            std::to_string(this->selectedSpeed == 1 ? 2 : this->selectedSpeed == 2 ? 5 : 1) + "x.";
-  for (const Entry &e : this->entries)
+  // (the window in front's, as it's drawn and clicked; the paint tab and
+  // colours cover only by their controls)
+  const std::vector<Entry *> order = const_cast<UiGameScreen *>(this)->drawOrder();
+  auto covers = [&](const Entry *e) {
+    return e->open && e->panel && e->id != 302 && e->id != 37 && SDL_PointInRect(&p, &e->rect);
+  };
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    const Entry &e = **it;
     if (e.open && e.lockRect.w > 0 && SDL_PointInRect(&p, &e.lockRect))
       return e.locked ? "Locked: this window stays where it is. Click to let it be dragged again."
                       : "Lock this window where it is, so it can't be dragged by accident.";
+    if (covers(&e))
+      break;
+  }
   const UiElement *found = nullptr;
   // (buttons, and the images and status bars with help of their own: the
   // animal panel's icons, "Animal hunger. Assign zookeepers ..." and bars,
@@ -3463,9 +3622,12 @@ std::string UiGameScreen::tooltipText() const {
     for (const UiElement *c : const_cast<UiElement *>(e)->getChildren())
       search(c);
   };
-  for (auto it = this->entries.rbegin(); it != this->entries.rend() && !found; ++it)
-    if (it->open && (!it->panel || SDL_PointInRect(&p, &it->rect)))
-      search(it->layout);
+  bool under = false;
+  for (auto it = order.rbegin(); it != order.rend() && !found; ++it) {
+    if ((*it)->open && (!(*it)->panel || (!under && SDL_PointInRect(&p, &(*it)->rect))))
+      search((*it)->layout);
+    under = under || covers(*it);
+  }
   if (found) {
     // The view toggles say what a click does: "Click to hide foliage in
     // the game area." on, "Click to show ..." off
@@ -3890,7 +4052,31 @@ UiAction UiGameScreen::handleInputs(std::vector<Input> &inputs) {
     Entry *const it = *at;
     if (!it->open)
       continue;
-    UiAction a = it->layout->handleInputs(inputs);
+    // (ours: a window under another - no room beside it, or dragged there -
+    // gets no click or wheel meant for the one on top: a row of the Staff
+    // List clicked picked a guest in the Guest List behind it. It gets it as
+    // one off the screen, which still ends a name being typed. The paint tab
+    // and the colours lie on their own window: only their buttons cover it)
+    std::vector<Input> left;
+    if (it->panel)
+      for (size_t i = 0; i < inputs.size(); i++) {
+        const Input &in = inputs[i];
+        if (in.event != InputEvent::LEFT_CLICK && in.event != InputEvent::SCROLL_UP && in.event != InputEvent::SCROLL_DOWN)
+          continue;
+        if (!SDL_PointInRect(&in.position, &it->rect))
+          continue;
+        const bool covered = std::any_of(order.rbegin(), at, [&](const Entry *o) {
+          return o->panel && o->open && SDL_PointInRect(&in.position, &o->rect) &&
+                 ((o->id != 302 && o->id != 37) || controlAt(o->layout, in.position));
+        });
+        if (!covered)
+          continue;
+        if (left.empty())
+          left = inputs;
+        left[i].position = {-1, -1};
+        left[i].x = left[i].y = -1;
+      }
+    UiAction a = it->layout->handleInputs(left.empty() ? inputs : left);
     if (this->showSelection(a)) a = UiAction::NONE;
     if (static_cast<int>(a) == 152 && this->filter.list) {
       this->openFilter(it->id);
@@ -4740,8 +4926,7 @@ void UiGameScreen::setupFilterPanel() {
 void UiGameScreen::showFilter(int index) {
   if (!this->filterPanel)
     return;
-  this->showPanel(0, "");
-  this->setPanelOpen(46, true);
+  this->openInfo(46); // (its window among the others: 0x5cd7e4, 0x4ef99b)
   this->shownFilter = index;
   if (UiButton *status = dynamic_cast<UiButton *>(this->filterPanel->getElementById(4909)))
     status->choose();
@@ -4888,12 +5073,10 @@ void UiGameScreen::setupStaffPanels() {
           this->staffRequest(StaffRequest::Assign, -1);
       }
     };
-    if (UiButton *b = dynamic_cast<UiButton *>(z->getElementById(3515)))
-      b->onClick = [this] {
-        this->tracking = !this->tracking;
-        if (this->staffRequest)
-          this->staffRequest(StaffRequest::Track, this->tracking ? this->shownStaff : -1);
-      };
+    this->setTrack(z, 3515, [this] {
+      if (this->staffRequest)
+        this->staffRequest(StaffRequest::Track, this->shownStaff);
+    });
     if (UiText *name = dynamic_cast<UiText *>(z->getElementById(3502)))
       name->onCommit = [this](const std::string &typed) {
         // (zoo.exe infostf_StaffName_click 0x61847c: setName, 0x449215; a
@@ -5003,12 +5186,10 @@ void UiGameScreen::setupStaffPanels() {
       };
     // TrackDRT (infoTrack_click 0x48c7ef / infoTrack_off 0x616231: the
     // view follows its helicopter, view +0x43c, as Track Staff)
-    if (UiButton *b = dynamic_cast<UiButton *>(d->getElementById(1405)))
-      b->onClick = [this] {
-        this->tracking = !this->tracking;
-        if (this->staffRequest)
-          this->staffRequest(StaffRequest::Track, this->tracking ? this->shownDrt : -1);
-      };
+    this->setTrack(d, 1405, [this] {
+      if (this->staffRequest)
+        this->staffRequest(StaffRequest::Track, this->shownDrt);
+    });
     // Fire Team (infoSellOrFire_click 0x48d0b4 -> removeObject 0x50a0b0:
     // a base of type 8031 asks as firing its helicopter does - text 155,
     // "Are you sure you want to fire %s?", and the helicopter's monthly
@@ -5058,6 +5239,36 @@ void UiGameScreen::setupStaffPanels() {
   }
 }
 
+// Track (zoo.exe infoTrack_click 0x48c7ef: Trackanim, Trackguest, TrackStaff
+// and TrackDRT alike, the view's +0x43c on; let go, 0x616231, off). ours:
+// what to follow is the window's own - the original's is whatever's selected
+void UiGameScreen::setTrack(UiLayout *z, int button, std::function<void()> follow) {
+  UiButton *b = z ? dynamic_cast<UiButton *>(z->getElementById(button)) : nullptr;
+  if (!b)
+    return;
+  b->onClick = [this, b, button, follow] {
+    const bool on = b->isToggledOn();
+    this->trackOff();
+    if (!on)
+      return;
+    b->setToggledOn(true);
+    this->tracking = button;
+    follow();
+  };
+}
+
+// (another picked or none: ui_main_4b2322 0x4ede7a, +0x43c off; the button
+// let go by its window, uiTurnOff, slot 0x54)
+void UiGameScreen::trackOff() {
+  if (!this->tracking)
+    return;
+  if (UiButton *b = dynamic_cast<UiButton *>(this->getElementById(this->tracking)))
+    b->setToggledOn(false);
+  this->tracking = 0;
+  if (this->staffRequest)
+    this->staffRequest(StaffRequest::Track, -1);
+}
+
 void UiGameScreen::showStaff(int id) {
   if (!this->staffPanel || !this->staff)
     return;
@@ -5069,9 +5280,7 @@ void UiGameScreen::showStaff(int id) {
   this->staff->selected = id;
   // (zoo.exe infostf_Panel_show 0x4716b2: TrackStaff turned off, slot 0x54,
   // and drawn on it; its name; then 0x47108a's fill)
-  this->tracking = false;
-  if (UiButton *track = dynamic_cast<UiButton *>(this->staffPanel->getElementById(3515)))
-    track->setToggledOn(false);
+  this->trackOff();
   this->pickStaffRow(id);
   const Staff::Type &t = this->staff->types()[m->type];
   // (tour guides can be given exhibits too: their tours go to those)
@@ -5139,7 +5348,7 @@ void UiGameScreen::showDrt(int id) {
   this->openInfo(1400);
   this->shownDrt = id;
   this->staff->selected = id;
-  this->tracking = false;
+  this->trackOff();
   // (the layout hides TrackDRT, state=2048, as the animal panel's
   // Zookeeper Recommendations; the game shows it, the helicopter drawn in
   // it - measured, #266)
@@ -5182,9 +5391,8 @@ void UiGameScreen::refreshDrt() {
     if (this->shownDrt >= 0) {
       if (this->staff->selected == this->shownDrt)
         this->staff->selected = -1;
-      if (this->tracking && this->staffRequest)
-        this->staffRequest(StaffRequest::Track, -1);
-      this->tracking = false;
+      if (this->tracking == 1405)
+        this->trackOff();
       this->shownDrt = -1;
       this->pickStaffRow(this->shownStaff);
     }
@@ -5228,9 +5436,8 @@ void UiGameScreen::refreshStaff() {
       // elephant picked, then the Staff List opened - nobody's picked, the
       // elephant stays; ours' last zookeeper opened again in its place)
       this->pickStaffRow(this->shownDrt);
-      if (this->tracking && this->staffRequest)
-        this->staffRequest(StaffRequest::Track, -1);
-      this->tracking = false;
+      if (this->tracking == 3515)
+        this->trackOff();
     }
     if (m && this->isPanelOpen(17)) {
       const Staff::Type &t = this->staff->types()[m->type];
@@ -5362,14 +5569,33 @@ void UiGameScreen::refreshStaff() {
     // (zoo.exe mulstaff_list_click 0x4720cc: the unit selected, ui_main_4b2322
     // - a helicopter (0x638790) as its base, +0x294 through 0x5066bb, so the
     // DRT base's panel - and the view to its tile, 0x59b90c, unless tracking)
+    // (the one selected already clicked again: the view alone, 0x472196;
+    // below the rows nothing's selected any more, 0x5e1f42)
+    if (!list->onPick) {
+      list->onPick = [this](int) { this->staffRowClicked = true; };
+      list->onEmpty = [this] { this->pickNothing(); };
+    }
+    const bool clicked = this->staffRowClicked;
+    this->staffRowClicked = false;
     int sel = list->getSelectedIndex();
-    if (sel >= 0 && sel < (int)this->listedStaff.size() && this->listedStaff[sel] != this->shownStaff &&
-        this->listedStaff[sel] != this->shownDrt) {
+    const bool same = sel >= 0 && sel < (int)this->listedStaff.size() &&
+                      (this->listedStaff[sel] == this->shownStaff || this->listedStaff[sel] == this->shownDrt);
+    if (sel >= 0 && sel < (int)this->listedStaff.size() && (clicked || !same)) {
       int id = this->listedStaff[sel];
-      if (this->staffRequest)
-        this->staffRequest(StaffRequest::Select, id);
       const Staff::Member *pick = this->staff->member(id);
-      if (pick && this->staff->types()[pick->type].kind == Staff::Kind::Helicopter)
+      const bool drt = pick && this->staff->types()[pick->type].kind == Staff::Kind::Helicopter;
+      // (the bulldozer put away, 0x472173; following stops as the view is
+      // centred, 0x59b90c -> 0x5cd6f5 - a helicopter followed stays so and
+      // the view with it, 0x5e1f6d)
+      this->bulldozerOff();
+      const bool followed = same && drt && this->tracking;
+      if (same && !followed)
+        this->trackOff();
+      if (this->staffRequest && !followed)
+        this->staffRequest(StaffRequest::Select, id);
+      if (same)
+        ;
+      else if (drt)
         this->showDrt(id);
       else
         this->showStaff(id);
@@ -5483,14 +5709,21 @@ void UiGameScreen::refreshLists() {
   };
   // The list itself: rows as the filter has them, the one selected in the
   // zoo lit; a pick shows it
-  auto fill = [](UiListBox *list, const std::vector<int> &ids, std::vector<int> &listed, int &lit, int selected,
+  auto fill = [this](UiListBox *list, const std::vector<int> &ids, std::vector<int> &listed, int &lit, int selected,
                  const std::function<std::pair<std::string, std::string>(int)> &row,
                  const std::function<Animation *(int)> &art = nullptr) -> int {
+    // (the lit row clicked again is picked again: the list's handler runs on
+    // every click, zoo.exe 0x4ed344; below the rows, nothing's selected any
+    // more: ui_main_4b2322(0, 1), 0x5e222b and 0x5e20df)
+    if (!list->onPick) {
+      list->onPick = [&lit](int) { lit = -2; };
+      list->onEmpty = [this] { this->pickNothing(); };
+    }
     int want = -1;
     for (size_t i = 0; i < ids.size(); i++)
       if (ids[i] == selected)
         want = static_cast<int>(i);
-    if (ids != listed) {
+    if (ids != listed || list->getItemCount() != ids.size()) {
       int top = list->getScrollPosition();
       list->clear();
       for (int id : ids) {
@@ -5615,11 +5848,22 @@ void UiGameScreen::refreshLists() {
     });
     text(z, 3835, this->resource_manager->getString(kAnimalNames[this->animalFilter]));
     if (UiListBox *list = dynamic_cast<UiListBox *>(z->getElementById(3805))) {
+      // (one grown up is another picture: the original's list is read again
+      // each time it's filled, 0x45390c)
+      std::vector<int> looks;
+      for (int id : ids) {
+        const Animals::Member *m = this->animals->member(id);
+        looks.push_back(m->baby ? 2 : m->female ? 1 : 0);
+      }
+      if (looks != this->listedAnimalLooks) {
+        this->listedAnimals.clear();
+        this->listedAnimalLooks = looks;
+      }
       int picked = fill(
           list, ids, this->listedAnimals, this->litAnimal, this->animals->selected,
           [this](int id) {
             const Animals::Member *m = this->animals->member(id);
-            return std::make_pair(m->name, this->animals->types()[m->type].listImage);
+            return std::make_pair(m->name, this->animals->listImage(*m));
           },
           // (its cListImageName as art: Marine Mania's - the porpoise's
           // lsporpoi, 37 x 14 - came out a few pixels wide from the raw
@@ -5627,10 +5871,10 @@ void UiGameScreen::refreshLists() {
           // the middle have it)
           [this](int id) -> Animation * {
             const Animals::Member *m = this->animals->member(id);
-            const std::string &path = this->animals->types()[m->type].listImage;
+            const std::string &path = this->animals->listImage(*m);
             return path.empty() || !this->resource_manager->hasResource(path + ".ani")
                        ? nullptr
-                       : this->resource_manager->getAnimation(path);
+                       : this->resource_manager->sharedAnimation(path);
           });
       // (zoo.exe mulanim_list_click 0x5a599c: the row's animal, if it's
       // still in the zoo, the bulldozer put away, the animal selected -
@@ -5638,7 +5882,12 @@ void UiGameScreen::refreshLists() {
       // centreViewOn 0x59b90c)
       if (picked >= 0) {
         this->bulldozerOff();
-        this->showAnimal(picked);
+        // (the one selected already: the view alone, 0x4b2335, and following
+        // it stops, 0x59b90c -> 0x5cd6f5)
+        if (this->animals->selected != picked || !this->isPanelOpen(6))
+          this->showAnimal(picked);
+        else
+          this->trackOff();
         if (this->animalRequest)
           this->animalRequest(AnimalRequest::Select, picked);
       }
@@ -5674,7 +5923,10 @@ void UiGameScreen::refreshLists() {
       if (picked >= 0)
         if (const Guests::Guest *g = this->guests->guest(picked)) {
           this->bulldozerOff();
-          this->showGuest(picked);
+          if (this->guests->selected != picked || !this->isPanelOpen(9))
+            this->showGuest(picked);
+          else
+            this->trackOff();
           if (this->centreOn)
             this->centreOn(g->x, g->y);
         }
@@ -5685,11 +5937,17 @@ void UiGameScreen::refreshLists() {
 // A panel's round window (its Track button): who it's about, their picture
 // playing (zoo.exe 0x4ee2ba and 0x4fab40, drawn by the button 0x41994f): the
 // type's "idle" animation (class slot 0x90) from its first frame, looping on
-// the game's clock - still while it's paused; its anchor the button's middle
-// across, and below that by half its first frame's rise (0x4ee472). Drawn
+// the game's clock - still while it's paused, unless its button hasn't the
+// layout's updateWhilePaused=0 (+0x351: only drt.lyt's hasn't); its anchor
+// the button's middle (+0x4c, +0x50 halved: 34, 34 of the layout's place, not
+// of the ring, which its art draws 4 px lower; measured 12-31, the Lab, both
+// games, every animal), and below that by half its first frame's rise
+// (0x4ee472). A zoom under -1 (cIconZoom, slot 0xc4) draws it that many times
+// smaller, the rise too. Drawn
 // over the panel whole, not cut to the window (measured 12-27, the Lab, both
 // games: an elephant's trunk swings over the hand button beside it)
-void UiGameScreen::drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a) {
+void UiGameScreen::drawRoundPicture(SDL_Renderer *renderer, int panel, int button, int who, Animation *a,
+                                    int zoom, bool whilePaused) {
   UiElement *track = nullptr;
   for (const Entry &e : this->entries)
     if (e.panel && e.id == panel && e.open)
@@ -5701,15 +5959,19 @@ void UiGameScreen::drawRoundPicture(SDL_Renderer *renderer, int panel, int butto
   // (another one, or the panel just opened: from its first frame)
   if (p.who != who || p.art != a || now - p.drawn > 1000)
     p = {who, a, now, 0};
-  if (!this->pausedMessage)
+  if (!this->pausedMessage || whilePaused)
     p.playedMs += now - p.drawn;
   p.drawn = now;
-  const SDL_Rect r = track->getLastRect();
+  const UiButton *ring = dynamic_cast<const UiButton *>(track);
+  const SDL_Rect r = ring ? ring->layoutRect() : track->getLastRect();
   const Uint32 each = a->frameTimeMs() ? a->frameTimeMs() : 100;
   const int frame = static_cast<int>(p.playedMs / each) % std::max(1, a->frameCount());
+  const int shrink = zoom < -1 ? -zoom : 1;
+  if (!RenderSettings::drawsUiArt())
+    return;
   a->drawAnchored(renderer, static_cast<float>(r.x + r.w / 2),
-                  static_cast<float>(r.y + r.h / 2 + a->firstFrameRise(CompassDirection::SE) / 2), CompassDirection::SE,
-                  nullptr, frame);
+                  static_cast<float>(r.y + r.h / 2 + a->firstFrameRise(CompassDirection::SE) / 2 / shrink),
+                  CompassDirection::SE, nullptr, frame, shrink);
 }
 
 // The staff's: a member (TrackStaff 3515); a DRT base's helicopter (TrackDRT
@@ -5719,10 +5981,10 @@ void UiGameScreen::drawStaffPortrait(SDL_Renderer *renderer, int panel) {
     return;
   if (panel == 1400)
     if (const Staff::Member *m = this->staff->member(this->shownDrt))
-      this->drawRoundPicture(renderer, 1400, 1405, m->id, this->staff->art(*m, "idle", true));
+      this->drawRoundPicture(renderer, 1400, 1405, m->id, this->staff->art(*m, "idle", true), this->staff->iconZoom(*m), true);
   if (panel == 17)
     if (const Staff::Member *m = this->staff->member(this->shownStaff))
-      this->drawRoundPicture(renderer, 17, 3515, m->id, this->staff->art(*m, "idle", true));
+      this->drawRoundPicture(renderer, 17, 3515, m->id, this->staff->art(*m, "idle", true), this->staff->iconZoom(*m));
 }
 
 // ----------------------------------------------------------------------------
@@ -5852,18 +6114,42 @@ void UiGameScreen::setupAnimalPanel() {
   }
   if (UiButton *track = dynamic_cast<UiButton *>(z->getElementById(3114)))
     track->setToggledOn(false);
+  this->setTrack(z, 3114, [this] {
+    if (this->animalRequest)
+      this->animalRequest(AnimalRequest::Track, this->shownAnimal);
+  });
   if (UiButton *b = dynamic_cast<UiButton *>(z->getElementById(3115)))
     b->onClick = [this] {
-      if (this->animalRequest && this->shownAnimal >= 0)
-        this->animalRequest(AnimalRequest::PickUp, this->shownAnimal);
+      const int id = this->shownAnimal;
+      if (!this->animalRequest || id < 0)
+        return;
+      // (let go first: infoPickUp 0x46ab75 -> ui_main_4b2322(0, 1). measured
+      // 2026-12-31, the Lab's Play original: the window shut and the Animal
+      // List's row let go till it's put down)
+      this->setPanelOpen(6, false);
+      this->refreshAnimal();
+      this->animalRequest(AnimalRequest::PickUp, id);
     };
   // Exhibit Information (zoo.exe infoanm_HabitatInfoButton_click 0x618c02:
-  // an animal in an exhibit - its +0x2c clear - opens the exhibit's panel)
+  // an animal in an exhibit - its +0x2c clear - opens the exhibit's panel;
+  // through 0x4ee7fe alone, so the animal stays selected. measured
+  // 2026-12-31, the Lab's Play original: its window stays, above the list)
   if (UiButton *b = dynamic_cast<UiButton *>(z->getElementById(3197)))
     b->onClick = [this] {
       const Animals::Member *m = this->animals ? this->animals->member(this->shownAnimal) : nullptr;
-      if (m && m->exhibit >= 0)
+      if (m && m->exhibit >= 0) {
+        // (the list open already: shut, 0x6108f0)
+        if (this->isPanelOpen(30)) {
+          this->setPanelOpen(30, false);
+          for (UiButton *b : this->panelButtons)
+            if (b->getActionTarget() == 30)
+              b->setToggledOn(false);
+          return;
+        }
+        this->keeperPicking = true;
         this->showExhibit(m->exhibit);
+        this->keeperPicking = false;
+      }
     };
   // (a toggle, state=2048, without a lit frame: on, zoo.exe
   // infoanm_KeeperPlaque_click 0x483b21 -> 0x4831b2 fills and shows the
@@ -5933,6 +6219,7 @@ void UiGameScreen::showBuilding(int id) {
     return;
   this->openInfo(commerce ? 21 : 20);
   this->shownBuilding = id;
+  this->standShown = this->shows && this->shows->isStand(id);
   int nameId = commerce ? 4502 : 4602;
   if (UiElement *n = z->getElementById(nameId))
     n->setHidden(false);
@@ -6028,7 +6315,7 @@ void UiGameScreen::showBuilding(int id) {
           this->sellBuilding(id);
         if (this->shownBuilding == id) {
           this->setPanelOpen(commerce ? 21 : 20, false);
-          this->shownBuilding = -1;
+          this->letBuildingGo();
         }
       };
       // (zoo.exe infoSellOrFire_click 0x48d0b4, the info panels' Sell and
@@ -6048,6 +6335,15 @@ void UiGameScreen::showBuilding(int id) {
         sell();
       }
     };
+  // A grandstand joined to a show tank: its Show Script too, on the admission
+  // page (zoo.exe 0x488aba -> 0x5cd7ee: cNameID 6465 and 6802, tab 0x2b77,
+  // panel 0x29)
+  if (const int tank = this->shows ? this->shows->standShow(id) : -1; tank >= 0 && this->showPanelLayout) {
+    this->showShow(tank, true);
+    if (UiButton *tab = dynamic_cast<UiButton *>(this->showPanelLayout->getElementById(11127)))
+      tab->choose();
+    this->showPanelLayout->syncTabs();
+  }
   this->refreshBuilding();
 }
 
@@ -6163,11 +6459,9 @@ void UiGameScreen::refreshBuilding() {
   PlacedObjects::Object *o = this->objects->byId(this->shownBuilding);
   bool open21 = this->isPanelOpen(21), open20 = this->isPanelOpen(20);
   if (!o || (!open21 && !open20)) {
-    this->shownBuilding = -1;
+    this->letBuildingGo();
     this->setPanelOpen(21, false);
     this->setPanelOpen(20, false);
-    this->setPanelOpen(302, false);
-    this->setPanelOpen(37, false);
     return;
   }
   UiLayout *z = nullptr;
@@ -6350,8 +6644,13 @@ void UiGameScreen::showGuest(int id) {
         this->guestRenamed(this->shownGuest, typed);
     };
   // (Track starts off: on, its yellow lit art filled the portrait's circle)
+  this->trackOff();
   if (UiButton *track = dynamic_cast<UiButton *>(z->getElementById(3415)))
     track->setToggledOn(false);
+  this->setTrack(z, 3415, [this] {
+    if (this->guestTrack)
+      this->guestTrack(this->shownGuest);
+  });
   // Its tab: the one last picked (zoo.exe infogst_Panel_show 0x46a91b: the
   // radio set 3460's current tab shown again; only after a zoo is loaded -
   // 0x4c735c sets 0x63e47c - the one it had first, Status 3462, state=8 in
@@ -6366,6 +6665,7 @@ void UiGameScreen::showGuest(int id) {
         return;
       this->setPanelOpen(9, false);
       this->shownGuest = -1;
+      this->trackOff();
       this->guestPickUp(id);
     };
   z->syncTabs();
@@ -6386,6 +6686,8 @@ void UiGameScreen::refreshGuest() {
     if (this->guests->selected == this->shownGuest)
       this->guests->selected = -1;
     this->shownGuest = -1;
+    if (this->tracking == 3415)
+      this->trackOff();
   }
   if (!z || !g || !this->isPanelOpen(9))
     return;
@@ -6427,8 +6729,15 @@ void UiGameScreen::refreshGuest() {
 void UiGameScreen::showAnimal(int id) {
   if (!this->animalPanel || !this->animals || !this->animals->member(id))
     return;
+  const bool advice = this->isPanelOpen(28);
   this->openInfo(6);
+  this->trackOff();
   this->shownAnimal = id;
+  // (its Recommendations open, they stay and turn to this one: zoo.exe
+  // 0x4ec0fa, another animal picked, skips shutting them. measured
+  // 2026-12-31, the Lab's Play original; ours, infocloseslists: they shut)
+  if (advice && !Features::infoClosesLists)
+    this->showAdvice(id);
   // With the Exhibit/Show List open, the list picks its exhibit
   if (this->isPanelOpen(30))
     if (const Animals::Member *m = this->animals->member(id))
@@ -6441,14 +6750,17 @@ void UiGameScreen::showAnimal(int id) {
               list->setSelectedIndex((int)i);
               auto centre = this->centreOn;
               this->centreOn = nullptr;
+              // (picked in the list, no more: 0x5d5b91 -> 0x58b5ce, the
+              // animal stays the one selected)
+              this->keeperPicking = true;
               this->refreshExhibits();
+              this->keeperPicking = false;
               this->centreOn = centre;
             }
   this->animals->selected = id;
-  // It opens on Status (its tabs, zoo.exe infoanm_Buttons_click 0x4ee81b:
-  // the page changed and the panel refreshed, nothing more)
-  if (UiButton *tab = dynamic_cast<UiButton *>(this->animalPanel->getElementById(3162)))
-    tab->choose();
+  // It opens on the tab it was left on (zoo.exe infoanm_Panel_show 0x4ee77e;
+  // Status after a zoo starts). measured 2026-12-31, the Lab's Play original:
+  // General picked, then another animal, General again
   this->animalPanel->syncTabs();
   this->refreshAnimal();
 }
@@ -6478,6 +6790,12 @@ void UiGameScreen::refreshAnimal() {
     if (this->animals->selected == this->shownAnimal)
       this->animals->selected = -1;
     this->shownAnimal = -1;
+    if (this->tracking == 3114)
+      this->trackOff();
+    // (its Recommendations with it: 0x4ee559 -> 0x4440f1. measured
+    // 2026-12-31, the Lab's Play original, by its button and by a click on
+    // the grass)
+    this->setPanelOpen(28, false);
   }
   if (!z || !m || !this->isPanelOpen(6))
     return;
@@ -6491,6 +6809,16 @@ void UiGameScreen::refreshAnimal() {
       e->setValue(static_cast<int>(std::lround(v)));
   };
   text(3102, m->name);
+  // Sell Animal greyed for a loose one (+0x3a3) or by a scenario (0x638856),
+  // Move Animal for one not drawn (+0x13f: in a building that hides it, type
+  // +0x194 cHideUser, or caught) - zoo.exe
+  // animalInfoRefresh 0x4677fa, 0x46783c. measured 2026-12-31, the Lab's Play
+  // original: a loose buffalo's grey, one in its exhibit's green. (the
+  // +0x142/+0x143 of one held or going aren't modelled: its window's shut)
+  if (UiElement *e = z->getElementById(3111))
+    e->setDisabled(m->escaped || !this->sellAllowed);
+  if (UiElement *e = z->getElementById(3115))
+    e->setDisabled(m->hidden || (m->inside && m->insideFor > 0));
   // (zoo.exe infoanm_Panel_show 0x4ee665, an animal picked: its picture and
   // name, 0xc2a and 0xc1e, the bars refreshed, 0x4673b5, the plaque's
   // picture by its habitat's kind - 0x251c, 0x254f, 0x2550: 0, 1, 2 - and
@@ -6599,14 +6927,14 @@ void UiGameScreen::showAdvice(int id) {
   }
 }
 
-// The guest's (3415) and the animal's (Trackanim 3114), the same way
+// The guest's (3415: no kind of guest gives a cIconZoom, its own size) and the animal's (Trackanim 3114), the same way
 void UiGameScreen::drawAnimalPortrait(SDL_Renderer *renderer, int panel) {
   if (this->guests && panel == 9)
     if (const Guests::Guest *g = this->guests->guest(this->shownGuest))
       this->drawRoundPicture(renderer, 9, 3415, g->id, this->guests->art(*g, "idle"));
   if (this->animals && panel == 6)
     if (const Animals::Member *m = this->animals->member(this->shownAnimal))
-      this->drawRoundPicture(renderer, 6, 3114, m->id, this->animals->picture(*m));
+      this->drawRoundPicture(renderer, 6, 3114, m->id, this->animals->picture(*m), this->animals->pictureZoom(*m));
 }
 
 // (a show tank's platform as any tank's: the list open on it, and its pick
@@ -6629,9 +6957,12 @@ void UiGameScreen::showExhibit(int id) {
   for (size_t i = 0; i < this->listedExhibits.size(); i++)
     if (this->listedExhibits[i] == id) {
       list->setSelectedIndex((int)i);
+      this->exhibitLetGo = this->keeperPicking;
       // Clicked on the map: it's already in view
       auto centre = this->centreOn;
       this->centreOn = nullptr;
+      // (a click on its gate or platform selects it, whatever the list held)
+      this->exhibitRowClicked = !this->keeperPicking;
       this->refreshExhibits();
       this->centreOn = centre;
       // (a show tank's platform clicked again while its tank is the one
@@ -6647,7 +6978,12 @@ void UiGameScreen::showExhibit(int id) {
 
 void UiGameScreen::setFences(Fences *fences, std::function<void(float, float)> centreOn) {
   this->fences = fences;
-  this->centreOn = centreOn;
+  // (zoo.exe centreViewOn 0x59b90c: the lists' picks, while the view's
+  // following something, let its Track go first - 0x4ed81f, 0x5cd6f5)
+  this->centreOn = [this, centreOn](float x, float y) {
+    this->trackOff();
+    centreOn(x, y);
+  };
   this->shownListCount = -1;
   this->shownExhibit = -1;
   this->tankPageShown = false;
@@ -6667,6 +7003,19 @@ void UiGameScreen::refreshExhibits() {
   if (!z || !this->fences)
     return;
   UiListBox *list = dynamic_cast<UiListBox *>(z->getElementById(4305));
+  if (list && !list->onPick)
+  {
+    list->onPick = [this](int) { this->exhibitRowClicked = true; };
+    // (below the rows no exhibit is picked, a Show Script shut with one that
+    // was: 0x5d5c89 -> 0x58b5ce(0) -> 0x4681b5; its gate or platform stays
+    // selected on the map, with no ui_main_4b2322 there)
+    list->onEmpty = [this] {
+      if (this->shownExhibit < 0)
+        return;
+      this->gateKept = this->selectedTankExhibit();
+      this->setPanelOpen(41, false);
+    };
+  }
   if (!list)
     return;
   // The list: every named exhibit
@@ -6735,7 +7084,12 @@ void UiGameScreen::refreshExhibits() {
         t->setText(s);
   };
   const bool picked = id != this->shownExhibit;
-  if (picked) {
+  // (the lit row clicked again selects its gate or platform again: the list's
+  // handler runs on every click, 0x4ed344, and 0x599ae7 has no test for the
+  // same one. measured 2026-12-31, the Lab's Play original)
+  const bool clicked = this->exhibitRowClicked && ex;
+  this->exhibitRowClicked = false;
+  if (picked || clicked) {
     this->shownExhibit = id;
     // (zoo.exe mulhab_HabitatList_click 0x599ae7: the view to its gate's
     // tile, habitat +0x8c, through 0x59b90c - none, it stays)
@@ -6749,8 +7103,17 @@ void UiGameScreen::refreshExhibits() {
     // 0x58b750, the helicopter's 0x50f5fc - read in its code. A keeper's
     // pick of the exhibit doesn't select it: infostf2_AssignList_click
     // 0x61861b only picks it, 0x58b5ce)
-    this->gateExhibit = -1;
+    if (ex)
+      this->gateKept = -1;
+    if (this->gateKept < 0)
+      this->gateExhibit = -1;
+    this->exhibitLetGo = this->keeperPicking;
     if (ex && !this->keeperPicking) {
+      // (whatever was selected is let go, for a tank too: 0x599b5b ->
+      // 0x492ca3 -> ui_main_4b2322. measured 2026-12-31: a dolphin's window
+      // open, the list's tank picked: only the platform's arrow)
+      this->pickNothing();
+      this->exhibitLetGo = false;
       bool gate = false;
       if (this->fences)
         for (const auto &[e, p] : this->fences->pieces())
@@ -6758,12 +7121,12 @@ void UiGameScreen::refreshExhibits() {
             gate = true;
             break;
           }
-      if (gate) {
+      if (gate)
         this->gateExhibit = ex->id;
-        for (int info : {6, 9, 17, 1400})
-          if (this->isPanelOpen(info))
-            this->setPanelOpen(info, false);
-      }
+    }
+    // (the Show Script by 0x58b5ce itself, whoever picked it: 0x4744f2 for a
+    // show tank, else 0x4681b5)
+    if (ex) {
       // A show tank's "gate" is its platform: selected, its Show Script
       // opens beside the list, as a click on the platform (0x599ae7 ->
       // ui_main_4b2322(0x492ca3's pick, 1)) - measured 11-22, the Lab's
@@ -6771,6 +7134,12 @@ void UiGameScreen::refreshExhibits() {
       // window open over the view and the list still open; ours none
       if (ex->show && (!this->isPanelOpen(41) || this->shownShow != ex->id))
         this->showShow(ex->id, true);
+      // (open on it already: back to its script page, 0x5d5ac1 -> 0x474646)
+      else if (ex->show) {
+        if (UiButton *tab = dynamic_cast<UiButton *>(this->showPanelLayout->getElementById(11126)))
+          tab->choose();
+        this->showPanelLayout->syncTabs();
+      }
       // (and shuts when one that isn't a show tank is picked after it:
       // measured 2026-12-27, the Lab's Play original - Show Tank 1, then
       // Tank 2 picked in the list. Ours left it open over the view)
@@ -6883,12 +7252,22 @@ void UiGameScreen::refreshExhibits() {
     for (size_t i = 0; i < in.size(); i++)
       if (this->animals && in[i] == this->animals->selected)
         lit = static_cast<int>(i);
-    if (in != this->listedExhibitAnimals) {
+    std::vector<int> looks;
+    for (int aid : in) {
+      const Animals::Member *m = this->animals->member(aid);
+      looks.push_back(m->baby ? 2 : m->female ? 1 : 0);
+    }
+    if (in != this->listedExhibitAnimals || looks != this->listedExhibitLooks) {
+      // (the same animals, one grown up: the place in the list kept, as
+      // 0x467fc8 keeps it when it's filled again)
+      const int top = in == this->listedExhibitAnimals ? animalList->getScrollPosition() : 0;
+      this->listedExhibitLooks = looks;
       animalList->clear();
       for (int aid : in) {
         const Animals::Member *m = this->animals->member(aid);
-        animalList->addItem(m->name, "", this->animals->types()[m->type].listImage);
+        animalList->addItem(m->name, "", this->animals->listImage(*m));
       }
+      animalList->setScrollPosition(top);
       this->listedExhibitAnimals = in;
       this->litExhibitAnimal = lit;
       animalList->setSelectedIndex(lit);
@@ -6896,13 +7275,21 @@ void UiGameScreen::refreshExhibits() {
     // (a pick: the bulldozer put away, the animal selected and the view
     // centred on it, its information shown - zoo.exe
     // mulhab2_AnimalList_click 0x610755: bulldozeToolOff 0x443b60,
-    // ui_main_4b2322(it, 1), centreViewOn 0x59b90c at its tile)
+    // ui_main_4b2322(it, 1), centreViewOn 0x59b90c at its tile; below the
+    // rows nothing's selected any more, 0x610771)
+    if (!animalList->onPick) {
+      animalList->onPick = [this](int) { this->litExhibitAnimal = -2; };
+      animalList->onEmpty = [this] { this->pickNothing(); };
+    }
     int pick = animalList->getSelectedIndex();
     if (pick != this->litExhibitAnimal && pick >= 0 && pick < (int)in.size()) {
       int aid = in[pick];
       this->litExhibitAnimal = pick;
       this->bulldozerOff();
-      this->showAnimal(aid);
+      if (this->animals->selected != aid || !this->isPanelOpen(6))
+        this->showAnimal(aid);
+      else
+        this->trackOff();
       if (this->animalRequest)
         this->animalRequest(AnimalRequest::Select, aid);
     } else if (lit != this->litExhibitAnimal) {

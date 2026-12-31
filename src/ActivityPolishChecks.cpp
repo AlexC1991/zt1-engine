@@ -624,6 +624,142 @@ std::string runActivityPolishChecks(World &world, ResourceManager *rm, bool demo
   ex->testAnimals=0;
   const int occupant=animals.adopt(animals.typeOfFile("animals/dolphin.ai"),false,37.5f,31.5f,map,fn,true);
   check("ladder save fixture has a real marine animal",occupant>=0);
+  // measured 2026-12-31, the Lab's Play original: a sea animal held over a
+  // tank and put down in it is at the water's surface; another whose box
+  // crosses it is in the way whatever its height (0x427360), and lit red
+  if(auto *there=animals.member(occupant)) {
+    const int second=animals.adopt(there->type,false,38.5f,31.5f,map,fn,true);
+    const float top=animals.tankDepth?animals.tankDepth(tankId):0;
+    if(auto *held=animals.member(second)) {
+      there=animals.member(occupant);
+      there->boxed=held->boxed=false;there->fx=held->fx=0;there->fy=held->fy=1;there->swimZ=0;
+      animals.carried=second;
+      const float footX=animals.footprint(*held,false).first*0.5f;
+      animals.moveTo(second,there->x+footX-0.05f,there->y);animals.hold(second,map,fn);
+      const bool over=std::floor(held->x)==std::floor(there->x)?!animals.carriedFit:true;
+      animals.moveTo(second,there->x,there->y);animals.hold(second,map,fn);
+      const bool same=!animals.carriedFit;
+      animals.moveTo(second,there->x+1.0f,there->y);animals.hold(second,map,fn);
+      const bool beside=animals.carriedFit;const float heldAt=held->swimZ;
+      animals.drop(second,there->x+1.0f,there->y,fn);
+      report<<"HELD IN A TANK level "<<top<<" held at "<<heldAt<<" put down at "<<animals.member(second)->swimZ<<" over another "
+            <<same<<over<<" beside it "<<beside<<"\n";
+      check("a sea animal held over a tank and put down in it is at the surface; over another refused, beside it not",
+            top>0 && heldAt==top && animals.member(second)->swimZ==top && same && over && beside);
+      // Why it's refused, and what's lit (zoo.exe zooViewMouse 0x4ded90)
+      auto lit=[&](int id){const auto &l=animals.inTheWay;return std::find(l.begin(),l.end(),id)!=l.end();};
+      animals.carried=second;there=animals.member(occupant);held=animals.member(second);
+      held->boxed=held->egg=false;
+      animals.moveTo(second,there->x,there->y);world.refitHeld();
+      const int crossed=world.refusedMessage(animals.canPlace(held->type,held->x,held->y,map,fn));
+      const bool litThere=lit(occupant);
+      const float wasX=there->x;there->x=wasX+2.0f;
+      world.tickHeld(10);
+      const bool gone=animals.carriedFit && !lit(occupant);
+      there->x=wasX;
+      // (the other out of the way; the ladder's tile itself, and every place
+      // whose box reaches its middle - nose to the wall, the wall is first)
+      int ladderMsg=0,ladders=0;bool ladderFree=false,elsewhere=false;
+      const int avoid=animals.types()[held->type].avoidEdges;int byWall=0,byWallFits=0;
+      there->x=wasX+40;
+      for(auto [lx,ly]:ex->tiles) {
+        animals.moveTo(second,lx+0.5f,ly+0.5f);animals.hold(second,map,fn);
+        if(fn.byTankLadder(*ex,lx,ly)){++ladders;ladderFree=ladderFree||animals.carriedFit;}
+        if(animals.placeMessage==10562)ladderMsg=10562;
+        elsewhere=elsewhere||animals.carriedFit;
+        if(avoid>0&&fn.byTankWall(*ex,lx,ly,avoid-1)){++byWall;byWallFits+=animals.carriedFit;}
+      }
+      // A thing that floats over the one place it fits: refused, and lit
+      bool floatRefused=false,floatHad=false;
+      for(auto [lx,ly]:ex->tiles) {
+        animals.moveTo(second,lx+0.5f,ly+0.5f);animals.hold(second,map,fn);
+        if(!animals.carriedFit)continue;
+        floatHad=true;
+        const size_t before=objects.all().size();
+        objects.add("scenery/toys/icefloe.ai",lx+1.0f,ly+1.0f,4);world.reindex();
+        world.refitHeld();
+        floatRefused=objects.all().size()>before&&!animals.carriedFit&&
+          world.refusedMessage(animals.canPlace(held->type,held->x,held->y,map,fn))==10555;
+        if(objects.all().size()>before)objects.remove(static_cast<int>(objects.all().size())-1);
+        world.reindex();world.refitHeld();
+        floatRefused=floatRefused&&animals.carriedFit;
+        break;
+      }
+      // A crate on the zoo's open ground, where the same animal loose isn't let
+      int looseMsg=0;bool crateFits=false;
+      for(int y=24;y<=44 && !crateFits;y++)for(int x=24;x<=46 && !crateFits;x++) {
+        if(fn.exhibitAt(x,y)>=0)continue;
+        held->boxed=true;crateFits=animals.canPlace(held->type,float(x),float(y),map,fn)==Fences::Fit::Ok;
+        held->boxed=false;
+        if(crateFits) {animals.canPlace(held->type,float(x),float(y),map,fn);looseMsg=animals.placeMessage;}
+      }
+      // Drawn over everything where it can't go, else with its tank (a big one
+      // over everything there too)
+      {
+        WorldRenderer heldView;std::vector<Fences::Drawable> drawn;
+        auto overs=[&](bool fits) {
+          drawn.clear();animals.moveTo(second,wasX,there->y);animals.carriedFit=fits;animals.collect(heldView,map,drawn);
+          return std::count_if(drawn.begin(),drawn.end(),[](const auto &d){return d.over;});
+        };
+        const auto [fx,fy]=animals.footprint(*held,false);
+        const auto refused=overs(false),fitting=overs(true);
+        report<<"HELD OVER refused "<<refused<<" fitting "<<fitting<<" footprint "<<fx<<" x "<<fy<<"\n";
+        check("a held animal goes over everything where it can't go, or if it's big (0x4df880)",
+              refused==1 && fitting==(fx>2||fy>2?1:0));
+        // A fence piece held: over everything only where it's refused
+        const int keptType=fn.previewType;const auto keptPreview=fn.preview;
+        int landFence=-1;
+        for(size_t k=0;k<fn.types().size() && landFence<0;k++)if(!fn.types()[k].tankArt[1][0])landFence=int(k);
+        auto pieces=[&](bool fits) {
+          fn.previewType=landFence;fn.preview={{Fences::Edge{true,40,40},fits}};
+          drawn.clear();fn.collect(heldView,map,drawn);
+          return std::count_if(drawn.begin(),drawn.end(),[](const auto &d){return d.over;});
+        };
+        const auto refusedPieces=pieces(false),fittingPieces=pieces(true);
+        fn.previewType=keptType;fn.preview=keptPreview;
+        report<<"HELD FENCE refused "<<refusedPieces<<" fitting "<<fittingPieces<<"\n";
+        check("a held fence piece goes over everything only where it can't go (0x4df89c)",
+              landFence>=0 && refusedPieces>0 && fittingPieces==0);
+      }
+      // Given up: back at the height it was at
+      animals.carried=-1;
+      held->escaped=false;held->swimZ=held->swimTo=1.25f;
+      world.pickUpAnimal(second);world.refitHeld();world.cancelTool();
+      const float backAt=animals.member(second)->swimZ;
+      const int plesio=animals.typeOfFile("animals/plesio.ai");
+      // (over the whole tank: beside an animal or the wall that's asked first)
+      int eggMsg=0;bool eggFits=false;
+      if(plesio>=0)for(auto [lx,ly]:ex->tiles) {
+        eggFits=eggFits||animals.canPlace(plesio,lx+0.5f,ly+0.5f,map,fn,0,true)==Fences::Fit::Ok;
+        if(animals.placeMessage==10570)eggMsg=10570;
+      }
+      there->x=wasX;
+      report<<"REFUSED across another "<<crossed<<" lit "<<litThere<<" moved off "<<gone<<"; ladder tiles "<<ladders<<" "<<ladderMsg
+            <<"; crate on the grass "<<crateFits<<" loose there "<<looseMsg<<"; put back at "<<backAt<<"; an egg in the tank "<<eggMsg<<"\n";
+      check("an animal held over another: 10555 and the other lit red, until it moves off (0x4e1542, 0x4df36c)",
+            crossed==10555 && litThere && gone);
+      check("on the tank's ladder tile: 10562 (0x4e16f1)",ladders>0 && !ladderFree && ladderMsg==10562 && elsewhere);
+      report<<"WALLS kept off by "<<avoid<<": "<<byWall<<" tiles by a wall, let in at "<<byWallFits<<"; under an ice floe tried "<<floatHad<<" refused "<<floatRefused<<"\n";
+      check("a sea animal isn't put down by a tank's wall, nor under an ice floe (0x4149e6, 0x4e1691)",
+            avoid>0 && byWall>0 && byWallFits==0 && floatHad && floatRefused);
+      check("a crate goes down on open ground, a loose sea animal there 10554 (0x4e12ca, 0x4e12e3)",crateFits && looseMsg==10554);
+      check("given up, a sea animal goes back to its own depth (0x46b3d8)",backAt==1.25f);
+      check("a swimming dinosaur's egg isn't let in a tank: 10570 (0x4e1f05)",plesio<0 || (!eggFits && eggMsg==10570));
+      // A tree or a building is lit wherever the footprint reaches it
+      objects.add("scenery/building/carousal.ai",29,38,4);
+      const int added=static_cast<int>(objects.all().size())-1;
+      const auto &round=objects.all()[added];
+      const auto [ow,oh]=world.footprint(PlacedObjects::fileOf(round));
+      world.lightInTheWay(round.x+ow*0.25f+0.5f,round.y,4,4,0);
+      const bool reach=std::find(objects.highlights.begin(),objects.highlights.end(),added)!=objects.highlights.end();
+      world.lightInTheWay(round.x+ow*0.25f+1.5f,round.y,4,4,0);
+      const bool clear=std::find(objects.highlights.begin(),objects.highlights.end(),added)==objects.highlights.end();
+      world.clearInTheWay();objects.remove(added);world.reindex();
+      report<<"LIT building "<<ow<<"x"<<oh<<" under the footprint's edge "<<reach<<", past it "<<clear<<"\n";
+      check("a building under any part of a held animal is lit red (0x4dfe84)",reach && clear);
+    }
+    animals.carried=-1;animals.remove(second);
+  }
   ex->animals=animals.countIn(tankId);
   if(demo) {
     fn.moveGate(sides[0]); ex->purity=20;
@@ -5744,7 +5880,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
           int hh=-1;
           for(float hy:{24.0f,20.0f,16.0f,12.0f,40.0f,44.0f})for(float hx:{30.5f,20.5f,40.5f,14.5f,46.5f})if(hh<0)hh=st.hire(heliType,hx,hy,map,f);
           if(Staff::Member *m=st.member(hh)){m->heliStage=Staff::HeliStage::Return;m->heliX=m->x+3.25f;m->heliY=m->y-2.5f;m->heliZ=6.0f;
-            m->heliToX=-1;m->heliToY=-1;m->anim="fly";m->animTime=0.5f;m->dutyId=10319;m->baseFacing=2;}
+            m->heliToX=-1;m->heliToY=-1;m->anim="fly";m->animTime=0.5f;m->dutyId=10319;m->baseFacing=2;m->recoveries=7;}
           world.reindex();
           auto snapshot=[&](int id){const Staff::Member *m=st.member(id);return m?*m:Staff::Member{};};
           const Staff::Member sv=snapshot(kv),sc=snapshot(kc),sg=snapshot(gt),sh=snapshot(hh);
@@ -5779,15 +5915,77 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             std::ifstream in(file,std::ios::binary);
             std::vector<char> bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
             AssetBuffer buffer;buffer.data=bytes.data();buffer.size=bytes.size();
-            ZooReader decoded;bool named=false,found=false;
+            ZooReader decoded;bool named=false,found=false,based=false;
             if(decoded.load(buffer))
               for(const auto &o:decoded.getObjects())
-                if(o.className=="helicopter"){found=true;named=o.subClass=="helicopter"&&o.typeName.empty();}
+                if(o.className=="helicopter") {
+                  found=true;named=o.subClass=="helicopter"&&o.typeName.empty();
+                  // (its base: a building of its own, each naming the other)
+                  for(const auto &b:decoded.getObjects())if(b.className=="building"&&b.id==o.staff.heliBase&&b.decoded) {
+                    uint32_t fill=0,heli=0;const uint8_t *post=b.payload.data()+b.commonEnd;
+                    const size_t left=b.payload.size()-b.commonEnd;
+                    if(left==64){std::memcpy(&fill,post+20,4);std::memcpy(&heli,post+60,4);}
+                    based=b.typeName=="helibase"&&b.subClass=="building"&&heli==o.id&&fill==7&&b.direction==2&&
+                          b.x==std::lround(sh.x*64)&&b.y==std::lround(sh.y*64)&&o.staff.flying&&o.movementMode==1&&
+                          // (its slot at the base kept in the air, +0x24d: 46 bytes into ZTUnit's part)
+                          o.unitAt>0&&o.payload.size()>o.unitAt+47&&o.payload[o.unitAt+46]==0&&
+                          o.payload[o.unitAt+47]==255&&o.x==std::lround(sh.heliX*64);
+                    out<<"DRT BASE id "<<b.id<<" at "<<b.x<<","<<b.y<<" facing "<<b.direction<<" recoveries "<<fill<<" helicopter "<<heli
+                       <<" of "<<o.id<<" movement "<<o.movementMode<<" trailer "<<left<<"\n";
+                  }
+                }
             buffer.data=nullptr;buffer.size=0;
+            check("a DRT base is written as its building too, with its place, facing and recoveries, its helicopter naming it (0x61a0af)",based);
             out<<"HELICOPTER NAMES found "<<found<<" as the original's "<<named<<"\n";
             check("a DRT base is written under the original's names (class and subclass \"helicopter\", no type name), as the original does (#322)",found&&named);
           }
           std::error_code ec;std::filesystem::remove(file,ec);
+        }
+        // The stock maps through a shared save and back: scenario 24's has a
+        // DRT base with its helicopter parked (its user), 1's is version 70,
+        // where a helicopter can't name its base
+        SaveGame::goals=nullptr;
+        for(const char *stock:{"maps/scn24.zoo","maps/scn01.zoo"}) {
+          World probe(world.resourceManager);
+          ZooSim stockBooks;stockBooks.start(1000000,50);UiGameScreen stockHud(world.resourceManager,"","");
+          const bool read=world.resourceManager->hasResource(stock)&&probe.loadFreeform(stock)&&SaveGame::loadOriginalWorld(probe);
+          auto &ps=probe.staff;int had=0,placed=0,added=-1;
+          for(const auto &m:ps.list)had+=ps.typeList[m.type].kind==Staff::Kind::Helicopter;
+          for(const auto &o:probe.placedObjects.all())placed+=o.typeName=="helibase";
+          if(read&&!had)
+            for(int y=4;y<probe.worldMap.getHeight()-4&&added<0;++y)for(int x=4;x<probe.worldMap.getWidth()-4&&added<0;++x)
+              added=ps.hire(heliType,x+0.5f,y+0.5f,probe.worldMap,probe.fences,0);
+          // (and one of two parts painted, the other left)
+          int half=0;
+          for(auto &o:probe.placedObjects.all())
+            if(const auto *c=probe.placedObjects.colouringOf(PlacedObjects::fileOf(o));c&&c->parts.size()>1&&!half) {o.colours={3,-1};half=o.id;}
+          const auto file=std::filesystem::temp_directory_path()/("zt1-parity-drt-"+std::to_string(SDL_GetTicks())+".zoo");
+          std::string error;const bool written=read&&SaveGame::saveOriginal(file.string(),probe,stockBooks,stockHud,error);
+          int helis=0,bases=0,linked=0,parked=0;bool colours=true,whole=false;uint32_t version=0;
+          if(written) {
+            std::ifstream in(file,std::ios::binary);
+            std::vector<char> bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+            AssetBuffer buffer;buffer.data=bytes.data();buffer.size=bytes.size();
+            ZooReader back;whole=back.load(buffer)&&back.isExact();version=back.getVersion();
+            for(const auto &o:back.getObjects()) {
+              helis+=o.className=="helicopter";
+              // (waiting at its base: its task 0x6a, and the base's one user)
+              if(o.className=="helicopter"&&o.task==0x6a&&!o.staff.flying)
+                for(const auto &b:back.getObjects())if(b.id==o.staff.heliBase&&b.payload.size()-b.commonEnd==72) {
+                  uint32_t w[18];std::memcpy(w,b.payload.data()+b.commonEnd,72);
+                  parked+=w[0]==1&&w[4]==1&&w[5]==o.id&&w[6]==0&&w[16]==1&&w[17]==o.id;
+                }
+              if(o.typeName=="helibase"){++bases;linked+=back.drtBase(o);}
+              for(uint8_t n:o.colours)colours=colours&&n!=255;
+            }
+            buffer.data=nullptr;buffer.size=0;
+          }
+          std::error_code gone;std::filesystem::remove(file,gone);
+          out<<"DRT STOCK "<<stock<<" read "<<read<<" helicopters "<<had<<" loose bases "<<placed<<" hired "<<added<<"; written "<<written<<' '
+             <<error<<" version "<<version<<" whole "<<whole<<" helicopters "<<helis<<" bases "<<bases<<" linked "<<linked<<" parked "<<parked
+             <<" half painted "<<half<<" no bad colours "<<colours<<"\n";
+          check(std::string("a DRT base goes through a shared save of ")+stock+" and back, one base with its helicopter",
+                read&&(had==1||added>=0)&&placed==0&&written&&whole&&version>=75&&helis==1&&bases==1&&linked==1&&parked==1&&colours);
         }
         SaveGame::goals=priorGoals;
         st.clear();g.clear();world.reindex();

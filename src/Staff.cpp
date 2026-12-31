@@ -110,6 +110,7 @@ void Staff::loadTypes(ResourceManager *rm) {
       t.wage = ai->getInt(ints, "cmonthlycost", ai->getInt(ints, "cpurchasecost", 0));
       t.dutiesText = ai->getInt(ints, "cdutiestextid", 0);
       t.slowRate = ai->getInt(ints, "cslowrate", 33);
+      t.iconZoom = ai->getInt(ints, "ciconzoom", 0);
       t.fastRate = ai->getInt(ints, "cfastrate", 66);
       // (zoo.exe 0x435c42: whole 64ths of a tile an update - #152)
       t.speed = Original::unitTilesPerSecond(t.slowRate);
@@ -4883,15 +4884,19 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
     // In a tank's water: drawn with the tank (drawInTank), not here
     // A standing show specialist is collected with the platform itself.
     if(m.showTank>=0 && m.phase==2 && !m.climbing)continue;
-    bool withTank = m.tank >= 0 && (m.water >= 2 || (m.climbing && m.climbInside));
+    // (one held where it can't go is drawn over everything: Fences::heldOver -
+    // cFootprintX/Y 1 in every staff .ai, 2 the helicopter's own)
+    const bool over = m.id == this->carried && t.kind != Kind::Helicopter && Fences::heldOver(this->carriedFit, 1, 1);
+    bool withTank = !over && m.tank >= 0 && (m.water >= 2 || (m.climbing && m.climbInside));
     if (this->onlyTank != -2 ? (!withTank || m.tank != this->onlyTank) : withTank)
       continue;
     if (t.kind == Kind::Helicopter) {
       const float g = groundAt(map, m.x, m.y);
       float bx, by, bdepth;
       view.worldToScreenF(m.x, m.y, g, bx, by, bdepth);
-      const bool lit = m.id == this->hovered;
-      const SDL_Color tint = Animation::kPointedAt;
+      const bool red = std::find(this->inTheWay.begin(), this->inTheWay.end(), m.id) != this->inTheWay.end();
+      const bool lit = red || m.id == this->hovered;
+      const SDL_Color tint = red ? Animation::kRefused : Animation::kPointedAt;
       // (its facing as a world direction, then the screen side it shows -
       // as PlacedObjects; 0, north, as before it could turn)
       const float baseAngle = m.baseFacing * 3.14159265f / 4.0f;
@@ -4942,8 +4947,12 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
         Fences::Drawable d{hdepth+0.02f,hx,hy,heli,side,tint,lit};
         int frame=helicopterFrame(m,heli);
         d.frame=frame;out.push_back(d);
-        if(m.id==selected && selectArrow) { // (helicopt.ai: cFootprintX/Y 2)
-          float ax=hx,ay=hy;Animation *arrow=selectArrow.over(heli,side,frame,{2,2},ax,ay);
+        // (over the base, the building picked, by its own footprint: zoo.exe
+        // drawSelectArrow 0x4ed85d. measured 2026-12-31, the Lab's Play
+        // original: the large arrow, over the base with its helicopter away)
+        if(m.id==selected && selectArrow) {
+          float ax=bx,ay=by;Animation *arrow=selectArrow.over(base?base:heli,base?baseSide:side,base?baseFrame(m):frame,
+                                                              {t.footX*2,t.footY*2},ax,ay);
           out.push_back({hdepth+0.03f,ax,ay,arrow,CompassDirection::N,tint,false});
         }
       }
@@ -5012,6 +5021,8 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
     }
     bool lit = m.id == this->hovered;
     Fences::Drawable d{depth, sx, sy, a, facing(view, m), Animation::kPointedAt, lit};
+    if (std::find(this->inTheWay.begin(), this->inTheWay.end(), m.id) != this->inTheWay.end())
+      d.tint = Animation::kRefused, d.tinted = true;
     // Held (Pick Up): green where it can go, as an animal's or a guest's
     // likeness. measured 12-27, the Lab's Play original: a zookeeper
     if (m.id == this->carried) {
@@ -5021,11 +5032,12 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       if (Animation *stand = this->art(m, "idle", true))
         d.art = stand;
       frame = d.art->frameAfter(this->heldMs);
+      d.over = over;
     }
     d.frame = frame;
-    d.onGround = this->onlyTank == -2 && m.layer != 1 && !m.climbing;
+    d.onGround = this->onlyTank == -2 && m.layer != 1 && !m.climbing && m.id != this->carried;
     d.gx = m.x, d.gy = m.y, d.gz = groundAt(map, m.x, m.y);
-    if (m.layer == 1 && raised)
+    if (m.layer == 1 && raised && !over)
       raised->push_back(d);
     else
       out.push_back(d);
@@ -5039,7 +5051,11 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
     }
   }
   // The one being hired: its likeness at the cursor, green where it can go
-  if (this->previewType >= 0 && (this->previewTank < 0 ? this->onlyTank == -2
+  const bool over = this->previewType >= 0 &&
+                    Fences::heldOver(this->previewFit == Fences::Fit::Ok,
+                                     this->typeList[this->previewType].kind == Kind::Helicopter ? this->typeList[this->previewType].footX * 2 : 1,
+                                     this->typeList[this->previewType].kind == Kind::Helicopter ? this->typeList[this->previewType].footY * 2 : 1);
+  if (this->previewType >= 0 && (this->previewTank < 0 || over ? this->onlyTank == -2
                                                        : this->onlyTank == this->previewTank && this->onlySurface)) {
     const Type &pt = this->typeList[this->previewType];
     Animation *ghost = pt.kind == Kind::Helicopter && pt.base ? pt.base : this->preview(this->previewType);
@@ -5053,6 +5069,7 @@ void Staff::collect(const WorldRenderer &view, const WorldMap &map,
       const float angle = this->previewFacing * 3.14159265f / 4.0f;
       const auto side = pt.kind == Kind::Helicopter ? view.screenSide(std::sin(angle), -std::cos(angle)) : CompassDirection::SE;
       out.push_back({depth, sx, sy, a, side, tint, true, a->frameAfter(this->heldMs)});
+      out.back().over = over;
     }
   }
 }

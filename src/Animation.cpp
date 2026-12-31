@@ -142,6 +142,7 @@ Animation *Animation::recolouredCopy(const std::function<uint32_t(uint32_t)> &ma
   c->anchor_offsets = this->anchor_offsets;
   c->first_rises = this->first_rises;
   c->frame_reaches = this->frame_reaches;
+  c->frame_rows = this->frame_rows;
   c->view_count = this->view_count;
   c->upscale = this->upscale;
   c->world_art = this->world_art;
@@ -672,6 +673,7 @@ Animation &Animation::operator=(Animation &&other) noexcept {
     this->anchor_offsets = std::move(other.anchor_offsets);
     this->first_rises = std::move(other.first_rises);
     this->frame_reaches = std::move(other.frame_reaches);
+    this->frame_rows = std::move(other.frame_rows);
 
     other.surfaces.clear();
     other.textures.clear();
@@ -886,7 +888,7 @@ static SDL_Texture *markedTexture(SDL_Renderer *renderer, SDL_Texture *art, cons
 
 bool Animation::drawAnchored(SDL_Renderer *renderer, float x, float y,
                              CompassDirection direction, const SDL_Color *tint,
-                             int frame) {
+                             int frame, int shrink) {
   if (!renderer)
     return false;
   // (sets renderer_flip when a mirrored direction stands in)
@@ -910,7 +912,46 @@ bool Animation::drawAnchored(SDL_Renderer *renderer, float x, float y,
   SDL_Point a = anchor->anchor;
   float ax = flip == SDL_FLIP_HORIZONTAL ? static_cast<float>(w - a.x) : a.x;
   SDL_FRect dest = {x - ax, y - a.y, static_cast<float>(w), static_cast<float>(h)};
-  if (RenderSettings::snapEdges) {
+  int kept = h; // (the rows drawn from, of a smaller one)
+  if (shrink > 1) {
+    // (zoo.exe 0x4ee8a7, by two, and 0x47c948, by more: every shrink'th
+    // pixel of every shrink'th row, no blending, its anchor's share of the
+    // way up and across. The anchor's own pixel on the pixel at x, y: at 1:1
+    // each screen pixel's middle is then a kept pixel's middle)
+    const float by = static_cast<float>(shrink);
+    dest = {x + 0.5f - (ax + 0.5f) / by, y + 0.5f - (a.y + 0.5f) / by, w / by, h / by};
+    // (0x47c948 counts them from the frame's own corner, put its anchor over
+    // the size, whole pixels, from x, y; measured 12-31, the Lab, both games:
+    // the bowhead, the humpback)
+    const SDL_Point own = this->frameReach(direction, static_cast<int>(index));
+    if (shrink > 2 && flip != SDL_FLIP_HORIZONTAL) {
+      dest.x = x + 0.5f - own.x / shrink - (a.x - own.x + 0.5f) / by;
+      dest.y = y + 0.5f - own.y / shrink - (a.y - own.y + 0.5f) / by;
+    }
+    // (0x4ee8a7 halves the rise towards nothing: below its anchor by an odd
+    // number, the manatee, a pixel higher)
+    const bool odd = shrink == 2 && own.y % 2 != 0;
+    if (odd && own.y < 0)
+      dest.y -= 1.0f;
+    // (whole steps of the frame's own rows only: the odd ones left over at
+    // the bottom aren't drawn. By two with an odd rise the first row is
+    // passed over, 0x4eeabc, and of an even number one fewer is drawn)
+    if (const int own_rows = this->frameRows(direction, static_cast<int>(index))) {
+      const int count = own_rows / shrink - (odd && own_rows % 2 == 0 ? 1 : 0);
+      kept = std::clamp(a.y - own.y + (odd ? 1 : 0) + (count - 1) * shrink + 1, 0, h);
+      if (count <= 0 || kept == 0)
+        return true;
+      dest.h = kept / by;
+    }
+    // (ours: a UI scale of the same even size puts the screen pixels' middles
+    // between the art's pixels; onto them)
+    float sx = 1.0f, sy = 1.0f;
+    SDL_GetRenderScale(renderer, &sx, &sy);
+    if (shrink % 2 == 0 && std::fabs(sx - by) < 0.01f) {
+      dest.x -= 0.5f / sx;
+      dest.y -= 0.5f / sy;
+    }
+  } else if (RenderSettings::snapEdges) {
     // (each edge on the screen pixel its own position rounds to)
     float sx = 1.0f, sy = 1.0f;
     SDL_GetRenderScale(renderer, &sx, &sy);
@@ -932,6 +973,14 @@ bool Animation::drawAnchored(SDL_Renderer *renderer, float x, float y,
       tint = nullptr;
       RenderSettings::applyArtScaleMode(texture);
     }
+  }
+  if (kept < h) {
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(texture, &tw, &th);
+    if (!padded)
+      content = {0, 0, static_cast<int>(tw), static_cast<int>(th)};
+    content.h = content.h * kept / h;
+    padded = true;
   }
   if (tint) {
     SDL_SetTextureColorMod(texture, tint->r, tint->g, tint->b);
@@ -1073,6 +1122,13 @@ SDL_Point Animation::frameReach(CompassDirection direction, int frame) {
   auto it = this->frame_reaches.find(convertCompassDirectionToExistingAnimationString(direction, this->anchor_points));
   if (it == this->frame_reaches.end() || it->second.empty())
     return {0, 0};
+  return it->second[static_cast<size_t>(std::max(0, frame)) % it->second.size()];
+}
+
+int Animation::frameRows(CompassDirection direction, int frame) {
+  auto it = this->frame_rows.find(convertCompassDirectionToExistingAnimationString(direction, this->anchor_points));
+  if (it == this->frame_rows.end() || it->second.empty())
+    return 0;
   return it->second[static_cast<size_t>(std::max(0, frame)) % it->second.size()];
 }
 
@@ -1599,6 +1655,7 @@ void Animation::loadSurfaces(std::string direction_string,
   this->frame_time_in_ms = data->frame_time_in_ms;
   this->has_background = data->has_background;
   this->frame_count = std::max(this->frame_count, static_cast<int>(data->frame_count));
+  const int boxW = data->width, boxH = data->height; // (the file's own, for anchor_offsets)
   // The .ani's box (x0..x1, y0..y1) is the surface's size - the game's own
   // art's box holds its frames. Art made with APE (an old fan download: RDingFT's
   // rock cliffs) can say a box far smaller than its frames (22 x 13 for
@@ -1792,6 +1849,7 @@ void Animation::loadSurfaces(std::string direction_string,
     this->anchor_offsets[direction_string] = {W / 2 - anchor.x, H / 2 - anchor.y};
     this->first_rises[direction_string] = data->frames[0].offset_x;
     this->frame_reaches[direction_string] = {{data->frames[count].offset_y, data->frames[count].offset_x}};
+    this->frame_rows[direction_string] = {H - (anchor.y - data->frames[count].offset_x)};
     // (row yy of the surface: this frame's part of it)
     auto paint = [&](const AnimationFrameData &f, int yy) {
       if (!f.lines)
@@ -1851,10 +1909,18 @@ void Animation::loadSurfaces(std::string direction_string,
   data->width=std::max(1,maxX-minX);data->height=std::max(1,maxY-minY);
   frameAnchorX-=minX;frameAnchorY-=minY;
   this->anchor_points[direction_string]={frameAnchorX,frameAnchorY};
-  this->anchor_offsets[direction_string]={first.width/2-frameAnchorX,first.height/2-frameAnchorY};
+  // measured: the Lab's Play original 12-31: from the middle of the .ani's
+  // box, not of the frame. A lit tab's frame (ui/guest/tbinfo, 24 x 38 in a
+  // box of 25 x 42) sits 2 lower than its frame's middle gives, and the
+  // round buttons (ui/sharedui/grab, 30 x 31 in 32 x 33) 1 lower and right
+  this->anchor_offsets[direction_string]={(boxW>0?boxW:first.width)/2-frameAnchorX,(boxH>0?boxH:first.height)/2-frameAnchorY};
   this->first_rises[direction_string]=first.offset_x;
   auto &reaches=this->frame_reaches[direction_string];reaches.clear();
-  for(uint32_t i=0;i<data->frame_count;++i)reaches.push_back({data->frames[i].offset_y,data->frames[i].offset_x});
+  auto &rows=this->frame_rows[direction_string];rows.clear();
+  for(uint32_t i=0;i<data->frame_count;++i){
+    reaches.push_back({data->frames[i].offset_y,data->frames[i].offset_x});
+    rows.push_back(data->frames[i].height);
+  }
 
   const int W = data->width, H = data->height;
   for (int i = 0; i < static_cast<int>(data->frame_count); i++) {

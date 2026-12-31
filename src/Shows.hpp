@@ -109,6 +109,7 @@ public:
   // A specialist taken out of the zoo (fired): the show it works stops
   // (zoo.exe keeperRemoved 0x458759)
   void specialistRemoved(int id);
+  void specialistPickedUp(int id);
   int benefit(int tank);
   std::string describe() const;
   std::string command(const std::vector<std::string> &words);

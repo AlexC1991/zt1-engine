@@ -7,6 +7,7 @@
 #include "Features.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
 #include <cstring>
@@ -119,8 +120,10 @@ int PlacedObjects::colourOf(const Object &o, int part) {
   return pick >= 0 && pick < static_cast<int>(c->parts[part].pals.size()) ? pick : c->parts[part].fallback;
 }
 
-// The full palette with each part's colours swapped in (after its own
-// ncolors: 16 for the first part, 8 for the second), as guests' clothes
+// The palette its art names, with each part's colours swapped in (after its
+// own ncolors: 16 for the first part, 8 for the second): zoo.exe 0x433f0f,
+// 0x433fbd - not fullpal's, which thirteen types (cinema, icecart, popcart,
+// shrkhous ...) name another building's
 Animation *PlacedObjects::paintedArtOf(const Object &o, const std::string &layer) {
   std::string path = "objects/" + o.typeName + "/" + layer + "/" + layer;
   if (this->rm)
@@ -143,10 +146,8 @@ Animation *PlacedObjects::paintedArtOf(const Object &o, const std::string &layer
     return it->second;
   Animation *a = nullptr;
   PalletManager *pm = this->rm->getPalletManager();
-  std::string full = c->fullPal;
-  Pallet *base = full.empty() ? nullptr : pm->getPallet(full);
-  if (base && this->rm->hasResource(path + ".ani")) {
-    Pallet variant = *base;
+  if (this->rm->hasResource(path + ".ani")) {
+    std::vector<std::pair<int, uint32_t>> paint;
     int at = c->fixed;
     for (size_t p = 0; p < c->parts.size(); p++) {
       const ColourPart &part = c->parts[p];
@@ -154,13 +155,11 @@ Animation *PlacedObjects::paintedArtOf(const Object &o, const std::string &layer
       std::string name = pick >= 0 ? part.pals[pick] : std::string();
       Pallet *pal = name.empty() ? nullptr : pm->getPallet(name);
       for (int i = 0; pal && i < part.size; i++)
-        if (pal->color_count > static_cast<uint32_t>(i + 1) && variant.color_count > static_cast<uint32_t>(at + i))
-          variant.colors[at + i] = pal->colors[i + 1];
+        if (pal->color_count > static_cast<uint32_t>(i + 1))
+          paint.emplace_back(at + i, pal->colors[i + 1]);
       at += part.size;
     }
-    std::string name2 = full + "#" + key;
-    pm->addPallet(name2, variant);
-    PalletManager::setOverride(full, name2);
+    PalletManager::setPaint(key, paint);
     a = this->rm->getAnimation(path);
     PalletManager::clearOverrides();
   }
@@ -452,6 +451,8 @@ void PlacedObjects::load(const ZooReader &reader, ResourceManager *rm) {
       this->nextId = std::max(this->nextId, static_cast<int>(obj.id) + 1);
   std::set<int> usedIds;
   for (const ZooReader::ZooObject &obj : reader.getObjects()) {
+    if (reader.drtBase(obj))
+      continue;
     // Paths are drawn with the terrain, fences by Fences, ambient animals
     // not yet
     if (obj.className == "paths" || obj.className == "ambient" ||
@@ -635,6 +636,9 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     // (stands on the open ground there, footprint half its size: cutByGround)
     bool onGround = false;
     float gx = 0, gy = 0, gz = 0, reach = 0;
+    // (a column of one cut against the fences: Fences.hpp Drawable::split)
+    bool split = false;
+    float own = 0, ownAt = 1e9f;
   };
   std::vector<Drawn> drawn;
   drawn.reserve(this->list.size());
@@ -793,7 +797,8 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
   for (const Fences::Drawable &f : fences)
     drawn.push_back({f.depth, f.sx, f.sy, nullptr, f.art, f.side,
                      f.tinted ? &f.tint : nullptr, f.frame, f.custom ? &f.custom : nullptr,
-                     f.clip, f.clipX0, f.clipX1, f.clipY1, f.seamless, f.onGround, f.gx, f.gy, f.gz});
+                     f.clip, f.clipX0, f.clipX1, f.clipY1, f.seamless, f.onGround, f.gx, f.gy, f.gz, 0.0f, f.split,
+                     f.own, f.ownAt});
   // Do not sort or submit art that cannot touch the view. In particular,
   // off-screen fence halves used to change SDL's clip for every map edge,
   // flushing the renderer even though no pixels from those pieces were visible.
@@ -854,6 +859,13 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     spread(row, all, mapW, mapH, 1, mapW);
   }
   std::vector<Drawn> cut;
+  // The higher tiles near it: each corner's place on the screen, where it
+  // would be at the thing's own height, and its back corner (kept for the
+  // next: one cut against a fence comes in columns, one after another)
+  struct Higher { SDL_FPoint at[4]; float level[4]; float backX, backDepth; };
+  std::vector<Higher> higher;
+  std::array<float, 6> higherOf{};
+  bool higherMade = false;
   for (Drawn &d : drawn) {
     if (!d.onGround || !d.art || d.custom)
       continue;
@@ -872,16 +884,18 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     }
     if (L >= R)
       continue;
-    // The higher tiles near it: each corner's place on the screen, where it
-    // would be at the thing's own height, and its back corner
-    struct Higher { SDL_FPoint at[4]; float level[4]; float backX, backDepth; };
-    std::vector<Higher> higher;
     const float unitPx = view.getHeightUnitPixels(), half = view.getTileWidth() * 0.5f;
     const float rise = highest - d.gz + std::max(0.0f, B - d.sy) / unitPx;
     const int reach = std::min(kNear, static_cast<int>(std::ceil(rise + d.reach)) + 1);
     static const int dx[4] = {0, 1, 1, 0}, dy[4] = {0, 0, 1, 1};
     static const int corner[4] = {CORNER_X0Y0, CORNER_X1Y0, CORNER_X1Y1, CORNER_X0Y1};
-    for (int ty = cy - reach; ty <= cy + reach; ty++)
+    const std::array<float, 6> of = {d.gx, d.gy, d.gz, d.sx, d.sy, static_cast<float>(reach)};
+    const bool again = higherMade && of == higherOf;
+    if (!again)
+      higher.clear();
+    higherOf = of;
+    higherMade = true;
+    for (int ty = cy - reach; !again && ty <= cy + reach; ty++)
       for (int tx = cx - reach; tx <= cx + reach; tx++) {
         const MapTile *t = map.getTile(tx, ty);
         if (!t || static_cast<float>(*std::max_element(t->cornerHeight, t->cornerHeight + 4)) <= d.gz + 0.01f)
@@ -903,8 +917,9 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     // (a strip of a big one is sorted by the depth at its middle, a quarter
     // tile wide; the first and last reach further out)
     const float quarter = std::max(4.0f, view.getTileWidth() / 4.0f);
-    float middle = 0;
-    if (d.clip)
+    float middle = d.ownAt;
+    const float order = d.split ? d.own : d.depth;
+    if (d.clip && !d.split)
       middle = d.clipX1 - d.clipX0 <= quarter * 1.25f ? (d.clipX0 + d.clipX1) * 0.5f
                : d.clipX1 < d.sx                      ? d.clipX1 - quarter * 0.5f
                                                       : d.clipX0 + quarter * 0.5f;
@@ -916,7 +931,7 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
           continue;
         const float at = d.clip && std::fabs(middle) < 1e8f ? std::min(half, std::fabs(middle - q.backX))
                                                             : std::fabs(x - q.backX);
-        if (q.backDepth + at / half < d.depth)
+        if (q.backDepth + at / half < order)
           continue;
         for (int k = 0; k < 4; k++) {
           const int j = (k + 1) & 3;
@@ -962,7 +977,12 @@ void PlacedObjects::draw(SDL_Renderer *renderer, const WorldRenderer &view,
     drawn.insert(drawn.end(), cut.begin(), cut.end());
   }
   std::stable_sort(drawn.begin(), drawn.end(),
-                   [](const Drawn &a, const Drawn &b) { return a.depth < b.depth; });
+                   [](const Drawn &a, const Drawn &b) {
+                     // (two put against one fence piece: the nearer over the other)
+                     if (a.depth != b.depth)
+                       return a.depth < b.depth;
+                     return (a.split ? a.own : a.depth) < (b.split ? b.own : b.depth);
+                   });
 
   // Clip rects set in the screen's own pixels (at scale 1), each edge
   // rounded once: set in logical pixels, SDL floors each strip's left edge

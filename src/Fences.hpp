@@ -633,6 +633,12 @@ public:
   mutable float pieceDepth = -1e30f;
 
   // Drawing: each piece (and the preview) as a drawable for PlacedObjects
+  // zoo.exe 0x4df880-0x4df8a1 (the zoo view's draw 0x432bd7): a held thing is
+  // sorted into the world only where it fits (its node's +8; too little cash
+  // leaves it set) and if its footprint (slot 0x94, half tiles) is up to 2 each
+  // way; else it's drawn after the world (0x4dfb18), over everything. measured
+  // 12-31, the Lab's Play original: a dolphin held over a tank's walls
+  static bool heldOver(bool fits, int footX, int footY) { return !fits || footX > 2 || footY > 2; }
   struct Drawable {
     float depth, sx, sy;
     Animation *art;
@@ -650,9 +656,12 @@ public:
                          // under the ground in front of it)
     // A fence piece's half: its line on the ground - along x (y = lineAt)
     // or along y (x = lineAt), from lineFrom to lineFrom + 1 - and its
-    // screen columns sx0..sx1 (lineAxis -1: not a fence piece)
+    // screen columns sx0..sx1, its foot at rows foot0..foot1 there
+    // (lineAxis -1: not a fence piece)
     int lineAxis = -1;
-    float lineAt = 0, lineFrom = 0, sx0 = 0, sx1 = 0;
+    float lineAt = 0, lineFrom = 0, sx0 = 0, sx1 = 0, foot0 = 0, foot1 = 0;
+    // (one laid, not one only shown at the cursor: nothing's cut at its foot)
+    bool laid = false;
     // (which of its sides is behind it as the view's turned: the side below
     // lineAt, or the one above)
     bool lowBehind = true;
@@ -663,20 +672,27 @@ public:
     // outline like the rest of its surface art
     bool airborne = false;
     float wx = 0, wy = 0;
+    // One held that goes over everything (heldOver)
+    bool over = false;
     // Something standing on the open ground, and where: cut along the top of
     // any higher ground in front of it (PlacedObjects::draw)
     bool onGround = false;
     float gx = 0, gy = 0, gz = 0;
+    // A column of one cut against the fences (sideOfFences): the depth it was
+    // sorted at before, the nearer of two put against one piece going over the
+    // other by it, and the screen column that depth was taken at (1e9: the
+    // whole picture's)
+    bool split = false;
+    float own = 0, ownAt = 1e9f;
     // A tank wall's piece: drawn with the pieces next to it in one picture,
     // enlarged together (drawLayered: piece by piece, a line at each)
     bool seamless = false;
   };
-  // A big animal's strips put on the right side of the fence pieces in
-  // their own columns: one inside a fence drawn before the pieces in front
-  // of it, one outside after them (sorted by depth alone, a strip of a
-  // T. rex four tiles long came over the fence beside it). Only the pieces
-  // a strip's columns share, so nothing else is moved past it
-  static void sideOfFences(std::vector<Drawable> &list);
+  // Animals, staff and guests put on the right side of the fence pieces in
+  // their own columns: behind the ones in front of them, over the ones at
+  // their back, and nothing of them under a front one's foot (see there)
+  // (width, height: the view's - what's outside it is left alone)
+  void sideOfFences(std::vector<Drawable> &list, const WorldRenderer &view, float width, float height) const;
   void collect(const WorldRenderer &view, const WorldMap &map,
                std::vector<Drawable> &out) const;
   // Water surfaces of tanks without the water art (drawn with the terrain;
@@ -692,6 +708,7 @@ public:
   int hoverPlatform = -1;
   // The bulldozer over a filter: drawn red
   int highlightFilter = -1;
+  std::vector<int> filtersInTheWay; // red under an animal held (World::lightInTheWay)
   // The pointer over a filter with no tool: drawn yellow
   int hoverFilter = -1;
   // Game time (ms) for the water's ripples along the walls

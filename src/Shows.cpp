@@ -917,6 +917,22 @@ void Shows::specialistRemoved(int id) {
     if(s.trainer==id)cancel(tank,"The show stopped: its specialist was removed.");
 }
 
+// ours: picked up off its show's platform: a show under way stops, as in update
+// (zoo.exe keeperRemoved 0x458759); between two it's let go, the wait going on.
+// Left the show's, it was held unseen (Staff::collect) and stood still
+// wherever it was put
+void Shows::specialistPickedUp(int id) {
+  for(auto &[tank,s]:list) {
+    if(s.trainer!=id)continue;
+    if(s.phase!=Phase::Waiting){cancel(tank,"The show was cancelled: specialist or tank unavailable.");continue;}
+    s.trainer=-1;
+    if(auto *m=world?world->staff.member(id):nullptr) {
+      m->showTank=m->tank=-1;m->water=0;m->z=0;m->climbing=false;m->phase=0;
+      m->path.clear();m->pathAt=0;m->anim="idle";
+    }
+  }
+}
+
 void Shows::finish(Show &s) {
   s.lastScore=0;for(const auto &a:s.actors)s.lastScore+=a.score;
   ++s.completed;releaseAudience(s,false);

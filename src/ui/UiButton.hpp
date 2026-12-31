@@ -110,6 +110,13 @@ public:
   int getActionType() const { return this->action_type; }
   int getActionTarget() const { return this->action_target; }
 
+  // Where the layout puts it, last drawn: getLastRect without its art's own
+  // shift (the circle's crossh.ani is drawn 4 px below its button)
+  SDL_Rect layoutRect() const {
+    return {this->last_rect.x - this->art_shift.x, this->last_rect.y - this->art_shift.y, this->last_rect.w,
+            this->last_rect.h};
+  }
+
 private:
   int action_type = 0;
   int action_target = 0;
@@ -143,6 +150,7 @@ private:
   bool art_shown = false;      // (its animation is what's drawn, in shown_state)
   CompassDirection shown_state = CompassDirection::N;
   SDL_Rect dest_rect = {0, 0, 0, 0};
+  SDL_Point art_shift = {0, 0}; // how far its art's anchor moved it (dest_rect has it in)
   SDL_Rect shadow_rect = {0, 0, 0, 0};
 
   UiAction getActionBasedOnName();

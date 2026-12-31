@@ -437,7 +437,7 @@ void staff(Cursor &r, const std::string &cls, ZooReader::ZooObject &o) {
     if (v >= 66)
       r.skip(1);
   } else if (cls == "helicopter" && v >= 75) {
-    r.skip(12);
+    s.heliBase = r.u32(); s.flying = r.u32() != 0; r.skip(4);
   }
   s.work = r.i32(); s.chase = r.i32();
   for (uint32_t k = 0, n = r.count(8); k < n && r.ok; ++k) {
@@ -905,19 +905,29 @@ struct ZooFields {
 // original's own saves hold these all 0, from the constructor 0x4f578d, or
 // all -1, never a mix; a guest's path cost cNonPathCost, ZTGuest::clearGoal
 // 0x422763; the others' 1, the constructor's), then UnitBase::save 0x478252
-void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCost, bool holdsTiles) {
+// (based: a helicopter with a base, its slot 0 there kept in the air too -
+// only placing the base sets it, 0x48cf75; without it the original lands it
+// at the base's middle, 0x5066ff. measured 12-31: the original's own save of
+// one chasing holds 0. At its base: its task 0x6a and the one
+// before it - as unitEnterBuildingSlot 0x48cf61 leaves it and the original's
+// scenario 24 holds it. With neither, 0x5066ff puts it at the base's middle
+// every tick and it never flies)
+void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCost, bool holdsTiles, bool based, bool parked) {
   auto zero = [&](size_t n) { w.zeros(n); };
   auto position = [&](int n) { for (int i=0;i<n;++i) w.put(int32_t(-1)); };
   if (v <= 57) zero(1);
   zero(6); position(v <= 90 ? 2 : 3);
   position(2); position(2); position(v <= 85 ? 4 : 3);
-  w.put(uint8_t(255)); w.put(uint8_t(255)); w.put(int32_t(guest ? guestPathCost : 1));
+  w.put(uint8_t(based ? 0 : 255)); w.put(uint8_t(255)); w.put(int32_t(guest ? guestPathCost : 1));
   if (v >= 97 && !guest) zero(2);
   if (v >= 98) zero(2);
   zero(12); // UnitBase: flags, work and target counters
-  zero(16); position(v <= 85 ? 4 : 6); zero(2);
+  w.put(int32_t(parked ? 0x6a : 0)); zero(12); position(v <= 85 ? 4 : 6); zero(2);
   if (v >= 53) zero(8);
-  if (v >= 72) position(2);
+  if (v >= 72) {
+    if (parked) { w.put(int32_t(0x6a)); w.put(int32_t(0)); }
+    else position(2);
+  }
   w.put(uint32_t(4)); position(v <= 74 ? 2 : 3); zero(4);
   w.text(""); w.put(uint8_t(1)); w.put(uint32_t(0));
   if (v >= 46) zero(1);
@@ -931,7 +941,7 @@ void zooUnitOut(ZooOut &w, uint32_t v, bool guest, int mode, int32_t guestPathCo
     else if (mode == 3) zero(v >= 96 ? 33 : 13);
   }
   if (v >= 85) w.text("");
-  if (v >= 98) zero(2);
+  if (v >= 98) w.put(uint16_t(100)); // (+0x1fc, its move's animation rate: 100, the constructor's 0x4f5ac3)
 }
 // An animal's own part, in zoo.exe ZTAnimal::save 0x478cff's order: +0x2a8,
 // +0x2b0, +0x2b8, +0x2c0, the five bytes +0x3a7..+0x3ab, +0x378, +0x390, then
@@ -1029,7 +1039,10 @@ void zooStaffOut(ZooOut &w, const ZooReader::ZooObject &o, uint32_t v) {
     f.keep(4);if(v>=54)f.field(int32_t(s.crowd));if(v>=54&&v<=64)f.keep(4);
     if(v>=65){if(f.kept)f.in.skipList(4);f.out.put(uint32_t(0));}
     if(v>=66)f.field(uint8_t(0));
-  } else if(cls=="helicopter"&&v>=75)f.keep(12);
+  } else if(cls=="helicopter"&&v>=75){f.field(uint32_t(s.heliBase));f.field(uint32_t(s.flying));
+    // (+0x29c its facing towards where it's flying, 0x48bfd0: -1, the
+    // constructor's 0x4e56ac, as the original saves one waiting)
+    if(f.kept)f.keep(4);else f.out.put(int32_t(-1));}
   f.field(int32_t(s.work));f.field(int32_t(s.chase));
   if(f.kept)f.in.skipList(8);
   f.out.put(uint32_t(s.exhibits.size()));for(auto [x,y]:s.exhibits){f.out.put(int32_t(x));f.out.put(int32_t(y));}
@@ -1047,7 +1060,7 @@ bool zooBodyOut(ZooOut &w,const ZooReader::ZooObject &o,uint32_t v,int32_t guest
   else if(c=="objects"||c=="food"||c=="paths"||c=="fences"||c=="tankwall"||c=="filter"||c=="rubble"||c=="building")
     w.put(int32_t(o.food));
   else return false;
-  if(unit)zooUnitOut(w,v,o.hasGuest,o.movementMode,guestPathCost,o.holdsTiles);
+  if(unit)zooUnitOut(w,v,o.hasGuest,o.movementMode,guestPathCost,o.holdsTiles,o.hasStaff&&o.staff.heliBase!=0,o.hasStaff&&o.staff.parked);
   w.put(o.x);w.put(o.y);w.put(o.z);w.put(o.direction);w.put(o.id);w.text(o.name);
   if(v<=62)w.text("");
   w.put(uint8_t(1));w.put(uint32_t(0));if(v>=58)w.put(uint8_t(0));

@@ -369,6 +369,7 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     this->animation->anchorOffset(state, &ax, &ay);
     this->dest_rect.x += ax;
     this->dest_rect.y += ay;
+    this->art_shift = {ax, ay};
     if (this->fill_color.a && RenderSettings::drawsUiArt()) {
       SDL_Rect in = {dest_rect.x + 2, dest_rect.y + 2, dest_rect.w - 4, dest_rect.h - 4};
       SDL_SetRenderDrawColor(renderer, this->fill_color.r, this->fill_color.g, this->fill_color.b, 255);

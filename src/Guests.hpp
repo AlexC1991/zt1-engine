@@ -546,6 +546,7 @@ public:
   bool sounds = true;
 
   int hovered = -1, selected = -1;
+  std::vector<int> inTheWay; // lit red under an animal held (World::lightInTheWay)
   // Picked up with the guest panel's PickupGuest (ZUPDATE1's infogst.lyt):
   // the one held, -1 none; whether it can be put down where it is now, and
   // the message a click there gives (0 none)
@@ -829,6 +830,8 @@ private:
   mutable std::map<std::string, std::shared_ptr<Animation>> indexArt;
   Animation *outfit(const Type &t, const int colours[4], const std::string &path, bool copied) const;
 public:
+  // ours: the height it's drawn at
+  float heightOf(const Guest &g) const { return groundAt(g.x, g.y) + g.showZ; }
   // (checks) an outfit made as a copy and loaded as before: the same art
   std::string outfitCheck() const;
   // ours: souvenir looks for the soak's report, by what set them off (0 its

@@ -95,6 +95,9 @@ public:
     // list handlers run on every click (zoo.exe infostf2_AssignList_click
     // 0x61861b) - ours: a hook for them
     std::function<void(int)> onPick;
+    // Clicked below its last row: the handler gets -1 (zoo.exe 0x4ed344 with
+    // +0x37c, -1 where no row is, 0x5ac34a) - ours: a hook for it
+    std::function<void()> onEmpty;
     // Told the id of every list a row of which is clicked (zoo.exe's click
     // observer 0x5b0f51, which the tutorials' rules 10 and 11 register)
     static std::function<void(int)> clickObserver;
@@ -118,7 +121,7 @@ public:
     int getScrollPosition() const override { return scroll_offset; }
     int getScrollMaximum() const override;
     int getScrollPage() const override {
-        return toggle_select || wrapped ? fittingFrom(scroll_offset) : visible_items;
+        return toggle_select || wrapped || ownRows() ? fittingFrom(scroll_offset) : visible_items;
     }
     void setScrollPosition(int position) override;
     SDL_Rect getScrollBounds() const override { return cached_rect; }
@@ -167,7 +170,17 @@ private:
     // (measured the same day there: a row's lines step the font's height and
     // one - GDI's spacing, as item_height - 16 px for 15 px Arial, and one
     // line sits as if it were that tall; elsewhere unmeasured, as it was)
-    int linePitch() const { return anchorsIcons() ? line_height + 1 : line_height; }
+    int linePitch() const { return anchorsIcons() || ownRows() ? line_height + 1 : line_height; }
+    // Lists with a wide icon column: each row as tall as its own picture, no
+    // less than miniconheight (none given: nothing) or its name's lines, the
+    // picture at its own size (zoo.exe UIListBoxEntry::setNormalIcon
+    // 0x417e94: the row's +0x24 the larger of the picture's box and the
+    // list's +0x390, then the text's, broken at words in its column's width,
+    // 0x417c8c; measured 12-31, the Lab, both
+    // games: the Animal List's allosaurus 32 px, its buffalo 30; 12-27: the
+    // Show Script's tricks and the completed research 32, icons 44 x 32)
+    bool ownRows() const { return minicon_width >= 30 && !toggle_select && !wrapped && !anchorsIcons(); }
+    void loadIcons();
     SDL_Rect anchoredIcon(Animation* icon, int rowY, int rowH, int iw, int ih) const;
     void wrapItems(SDL_Renderer* renderer);
 

@@ -19,6 +19,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <vector>
 #include "SpriteDatabase.hpp"
 #include <sstream>
@@ -662,6 +663,20 @@ bool World::loadFreeform(const std::string &path) {
     return ground;
   };
   animals.tankAt = placedObjects.tankAt;
+  animals.personAcross = [this](int tx, int ty, float x, float y, float hx, float hy) {
+    // (a guest's and a staff member's box: guests.ai, keeper.ai... cFootprint 1)
+    auto across = [&](float px, float py) {
+      return static_cast<int>(std::floor(px)) == tx && static_cast<int>(std::floor(py)) == ty &&
+             std::fabs(px - x) < hx + 0.25f && std::fabs(py - y) < hy + 0.25f;
+    };
+    for (const Guests::Guest &g : this->guests.guests())
+      if (!g.hidden && g.id != this->guests.carried && across(g.x, g.y))
+        return true;
+    for (const Staff::Member &m : this->staff.members())
+      if (m.id != this->staff.carried && this->staff.types()[m.type].kind != Staff::Kind::Helicopter && across(m.x, m.y))
+        return true;
+    return false;
+  };
   placedObjects.isEntrance = [this](const std::string &t) { return this->fences.isZooGate(t); };
   items.tankAt = placedObjects.tankAt;
   animals.tankDepth = [this](int tank) {
@@ -828,13 +843,6 @@ void World::update(const bool *state, float deltaTime, float inputSeconds) {
 
   handleCameraInput(state, inputSeconds<0?deltaTime:inputSeconds);
   handleDebugInput(state);
-  if (this->tracked >= 0) {
-    if (this->staff.member(this->tracked))
-      this->centreOnStaff(this->tracked);
-    else
-      this->tracked = -1;
-  }
-
   // Sounds hold while paused; animals don't react
   Sound::get().setPaused(paused);
   animals.paused = paused;
@@ -1009,6 +1017,7 @@ void World::update(const bool *state, float deltaTime, float inputSeconds) {
     // the Lab turns one on
     EngineScripts::tick(*this, deltaTime);
   }
+  this->followTracked();
 }
 
 void World::handleCameraInput(const bool *state, float deltaTime) {
@@ -1323,14 +1332,16 @@ void World::draw(SDL_Renderer *renderer) {
     this->animals.drawInTank(r, this->worldRenderer, this->worldMap, tank, surface);
     if(this->objectGhost && this->objectPreview.art && this->placedObjects.tankAt(this->ghostX,this->ghostY)==tank) {
       const bool floating=this->objectPreview.underIdle || this->tankFlagsOf(this->objectTool).surface;
-      if(!surface && (this->objectPreview.underIdle || !floating)) {
+      // (one with a part under the water: held, only its idle picture, with the
+      // world's below - the tank's pass, 0x49439c, draws the under parts, slot
+      // 0xec, of what's on the map's tiles alone, and a held thing isn't)
+      if(!surface && !floating && !this->heldObjectOver()) {
         const auto *tile=this->worldMap.getTile(static_cast<int>(std::floor(this->ghostX)),static_cast<int>(std::floor(this->ghostY)));
-        const float z=floating?level:tile?static_cast<float>(tile->cornerHeight[0]):0;
+        const float z=tile?static_cast<float>(tile->cornerHeight[0]):0;
         float x,y,d;this->worldRenderer.worldToScreenF(this->ghostX,this->ghostY,z,x,y,d);
         const float angle=this->ghostFacing*3.14159265f/4.0f;
         const SDL_Color tint=this->ghostFit==Fences::Fit::Ok && !this->ghostPoor?Animation::kFits:Animation::kRefused;
-        Animation *art=this->objectPreview.underIdle && !surface?this->objectPreview.underIdle:this->objectPreview.art;
-        art->drawAnchored(r,x,y,this->worldRenderer.screenSide(std::sin(angle),-std::cos(angle)),&tint,0);
+        this->objectPreview.art->drawAnchored(r,x,y,this->worldRenderer.screenSide(std::sin(angle),-std::cos(angle)),&tint,0);
       }
     }
     // (marine specialists in its water too)
@@ -1393,7 +1404,8 @@ void World::draw(SDL_Renderer *renderer) {
     SDL_Color tint;
   } cube;
   if (this->objectGhost && !this->objectTool.empty() &&
-      (this->placedObjects.tankAt(this->ghostX,this->ghostY)<0 || this->objectPreview.onWater || this->objectPreview.underIdle))
+      (this->placedObjects.tankAt(this->ghostX,this->ghostY)<0 || this->objectPreview.onWater || this->objectPreview.underIdle ||
+       this->heldObjectOver()))
     if (Animation *a = this->objectPreview.art) {
       const MapTile *t = worldMap.getTile(static_cast<int>(std::floor(ghostX)), static_cast<int>(std::floor(ghostY)));
       float h = 0;
@@ -1415,6 +1427,7 @@ void World::draw(SDL_Renderer *renderer) {
       float angle = ghostFacing * 3.14159265f / 4.0f;
       SDL_Color tint = ghostFit == Fences::Fit::Ok && !ghostPoor ? Animation::kFits : Animation::kRefused;
       fenceArt.push_back({depth, sx, sy, a, worldRenderer.screenSide(std::sin(angle), -std::cos(angle)), tint, true});
+      fenceArt.back().over = this->heldObjectOver();
       // zoo.exe 0x4df7e8: a held thing whose type is cUsesPlacementCube gets a
       // wire box (0x609ae0 / 0x60a2e2 its back, 0x609ee1 / 0x60a5da its front;
       // the objects/3dgrid bottom and mid art, loaded by uiSettingsLoad
@@ -1452,8 +1465,19 @@ void World::draw(SDL_Renderer *renderer) {
         cube.on = true;
       }
     }
-  // (big animals' strips on the right side of the fences in their columns)
-  {FrameProfile::Scope profile("fence ordering");Fences::sideOfFences(fenceArt);}
+  // (one held where it can't go, or a big one: after the world, Fences::heldOver)
+  std::vector<Fences::Drawable> heldArt;
+  for (auto it = fenceArt.begin(); it != fenceArt.end();)
+    if (it->over)
+      heldArt.push_back(*it), it = fenceArt.erase(it);
+    else
+      ++it;
+  // (who stands on which side of the fences in their columns)
+  {FrameProfile::Scope profile("fence ordering");
+    SDL_Rect seen;
+    SDL_GetRenderViewport(renderer, &seen);
+    this->fences.sideOfFences(fenceArt, worldRenderer, static_cast<float>(seen.w), static_cast<float>(seen.h));
+  }
   {FrameProfile::Scope profile("objects draw");placedObjects.draw(renderer, worldRenderer, worldMap, fenceArt, [this](float x, float y) {
     return Features::elevatedPaths &&
            this->walkways.at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y))) != nullptr;
@@ -1516,6 +1540,39 @@ void World::draw(SDL_Renderer *renderer) {
   // zoo.exe 0x4df7e8: the held things drawn after the world, each with a
   // placement cube as: the cube's back, the thing, the cube's front - over
   // everything (the tank's walls too)
+  if (!cube.on && !heldArt.empty()) {
+    std::stable_sort(heldArt.begin(), heldArt.end(),
+                     [](const Fences::Drawable &a, const Fences::Drawable &b) { return a.depth < b.depth; });
+    for (const Fences::Drawable &d : heldArt)
+      if (d.art) {
+        // (half a fence piece: its own columns, in whole device pixels, as
+        // PlacedObjects::draw)
+        float sxScale = 1, syScale = 1;
+        SDL_GetRenderScale(renderer, &sxScale, &syScale);
+        SDL_Rect oldClip;
+        const bool hadClip = SDL_RenderClipEnabled(renderer);
+        auto deviceClip = [&](const SDL_Rect *r) {
+          SDL_SetRenderScale(renderer, 1.0f, 1.0f);
+          SDL_SetRenderClipRect(renderer, r);
+          SDL_SetRenderScale(renderer, sxScale, syScale);
+        };
+        if (d.clip) {
+          SDL_SetRenderScale(renderer, 1.0f, 1.0f);
+          SDL_GetRenderClipRect(renderer, &oldClip);
+          SDL_SetRenderScale(renderer, sxScale, syScale);
+          const int x0 = d.clipX0 < -1e8f ? -1000000 : static_cast<int>(std::lround(d.clipX0 * sxScale));
+          const int x1 = d.clipX1 > 1e8f ? 1000000 : static_cast<int>(std::lround(d.clipX1 * sxScale));
+          SDL_Rect r = {x0, -1000000, x1 - x0, 2000000};
+          SDL_Rect both;
+          if (r.w <= 0 || (hadClip && !SDL_GetRectIntersection(&r, &oldClip, &both)))
+            continue;
+          deviceClip(hadClip ? &both : &r);
+        }
+        d.art->drawAnchored(renderer, d.sx, d.sy, d.side, &d.tint, d.frame);
+        if (d.clip)
+          deviceClip(hadClip ? &oldClip : nullptr);
+      }
+  }
   if (cube.on) {
     int back = 0, front = 0;
     for (int k = 1; k < 4; k++) {
@@ -3368,6 +3425,13 @@ void World::pickUpAnimal(int id) {
     return;
   int ex = m->exhibit, type = m->type;
   this->animals.snapshot(ex, this->worldMap, this->fences, Animals::Change::Animal);
+  this->heldFromX = m->x;
+  this->heldFromY = m->y;
+  this->heldFromZ = m->swimZ;
+  // (a loose one goes in its crate: infoPickUp 0x46ac7d, +0x3a3 set ->
+  // animalPutInCrate 0x505941)
+  if (m->escaped)
+    this->animals.box(id);
   this->animals.carried = id;
   this->animals.markDirty(ex);
   this->animals.react(ex, Animals::Change::Animal, "", type, true, this->worldMap, this->fences);
@@ -3799,6 +3863,15 @@ void World::tickHeld(int ms) {
     fits = this->animals.previewFit == Fences::Fit::Ok;
   else if (this->staff.previewType >= 0)
     kind = 5, who = this->staff.previewType, fits = this->staff.previewFit == Fences::Fit::Ok;
+  // (asked again every frame, the pointer still or not: zoo.exe 0x4df36c ->
+  // zooViewMouse 0x4ded90 at the held one's own place - what's in the way may
+  // have walked off, or walked in)
+  if (kind == 1 || kind == 4) {
+    this->refitHeld();
+    fits = kind == 1 ? this->animals.carriedFit : this->animals.previewFit == Fences::Fit::Ok;
+  } else {
+    this->clearInTheWay();
+  }
   int played = this->animals.heldMs;
   if (kind != this->heldKind || who != this->heldWho)
     played = 0; // (from its first frame)
@@ -3823,6 +3896,13 @@ void World::snapObject(const std::string &file, int facing, float &x, float &y) 
   };
   x = snap(x, fx);
   y = snap(y, fy);
+}
+
+// (the object held: over everything where it can't go, or a big one -
+// Fences::heldOver)
+bool World::heldObjectOver() {
+  const auto [fx, fy] = this->footprintOf(this->objectTool);
+  return Fences::heldOver(this->ghostFit == Fences::Fit::Ok, fx, fy);
 }
 
 const World::TankFlags &World::tankFlagsOf(const std::string &file) {
@@ -4052,7 +4132,12 @@ void World::centreOnAnimal(int id) {
 void World::pickUpStaff(int id) {
   this->assigning = -1; // (Assign turned off first - zoo.exe 0x618553)
   this->staff.carried = id;
-  if (const auto *m = this->staff.member(id)) this->staff.moveTo(id, m->x, m->y);
+  if (const auto *m = this->staff.member(id)) {
+    this->heldFromX = m->x;
+    this->heldFromY = m->y;
+    this->shows.specialistPickedUp(id);
+    this->staff.moveTo(id, this->heldFromX, this->heldFromY);
+  }
   this->reindex(); // A carried DRT base must not block its old footprint.
 }
 
@@ -4065,6 +4150,46 @@ void World::pickUpGuest(int id) {
 void World::centreOnStaff(int id) {
   if (const Staff::Member *m = this->staff.member(id))
     this->centreOn(m->x, m->y);
+}
+
+// (zoo.exe 0x48c5e9, each frame while the view's +0x43c is on and something's
+// selected, paused too, 0x444046: the view centred on where it is, its
+// height too (+0x114) - a DRT base, type 8031, on its helicopter (+0x158);
+// whatever scrolls the view meanwhile does nothing, 0x418dec, 0x419f4f)
+void World::followTracked() {
+  if (this->tracked < 0)
+    return;
+  float x = 0, y = 0, z = 0;
+  if (this->trackedKind == Unit::Animal) {
+    const Animals::Member *m = this->animals.member(this->tracked);
+    if (!m) {
+      this->tracked = -1;
+      return;
+    }
+    x = m->x, y = m->y, z = this->animals.heightOf(*m, this->worldMap);
+  } else if (this->trackedKind == Unit::Guest) {
+    const Guests::Guest *g = this->guests.guest(this->tracked);
+    if (!g) {
+      this->tracked = -1;
+      return;
+    }
+    x = g->x, y = g->y, z = this->guests.heightOf(*g);
+  } else {
+    const Staff::Member *m = this->staff.member(this->tracked);
+    if (!m) {
+      this->tracked = -1;
+      return;
+    }
+    const Staff::Type &t = this->staff.types()[m->type];
+    x = m->x, y = m->y, z = this->staff.heightOf(*m, this->worldMap);
+    if (t.kind == Staff::Kind::Helicopter && m->heliStage == Staff::HeliStage::Parked) {
+      const auto pad = Staff::baseTurn(m->baseFacing, t.padX, t.padY);
+      x += pad.first, y += pad.second, z += t.padZ;
+    } else if (t.kind == Staff::Kind::Helicopter) {
+      x = m->heliX, y = m->heliY, z = m->heliZ;
+    }
+  }
+  this->worldRenderer.centreOnWorld(x, y, z);
 }
 
 void World::centreOn(float x, float y) {
@@ -4176,6 +4301,131 @@ bool World::animalInTheWay(float x, float y) const {
   return false;
 }
 
+// zoo.exe 0x4dfc95, for an animal held where it can't go (0x4e134e): on each
+// tile under its footprint (slot 0x98: cFootprintX/Y, its own even in a crate
+// or egg), every unit is gathered and drawn red (slot 0xd0), and whatever
+// fills the tile's quarters (0x4dfe84) that it can't stand over: slot 0xb8,
+// 0x4147fd -> 0x4147b5 for all scenery, buildings and filters alike, its
+// type's walkable, for a cTall animal walkableByTall. measured 2026-12-31, the Lab's Play original: a hammerhead
+// held over a dolphin lit it red, and over the path a guest; 12-14, an
+// allosaurus egg and a plains zebra held over a Kids Arcade lit it red,
+// moved off it not
+void World::lightInTheWay(float x, float y, int footX, int footY, int facing, bool tall) {
+  this->clearInTheWay();
+  this->litInTheWay = true;
+  if (facing & Original::footprintSwapMask)
+    std::swap(footX, footY);
+  std::set<std::pair<int, int>> under;
+  for (int i = 0; i < footX; i++)
+    for (int j = 0; j < footY; j++) {
+      const int tx = static_cast<int>(std::floor(x + (1 - footX) * 0.25f + i * 0.5f));
+      const int ty = static_cast<int>(std::floor(y + (1 - footY) * 0.25f + j * 0.5f));
+      if (this->fences.insideZoo(tx, ty))
+        under.insert({tx, ty});
+    }
+  auto on = [&](float px, float py) {
+    return under.count({static_cast<int>(std::floor(px)), static_cast<int>(std::floor(py))}) > 0;
+  };
+  for (const Animals::Member &m : this->animals.members()) {
+    if (m.id == this->animals.carried || m.eaten || std::fabs(m.x - x) > 8.0f || std::fabs(m.y - y) > 8.0f)
+      continue;
+    const auto tiles = this->animals.mapTiles(m);
+    if (std::any_of(tiles.begin(), tiles.end(), [&](const std::pair<int, int> &t) { return under.count(t) > 0; }))
+      this->animals.inTheWay.push_back(m.id);
+  }
+  for (const Guests::Guest &g : this->guests.guests())
+    if (!g.hidden && on(g.x, g.y))
+      this->guests.inTheWay.push_back(g.id);
+  for (const Staff::Member &m : this->staff.members()) {
+    if (this->staff.types()[m.type].kind != Staff::Kind::Helicopter) {
+      if (on(m.x, m.y))
+        this->staff.inTheWay.push_back(m.id);
+      continue;
+    }
+    // (a DRT base: a building, scenery/building/helibase.ai)
+    const auto [bw, bh] = this->staff.baseFoot(m.type, m.baseFacing);
+    if (std::any_of(under.begin(), under.end(), [&, w = bw, h = bh](const std::pair<int, int> &t) {
+          return std::fabs(t.first + 0.5f - m.x) < w * 0.5f && std::fabs(t.second + 0.5f - m.y) < h * 0.5f;
+        }))
+      this->staff.inTheWay.push_back(m.id);
+  }
+  for (size_t i = 0; i < this->fences.filters().size(); i++) {
+    const Fences::Filter &f = this->fences.filters()[i];
+    const Fences::FilterType &k = this->fences.filterType(f.file);
+    if (std::any_of(under.begin(), under.end(), [&](const std::pair<int, int> &t) {
+          return t.first >= f.x && t.first < f.x + k.footprintX && t.second >= f.y && t.second < f.y + k.footprintY;
+        }))
+      this->fences.filtersInTheWay.push_back(static_cast<int>(i));
+  }
+  for (size_t i = 0; i < this->placedObjects.all().size(); i++) {
+    const PlacedObjects::Object &o = this->placedObjects.all()[i];
+    if (o.fence || std::fabs(o.x - x) > 16.0f || std::fabs(o.y - y) > 16.0f)
+      continue;
+    const std::string file = PlacedObjects::fileOf(o);
+    const TankFlags &flags = this->tankFlagsOf(file);
+    if (tall ? flags.walkableByTall : flags.walkable)
+      continue;
+    auto [ox, oy] = this->footprintOf(file);
+    ox = std::max(1, ox);
+    oy = std::max(1, oy);
+    if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
+      std::swap(ox, oy);
+    // (any half tile of its footprint over any of the object's)
+    if (std::fabs(o.x - x) < (ox + footX) / 4.0f - 0.01f && std::fabs(o.y - y) < (oy + footY) / 4.0f - 0.01f)
+      this->placedObjects.highlights.push_back(static_cast<int>(i));
+  }
+}
+
+void World::refitHeld() {
+  if (this->animals.carried >= 0) {
+    this->animals.hold(this->animals.carried, this->worldMap, this->fences);
+    this->clearInTheWay();
+    const Animals::Member *m = this->animals.member(this->animals.carried);
+    if (m && !this->animals.carriedFit) {
+      const auto &t = this->animals.types()[m->type];
+      const auto age = t.forAge(m->baby);
+      this->lightInTheWay(m->x, m->y, age.footX, age.footY, Animals::facingOf(*m), m->baby ? t.youngTall : t.tall);
+    }
+    return;
+  }
+  const int type = this->animals.previewType;
+  if (type < 0)
+    return;
+  const float x = this->animals.previewX, y = this->animals.previewY;
+  this->animals.previewFit = this->animals.canPlace(type, x, y, this->worldMap, this->fences,
+                                                    this->animals.previewFacing, this->animals.adoptsAsEgg(type));
+  this->clearInTheWay();
+  const auto &t = this->animals.types()[type];
+  const bool fits = this->animals.previewFit == Fences::Fit::Ok;
+  if (!fits)
+    this->lightInTheWay(x, y, t.footX, t.footY, this->animals.previewFacing, t.tall);
+  // (zoo.exe 0x5ce19f: more than the cash, red - #71)
+  this->animals.previewPoor = fits && !this->canAfford(t.cost);
+  this->hoverPrice = fits ? t.cost : 0;
+}
+
+// zoo.exe 0x4e1542: with no message yet and something lit, 10555 "This object
+// cannot be placed because there is something in the way."
+int World::refusedMessage(Fences::Fit fit) const {
+  if (this->animals.placeMessage)
+    return this->animals.placeMessage;
+  const bool lit = !this->animals.inTheWay.empty() || !this->guests.inTheWay.empty() ||
+                   !this->staff.inTheWay.empty() || !this->fences.filtersInTheWay.empty() ||
+                   (this->litInTheWay && !this->placedObjects.highlights.empty());
+  return fit != Fences::Fit::Ok && lit ? 10555 : 0;
+}
+
+void World::clearInTheWay() {
+  if (!this->litInTheWay)
+    return;
+  this->litInTheWay = false;
+  this->animals.inTheWay.clear();
+  this->guests.inTheWay.clear();
+  this->staff.inTheWay.clear();
+  this->fences.filtersInTheWay.clear();
+  this->placedObjects.highlights.clear();
+}
+
 // The DRT base is a building (scenery/building/helibase.ai), put down by
 // Hire Staff as an object (zoo.exe 0x4e58f9 -> setPlaceItem 0x4f189a with
 // the helibase's objects type): the objects' fit, so another object standing
@@ -4225,6 +4475,31 @@ bool World::cancelTool() {
   // (a guest held: back where it was - zoo.exe endPlacing 0x443df7)
   if (this->guests.carried >= 0) {
     this->guests.putBack();
+    this->reindex();
+    return true;
+  }
+  // (an animal or a staff member alike: 0x46b386, its place from +0x410)
+  if (this->animals.carried >= 0) {
+    const int id = this->animals.carried;
+    if (const Animals::Member *m = this->animals.member(id)) {
+      const float x = this->heldFromX, y = this->heldFromY;
+      const int type = m->type, ex = this->fences.exhibitAt(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+      this->animals.snapshot(ex, this->worldMap, this->fences, Animals::Change::Animal);
+      this->animals.drop(id, x, y, this->fences);
+      // (its height too: zoo.exe 0x46b3d8 puts all of +0x410 back)
+      if (Animals::Member *back = this->animals.member(id))
+        back->swimZ = back->swimTo = this->heldFromZ;
+      this->animals.react(ex, Animals::Change::Animal, "", type, false, this->worldMap, this->fences);
+    }
+    this->animals.carried = -1;
+    this->reindex();
+    return true;
+  }
+  if (this->staff.carried >= 0) {
+    const int id = this->staff.carried;
+    this->staff.carried = -1;
+    this->staff.moveTo(id, this->heldFromX, this->heldFromY);
+    this->staff.placed(id, this->worldMap, this->fences);
     this->reindex();
     return true;
   }
@@ -4788,7 +5063,7 @@ void World::mouseMove(int x, int y) {
         snapUnit(fx, fy, Animals::facingOf(*animal), wx, wy);
       }
       this->animals.moveTo(this->animals.carried, wx, wy);
-      this->animals.hold(this->animals.carried, this->worldMap, this->fences);
+      this->refitHeld();
     }
     return;
   }
@@ -4810,7 +5085,7 @@ void World::mouseMove(int x, int y) {
     if (!picked) {
       this->animals.previewType = -1;
       this->hoverPrice = -1;
-      this->placedObjects.highlights.clear();
+      this->clearInTheWay();
       return;
     }
     this->animals.previewType = this->animalTool;
@@ -4832,35 +5107,8 @@ void World::mouseMove(int x, int y) {
     }
     this->animals.previewX = wx;
     this->animals.previewY = wy;
-    this->animals.previewFit = this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences,
-                                                      this->animals.previewFacing,
-                                                      this->animals.adoptsAsEgg(this->animalTool));
-    // The building under it lit red (zoo.exe zooViewMouse 0x4ded90 -> 0x4dfc95:
-    // what's in the way in the held unit's tiles, the object in its quarter
-    // that its class slot 0xb8 doesn't let the unit stand over, gathered and
-    // drawn red). measured 12-14, the Lab's Play original: an allosaurus egg
-    // and a plains zebra held over a Kids Arcade lit it red, moved off it not;
-    // ours: a building whose footprint holds the point (other objects not
-    // measured)
-    this->placedObjects.highlights.clear();
-    for (size_t i = 0; i < this->placedObjects.all().size(); i++) {
-      const PlacedObjects::Object &o = this->placedObjects.all()[i];
-      if (o.fence || o.subClass != "building")
-        continue;
-      auto [ox, oy] = this->footprintOf(PlacedObjects::fileOf(o));
-      ox = std::max(1, ox);
-      oy = std::max(1, oy);
-      if ((o.facing & 6) == 2 || (o.facing & 6) == 6)
-        std::swap(ox, oy);
-      if (std::fabs(o.x - wx) < ox / 4.0f && std::fabs(o.y - wy) < oy / 4.0f)
-        this->placedObjects.highlights.push_back(static_cast<int>(i));
-    }
-    // (zoo.exe 0x5ce19f: more than the cash, red - #71)
-    this->animals.previewPoor =
-        this->animals.previewFit == Fences::Fit::Ok && !this->canAfford(this->animals.types()[this->animalTool].cost);
-    this->hoverPrice = this->animals.previewFit == Fences::Fit::Ok
-                           ? this->animals.types()[this->animalTool].cost
-                           : 0;
+    // Whether it fits, its price, and what's in the way lit red
+    this->refitHeld();
     return;
   }
   if (this->staffTool >= 0) {
@@ -5399,24 +5647,30 @@ World::ToolResult World::mouseDown(int x, int y) {
     this->pendingFences.clear();
     return r;
   }
-  // Putting a picked-up animal down: in an exhibit (else still held, and
+  // Putting a picked-up animal down, where it can go (else still held, and
   // the original's message)
   if (this->animals.carried >= 0) {
     int id = this->animals.carried;
     if (const Animals::Member *m = this->animals.member(id)) {
       float mx = m->x, my = m->y;
-      if (this->animals.canDrop(id, mx, my, this->worldMap, this->fences)) {
+      this->refitHeld();
+      const Fences::Fit fit = this->animals.canPlace(m->type, mx, my, this->worldMap, this->fences);
+      if (fit == Fences::Fit::Ok) {
         int ex = this->fences.exhibitAt(static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my)));
         int type = m->type;
         this->animals.snapshot(ex, this->worldMap, this->fences, Animals::Change::Animal);
         this->animals.drop(id, mx, my, this->fences);
+        // (selected, its window open again: zoo.exe placeObject 0x4d923c ->
+        // ui_main_4b2322(it, 1), as a guest's below. measured 2026-12-31, the
+        // Lab's Play original: a dolphin moved in its tank)
+        r.animal = id;
         this->animals.react(ex, Animals::Change::Animal, "", type, false, this->worldMap, this->fences);
         std::string file;
         int atten = 0;
         if (this->animals.soundOf(type, "placesound", file, atten))
           Sound::get().play(file, atten);
       } else {
-        r.messageId = 10108;
+        r.messageId = this->refusedMessage(fit);
         Sound::get().play("sounds/noplace");
       }
     } else {
@@ -5637,10 +5891,8 @@ World::ToolResult World::mouseDown(int x, int y) {
       this->animals.react(ex, Animals::Change::Animal, "", this->animalTool, false, this->worldMap, this->fences);
     } else {
       Sound::get().play("sounds/noplace");
-      if (this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing, egg) ==
-          Fences::Fit::Outside)
-        // ("Animals can only be placed in exhibits, ..."; a tank's reasons its own)
-        r.messageId = this->animals.placeMessage ? this->animals.placeMessage : 10108;
+      r.messageId = this->refusedMessage(
+          this->animals.canPlace(this->animalTool, wx, wy, this->worldMap, this->fences, facing, egg));
     }
     this->mouseMove(x, y);
     return r;
@@ -5738,6 +5990,9 @@ World::ToolResult World::mouseDown(int x, int y) {
       c.zoom = saved;
       ZT_STEP("", "No tool: what's under the cursor", {"staff", r.staff}, {"animal", r.animal}, {"guest", r.guest},
               {"building", r.building});
+      // (the one selected clicked again: zoo.exe 0x4d8926 -> 0x4edbb3)
+      r.again = (r.staff >= 0 && r.staff == this->staff.selected) || (r.animal >= 0 && r.animal == this->animals.selected) ||
+                (r.guest >= 0 && r.guest == this->guests.selected);
       // (a tank filter opens its panel)
       if (r.staff >= 0 || r.animal >= 0 || r.guest >= 0 || r.building >= 0 || r.zooEntrance || r.filter >= 0)
         return r;
@@ -5770,6 +6025,10 @@ World::ToolResult World::mouseDown(int x, int y) {
           this->beginWallDrag(p->tank, y);
         }
       }
+    // (zoo.exe 0x4d8934: nothing under the pointer, or a thing that can't be
+    // selected - class slot 0xa4: grass, a path, a tree, a fence that's no
+    // gate - and what was selected is let go, 0x5ce37c)
+    r.nothing = r.exhibit < 0 && this->wallDrag.tank < 0;
     return r;
   }
   if (!onMap)
