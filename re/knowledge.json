@@ -5285,6 +5285,13 @@
    "provisional": true,
    "summary": "Named by its own debug text (\"GXCanvas::unlockSurface - ...\") - one of 4 functions with this text (overloads, or copies built in)"
   },
+  "0x41994f": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "uiRoundWindowDraw",
+   "provisional": false,
+   "summary": "Draws a round window (a panel's Track button: animal, guest, staff, DRT): its picture's clock run on unless the game is paused and the button has updateWhilePaused=0 (+0x351); the unit's palette (slot 0xd4) and icon zoom (slot 0xc4) asked each time; under -1 the rise (+0x2b4) is divided by it too; drawn by 0x4325a9. Ported: UiGameScreen::drawRoundPicture"
+  },
   "0x419eb2": {
    "by": "batty251",
    "confidence": "likely",
@@ -9264,6 +9271,13 @@
    "provisional": false,
    "summary": "Hides UI element N if it's showing (flag 2 in +0x7c): its slot 0x68"
   },
+  "0x4440cc": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "unitIconZoom",
+   "provisional": false,
+   "summary": "A unit's slot 0xc4 (guests, staff): its type's cIconZoom +0x50; of those only helicopt.ai gives one, -2"
+  },
   "0x4440d6": {
    "by": "batty251 (the UI element numbers it asks uiFind for, from the game's layout files)",
    "confidence": "guess",
@@ -11347,12 +11361,12 @@
    "summary": "An object turned to rubble: taken away; cUsesTreeRubble (type+0x139) -> bstump1, a footprint more than 1 both ways -> brubble1-4, else brubls1 (rubble01.cfg); a piece per footprint cell, 99 in 100; the first plays its cExplosionSound"
   },
   "0x47c948": {
-   "by": "Lab (the game's text)",
-   "confidence": "guess",
-   "name": "gxlle_47c948",
-   "provisional": true,
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "spriteDrawZoomed",
+   "provisional": false,
    "source": "gx/gxlle.cpp",
-   "summary": "In the original's gx/gxlle.cpp (its own text gives the path); not named yet"
+   "summary": "A frame drawn at any zoom outside -2..2 (from 0x432710, 0x5ef535): below, every n-th pixel of every n-th row; above, each repeated"
   },
   "0x47ccc0": {
    "by": "Lab (the game's text)",
@@ -12079,6 +12093,13 @@
    "name": "atTarget",
    "provisional": false,
    "summary": "Task 0x69 (Task69_HeliTakeoff: the helicopter taking off (bAscend, bSpinup)): what the unit does once there - class slot 10"
+  },
+  "0x48c5e9": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "viewFollowSelected",
+   "provisional": false,
+   "summary": "The view centred on the selected thing's own place, height included (+0x114); a DRT base (type 8031) on its helicopter (+0x158's first). Each frame from the view's tick (0x444046) while +0x43c is on, paused too; the small map told. No edge clamp. Ported: World::followTracked"
   },
   "0x48c7ef": {
    "by": "batty251 (read every uiRegisterHandler call; element names from the game's layout files)",
@@ -16378,6 +16399,13 @@
    "provisional": false,
    "summary": "The selection arrow over a thing (class slot 0x5c of every kind): by its footprint (slot 0x94) selsmall 0x643490 up to 1 each way, sellarge 0x6431c0 over 4 either way, else selmed 0x6430e8; drawn a quarter of its picture's x offset left, and y offset + half the arrow + 5 over it (0x4329f0's frame; the background frame where it has one, 0x488081). Engine: SelectArrow::over"
   },
+  "0x4edb32": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "animalIconZoom",
+   "provisional": false,
+   "summary": "ZTAnimal slot 0xc4, its size in the round window: the type's cBoxedIconZoom +0x3f0 in its crate (+0x394), cEggIconZoom +0x40c as an egg (+0x395), else cIconZoom +0x50; -2 a half, -3 a third, -4 a quarter. Ported: Animals::pictureZoom"
+  },
   "0x4edbfc": {
    "by": "batty251 (read its code, from the recordings it alone ran in: Zoo Status, its graphs, selecting a guest, funding research)",
    "confidence": "likely",
@@ -16434,6 +16462,13 @@
    "name": "ui_infoanm_4ee820",
    "provisional": true,
    "summary": "Works on Animal Information (ui/infoanm.lyt): LayoutInfo"
+  },
+  "0x4ee8a7": {
+   "by": "Claude",
+   "confidence": "sure",
+   "name": "spriteDrawHalf",
+   "provisional": false,
+   "summary": "A frame drawn at half size (zoom -2, 32-bit): every second pixel of every second row, those in step with its anchor, no blending. Ported: Animation::drawAnchored's shrink"
   },
   "0x4eee04": {
    "by": "Lab (the game's text)",
@@ -50954,6 +50989,161 @@
    "by": "Claude",
    "on": "2026-12-27",
    "what": "Note at 0x44e4eb: Called as fences change only (a new, split or joined exhibit: 0x58a209, 0x5c2da9, 0x5c2fe1, 0x4879a1, 0x6045d0, 0x604728) and from the queue 0x435a0d, filled when the gate's own fence piece is taken away (0x50b351 -> 0x5c35c1). A building put in front of a gate doesn't move it: measured 12-27, Play original, two tanks"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x41994f uiRoundWindowDraw"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x4edb32 animalIconZoom"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x4440cc unitIconZoom"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x4ee8a7 spriteDrawHalf"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x47c948 spriteDrawZoomed"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4673b5: Its picture is set again only while the refresh flag 0x639531 is up (0x427996 raises it: picked up, put in or let out of its crate 0x505941, an egg hatched 0x613d24, a load); guests have 0x6390df (0x431712), so growing up with the window open leaves the picture as it was"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Named 0x48c5e9 viewFollowSelected"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x48c7ef: View +0x43c = 1 (off: 0x616231); 0x48c5e9 then follows each frame. Meanwhile zooViewScroll 0x418dec and the edge scroll 0x419f4f do nothing. Ends when another or nothing is selected (0x4ede7a) or a list's pick centres the view (0x59b90c -> 0x5cd6f5: Track's button let go). Ours: UiGameScreen::setTrack / trackOff"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4fab40: measured 12-31 (Lab, both games): the round picture's middle is the button's own size (+0x4c, +0x50) halved from its layout place, then half the first frame's rise over the zoom"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x417e94: A list's row picture (Animal, Guest, Staff, Exhibit lists): drawn full size, the row as tall as it needs; a type's cListImageName given twice (orngutan.ai's female): the first; a guest's in its kind's own colours, not its clothes' (measured 12-31)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4b2322: Read and measured 2026-12-31 (Lab Play original): a left click let go on the map with no tool (0x4d8888): the zoo entrance's kinds 0x1772/0x191e/0x1953 -> its Zoo Status tab (0x599822); the DRT helicopter -> its base; the hovered thing (+0x434) selected already and its type's +0x55 set -> infoPickUp (0x4edbb3); none hovered, or its class slot 0xa4 says it can't be selected, and it isn't the selected one -> deselect, ui_main_4b2322(0, 1) (0x5ce37c); else select it. Deselecting an animal shuts its window and the Recommendations (0x4440f1); another animal picked keeps the Recommendations, turned to it (0x4ec0fa); +0x43c (tracking) off either way (0x4ede7a); the lists stay, their row let go. Engine: World::mouseDown's nothing, UiGameScreen::pickNothing"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4673b5: Read and measured 2026-12-31 (Lab Play original): its buttons. Sell Animal 0xc27: greyed when +0x3a3 (loose), +0x143 (held) or +0x142 (going), else let on if the byte 0x638856 (goalFire 9) is set; Move Animal 0xc2b on only while +0x13f (drawn) and neither held nor going; Track 0xc2a and Exhibit Information 0xc7d greyed when held or going. Engine: UiGameScreen::refreshAnimal"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4409f8: +0x3a3 is an animal loose (out of any exhibit): 5 of 380 had it set in a zoo with 5 in the Animal List's loose filter, 2026-12-31; its panel's Sell button is greyed at once (0x440a27)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4edbb3: The thing selected (view +0x438) clicked again: the pointed one (+0x434) is the same and its type's +0x55 is set -> infoPickUp 0x46ab75, nothing else. Measured 2026-12-31 (Play original, marine.zoo): a dolphin and a guest clicked twice are held, their window shut and the list's row let go; put down, selected again with the window open. Engine: UiGameScreen::clickedAgain"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4ee7fe: Measured 2026-12-31 (Play original): the Animal Information's Exhibit Information button (0x618c02) opens the Exhibit List with the exhibit's row picked and leaves the animal selected, its window moved above the list"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x599ae7: Runs on the lit row too (list mouse-up 0x4ed344 always dispatches): measured 2026-12-31 (Play original) - the grass clicked lets the platform go (its arrow gone, the row and the Show Script stay), the same row clicked again selects it again. Any exhibit picked, a tank too, shuts the window of what was selected"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x427360: An animal being placed (zooViewMouse at 0x4e126c) is refused when anything on its own tile has a box (slot 0x24) crossing its own, whatever the heights. measured 2026-12-31, Lab: a hammerhead over a dolphin, red. Engine: Animals::acrossAnother"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x42721a: ZTAnimal slot 0x24, the unit's box: footprint (slot 0x94) x 32 round +0x114/+0x118, x and y the longer one both ways when the facing is odd. Engine: Animals::halfBox"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4dfc95: Only run once a place is already refused (0x4e135b): every unit (0x6386b0) on a tile under slot 0x98's footprint, and things whose slot 0xb8 refuses the held one, gathered at zooView +0x440 and drawn red (slot 0xd0). measured 2026-12-31: a dolphin and a guest under a held hammerhead. Engine: World::lightInTheWay"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4ded90: measured 2026-12-31, Lab: a sea animal held over a tank has z = the water level x 16 (64 at level 4) and water state 0 (drawn dry, over the water); over the ground z 0; put down it stays at that z until its next move. Engine: Animals::placementDepth"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4ee7fe: Only shows the picked animal's exhibit in a list already open: the Exhibit Information button (0x618c02) first opens or shuts the list through 0x6108f0"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x443df7: The right button with an animal or staff member held: 0x46b386 puts it back at +0x410 and 0x46b472 opens its window. Engine: World::cancelTool, main.cpp rightClickOnMap"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x433f0f: A building's paint: each part's picked palette entries (from entry 1, count - 1) are laid over the palette the ART names, at ncolors (232), +16, ...; fullpal isn't the base (0x433fbd: the unit's own list +0xfc; empty changes nothing, so it's drawn in what its type was last drawn in). Types whose .ai names another building's fullpal: aqgcart chroom cinema dinogift froghous gstand2 hdogcart icecart icecream photobth popcart pterhous shrkhous"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x61a0af: ZTHelicopter::save: +0x294 its base building's id, +0x298 flying (1), +0x29c. Its base is a building/building/helibase record: +0x19c its recoveries, its last list (v75 on) the helicopter's id. A helibase with no helicopter crashes the game when clicked (0x48cd15)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4e12ca: Placing an animal: in its crate (+0x394) no exhibit needed (also 0x4e1f77, 0x4e1f21); no exhibit: 10108, a cOnlyUnderwater kind 10554 (0x4e12e3); outside the zoo 10311 first (0x4f876d); egg on water 10570; ladder tile 10562 (0x4e16f1); with no message and something gathered by 0x4dfc95, 10555 (0x4e1542)"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4df89c: Which held things go over everything (read 2026-12-31, checked live with a dolphin held over a tank): the held node's +8 (it fits; too little cash alone leaves it set) and the footprint (slot 0x94) up to 2 each way -> the list handed to 0x432dcd, sorted into the world; else the list 0x4dfb18 draws after the world. Fences, tank walls and filters go through it too. Engine: Fences::heldOver"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x4149e6: cAvoidEdges' wall test: a sea animal isn't put down within cAvoidEdges tiles of its tank's wall (from 0x4e167d, no message). Measured 2026-12-31: a dolphin held over a tank walls 34..40 was refused on the tiles by the walls, let on the next ones in. Engine: Animals::canPlace, Fences::byTankWall"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x48cf75: The only place a helicopter's slot at its base (+0x24d) is set to 0 - as the base is placed; take-off, flight and landing never write it, so it's 0 in the air too (the original's own save of one chasing, 2026-12-31). A save with 255 lands it at the base's middle (0x5066ff). Engine: zooUnitOut"
+  },
+  {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "what": "Note at 0x456f0a: Movement mode in a save: 2 a walker's, 1 the helicopter's, 3 a swimmer's. Measured 2026-12-31: a helicopter saved with mode 2 took off and hung beside its pad for good; with 1 it chases. Engine: encodeOriginal"
+  },
+  {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "what": "Note at 0x4c864e: The side codes come from the save and are not worked out again on loading: a zoo whose tank edges hold 0 (ours of 1-15 Nov 2026) shows no pit walls, plain dark water. Measured 2027-01-01, the Lab's Play original: heli1.zoo (codes 0) against the same zoo saved again (codes 2 and 3)."
+  },
+  {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "what": "Note at 0x4ed344: Clicked where no row is: +0x37c is -1 (0x5ac34a) and the handler gets -1; the Staff, Guest, Animal and an exhibit's animal lists then select nothing (0x5e1f42, 0x5e20df, 0x5e222b, 0x610771: ui_main_4b2322(0, 1)), the Exhibit List picks no exhibit (0x5d5c89). Measured 2027-01-01 in the Staff List, Play original: the window shuts, the list stays."
   }
  ],
  "notes": {
@@ -52387,6 +52577,11 @@
    "on": "2026-11-19",
    "text": "plumbing: container, allocator or string template code - it calls only the allocator, the C runtime and other such code (found by call pattern, not read one by one)"
   },
+  "0x4149e6": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "cAvoidEdges' wall test: a sea animal isn't put down within cAvoidEdges tiles of its tank's wall (from 0x4e167d, no message). Measured 2026-12-31: a dolphin held over a tank walls 34..40 was refused on the tiles by the walls, let on the next ones in. Engine: Animals::canPlace, Fences::byTankWall"
+  },
   "0x414a73": {
    "by": "Claude",
    "on": "2026-11-14",
@@ -52486,6 +52681,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: container, allocator or string template code - it calls only the allocator, the C runtime and other such code (found by call pattern, not read one by one)"
+  },
+  "0x417e94": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "A list's row picture (Animal, Guest, Staff, Exhibit lists): drawn full size, the row as tall as it needs; a type's cListImageName given twice (orngutan.ai's female): the first; a guest's in its kind's own colours, not its clothes' (measured 12-31)"
   },
   "0x417f79": {
    "by": "Claude",
@@ -52969,13 +53169,18 @@
   },
   "0x42721a": {
    "by": "Claude",
-   "on": "2026-11-21",
-   "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
+   "on": "2026-12-31",
+   "text": "ZTAnimal slot 0x24, the unit's box: footprint (slot 0x94) x 32 round +0x114/+0x118, x and y the longer one both ways when the facing is odd. Engine: Animals::halfBox"
   },
   "0x4272d4": {
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x427360": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "An animal being placed (zooViewMouse at 0x4e126c) is refused when anything on its own tile has a box (slot 0x24) crossing its own, whatever the heights. measured 2026-12-31, Lab: a hammerhead over a dolphin, red. Engine: Animals::acrossAnother"
   },
   "0x4274de": {
    "by": "Claude",
@@ -53376,6 +53581,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: drawing - object-class draw slot code (ambient animal / building / fence / tank wall): sprite blits and their dispatchers 0x432710 / 0x496b99 (which call the 16 blit variants), screen anchors, animation-frame copies; reached only from those tables with no class-table calls; read in full: 0x433cad, 0x432fc7, 0x432710 (call list), 0x480c88, 0x4d7468, the rest by this structure (read 2026-11-21)"
+  },
+  "0x433f0f": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "A building's paint: each part's picked palette entries (from entry 1, count - 1) are laid over the palette the ART names, at ncolors (232), +16, ...; fullpal isn't the base (0x433fbd: the unit's own list +0xfc; empty changes nothing, so it's drawn in what its type was last drawn in). Types whose .ai names another building's fullpal: aqgcart chroom cinema dinogift froghous gstand2 hdogcart icecart icecream photobth popcart pterhous shrkhous"
   },
   "0x433fbd": {
    "by": "Claude",
@@ -53842,6 +54052,11 @@
    "on": "2026-11-21",
    "text": "plumbing: a thunk to 0x436840"
   },
+  "0x4409f8": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "+0x3a3 is an animal loose (out of any exhibit): 5 of 380 had it set in a zoo with 5 in the Animal List's loose filter, 2026-12-31; its panel's Sell button is greyed at once (0x440a27)"
+  },
   "0x440a27": {
    "by": "Claude",
    "on": "2026-11-21",
@@ -53899,8 +54114,8 @@
   },
   "0x443df7": {
    "by": "Claude",
-   "on": "2026-11-17",
-   "text": "Picked-up thing given up: back at +0x410.., +0x143 = 0, slot 0xc8 (a guest: guestEnterWater there) - Guests::putBack"
+   "on": "2026-12-31",
+   "text": "The right button with an animal or staff member held: 0x46b386 puts it back at +0x410 and 0x46b472 opens its window. Engine: World::cancelTool, main.cpp rightClickOnMap"
   },
   "0x443f57": {
    "by": "Claude",
@@ -54312,6 +54527,11 @@
    "on": "2026-12-23",
    "text": "Read 2026-12-23 (#401): every task and job class's load (their slot 0xc; save 0x410cb0, slot 8) - all 29 jobs and 41 tasks unitMakeJob 0x413a23 / unitMakeTask 0x413acd make share this pair, so a saved unit's work is only its task state (0x454aaf: task, job, target id, two places) and this."
   },
+  "0x456f0a": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Movement mode in a save: 2 a walker's, 1 the helicopter's, 3 a swimmer's. Measured 2026-12-31: a helicopter saved with mode 2 took off and hung beside its pad for good; with 1 it chases. Engine: encodeOriginal"
+  },
   "0x457a0c": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -54436,6 +54656,11 @@
    "by": "Claude",
    "on": "2026-11-18",
    "text": "#277 ported: the piece the access walk settles on made the gate (Fences::finishExhibit after Fences::accessWalk)"
+  },
+  "0x4673b5": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Read and measured 2026-12-31 (Lab Play original): its buttons. Sell Animal 0xc27: greyed when +0x3a3 (loose), +0x143 (held) or +0x142 (going), else let on if the byte 0x638856 (goalFire 9) is set; Move Animal 0xc2b on only while +0x13f (drawn) and neither held nor going; Track 0xc2a and Exhibit Information 0xc7d greyed when held or going. Engine: UiGameScreen::refreshAnimal"
   },
   "0x4682f1": {
    "by": "Claude",
@@ -54932,6 +55157,11 @@
    "on": "2026-11-16",
    "text": "Read 2026-11-16 (r7): the base lets it go (0x42d858(unit, 0)), then setNextTask(0x6f, its animal +0x290)"
   },
+  "0x48c7ef": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "View +0x43c = 1 (off: 0x616231); 0x48c5e9 then follows each frame. Meanwhile zooViewScroll 0x418dec and the edge scroll 0x419f4f do nothing. Ends when another or nothing is selected (0x4ede7a) or a list's pick centres the view (0x59b90c -> 0x5cd6f5: Track's button let go). Ours: UiGameScreen::setTrack / trackOff"
+  },
   "0x48ccc1": {
    "by": "Claude",
    "on": "2026-11-17",
@@ -54941,6 +55171,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: list node moves (allocator, no game rule)"
+  },
+  "0x48cf75": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "The only place a helicopter's slot at its base (+0x24d) is set to 0 - as the base is placed; take-off, flight and landing never write it, so it's 0 in the air too (the original's own save of one chasing, 2026-12-31). A save with 255 lands it at the base's middle (0x5066ff). Engine: zooUnitOut"
   },
   "0x48d21d": {
    "by": "batty251 (compared while naming)",
@@ -55604,8 +55839,8 @@
   },
   "0x4b2322": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "#286 measured 2026-11-18 (Lab Play original, paused, a DRT base hired with a Spinosaurus loose): clicking the flying helicopter opens the DRT panel (Recovery Building, the base's name), not Staff Information. Ours: UiGameScreen::showDrt for the aircraft's pick (walk-through check)."
+   "on": "2026-12-31",
+   "text": "Read and measured 2026-12-31 (Lab Play original): a left click let go on the map with no tool (0x4d8888): the zoo entrance's kinds 0x1772/0x191e/0x1953 -> its Zoo Status tab (0x599822); the DRT helicopter -> its base; the hovered thing (+0x434) selected already and its type's +0x55 set -> infoPickUp (0x4edbb3); none hovered, or its class slot 0xa4 says it can't be selected, and it isn't the selected one -> deselect, ui_main_4b2322(0, 1) (0x5ce37c); else select it. Deselecting an animal shuts its window and the Recommendations (0x4440f1); another animal picked keeps the Recommendations, turned to it (0x4ec0fa); +0x43c (tracking) off either way (0x4ede7a); the lists stay, their row let go. Engine: World::mouseDown's nothing, UiGameScreen::pickNothing"
   },
   "0x4b3805": {
    "by": "Claude",
@@ -55994,8 +56229,8 @@
   },
   "0x4c864e": {
    "by": "Claude",
-   "on": "2026-11-18",
-   "text": "A map tile read from a save: +0x3c height (4 bytes), +0x81 slope code, +0x80 terrain (0x4f17e0), then a dword whose low byte holds the four sides' 2-bit codes - side 0 bits 6-7, 2 bits 4-5, 4 bits 2-3, 6 bits 0-1 - into +0x82 >> side & 3 (0x4f16a3). A code over 1 is a cliff to 0x4f7fbd and 0x414728 (the walkers' edge test)"
+   "on": "2027-01-01",
+   "text": "The side codes come from the save and are not worked out again on loading: a zoo whose tank edges hold 0 (ours of 1-15 Nov 2026) shows no pit walls, plain dark water. Measured 2027-01-01, the Lab's Play original: heli1.zoo (codes 0) against the same zoo saved again (codes 2 and 3)."
   },
   "0x4c88ea": {
    "by": "Claude",
@@ -56249,8 +56484,8 @@
   },
   "0x4ded90": {
    "by": "Claude",
-   "on": "2026-12-27",
-   "text": "Held things' animation: the placing node's +8 is 'fits here' (set at 0x4df030, cleared by each refusal); while set, 0x4df3b9 gives the held thing's slot 0x40 (unitAnimAdvance) the real ms since the last frame (0x6394cc), paused or not. Not affording it leaves +8 set. Measured 2026-12-27 paused: a zookeeper on open ground and a camel in its pen moved, a zookeeper outside the wall and the camel on open ground stood on one frame"
+   "on": "2026-12-31",
+   "text": "measured 2026-12-31, Lab: a sea animal held over a tank has z = the water level x 16 (64 at level 4) and water state 0 (drawn dry, over the water); over the ground z 0; put down it stays at that z until its next move. Engine: Animals::placementDepth"
   },
   "0x4df3e8": {
    "by": "Claude",
@@ -56267,6 +56502,16 @@
    "on": "2026-12-20",
    "text": "Held things drawn after the world (0x432bd7): for each in the zoo view's held list (+0x36c) whose type is cUsesPlacementCube (+0x6e): the cube's back (0x609ae0, 0x60a2e2), the thing (slot 0x58, tinted +0x500 fits / +0x504 not / +0x50c), the cube's front (0x609ee1, 0x60a5da). Art objects/3dgrid bottom (+0x51c) and mid (+0x584), 2 px lines. Box: slot 0x98 placement footprint, top at +cHeight (slot 0xe4), down by cHeight+cDepth (type +0x68), 16 px a unit. Measured 2026-12-20 (orca ball): 1x4 tiles, 128 px deep, lines (127,239,127) / (239,127,127). Ported: World::draw"
   },
+  "0x4df89c": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Which held things go over everything (read 2026-12-31, checked live with a dolphin held over a tank): the held node's +8 (it fits; too little cash alone leaves it set) and the footprint (slot 0x94) up to 2 each way -> the list handed to 0x432dcd, sorted into the world; else the list 0x4dfb18 draws after the world. Fences, tank walls and filters go through it too. Engine: Fences::heldOver"
+  },
+  "0x4dfc95": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Only run once a place is already refused (0x4e135b): every unit (0x6386b0) on a tile under slot 0x98's footprint, and things whose slot 0xb8 refuses the held one, gathered at zooView +0x440 and drawn red (slot 0xd0). measured 2026-12-31: a dolphin and a guest under a held hammerhead. Engine: World::lightInTheWay"
+  },
   "0x4e00d3": {
    "by": "Claude",
    "on": "2026-11-18",
@@ -56276,6 +56521,11 @@
    "by": "Claude",
    "on": "2026-11-18",
    "text": "Measured 2026-11-18 (Play original, everything-ff02-units.zoo): an exhibit tank's inner edges show the fence tool green for Concrete Edge and Glass and the Atlantean wall, red for Striped Scooped Edges (show) and Iron Bar Fence; zooView +0x3ac was 1 (the radius test on) with no change. A drag there laid short tank-wall pieces on the tank floor (25 each). The original keeps a piece per tile side, so the inner tile's slot of a tank's boundary edge (wall in the outer tile's slot) takes a second piece. Engine: Fences::fit (#289)"
+  },
+  "0x4e12ca": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Placing an animal: in its crate (+0x394) no exhibit needed (also 0x4e1f77, 0x4e1f21); no exhibit: 10108, a cOnlyUnderwater kind 10554 (0x4e12e3); outside the zoo 10311 first (0x4f876d); egg on water 10570; ladder tile 10562 (0x4e16f1); with no message and something gathered by 0x4dfc95, 10555 (0x4e1542)"
   },
   "0x4e1564": {
    "by": "Claude",
@@ -56432,6 +56682,11 @@
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
   },
+  "0x4ed344": {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "text": "Clicked where no row is: +0x37c is -1 (0x5ac34a) and the handler gets -1; the Staff, Guest, Animal and an exhibit's animal lists then select nothing (0x5e1f42, 0x5e20df, 0x5e222b, 0x610771: ui_main_4b2322(0, 1)), the Exhibit List picks no exhibit (0x5d5c89). Measured 2027-01-01 in the Staff List, Play original: the window shuts, the list stays."
+  },
   "0x4ed85d": {
    "by": "Claude",
    "on": "2026-12-27",
@@ -56452,6 +56707,11 @@
    "on": "2026-11-21",
    "text": "plumbing: drawing - ZTAnimal slot 0xc4, the icon zoom: the type's cIconZoom +0x50, cBoxedIconZoom +0x3f0 when crated, cEggIconZoom +0x40c when an egg (read)"
   },
+  "0x4edbb3": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "The thing selected (view +0x438) clicked again: the pointed one (+0x434) is the same and its type's +0x55 is set -> infoPickUp 0x46ab75, nothing else. Measured 2026-12-31 (Play original, marine.zoo): a dolphin and a guest clicked twice are held, their window shut and the list's row let go; put down, selected again with the window open. Engine: UiGameScreen::clickedAgain"
+  },
   "0x4ee499": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -56466,6 +56726,11 @@
    "by": "Claude",
    "on": "2026-11-21",
    "text": "plumbing: drawing - ZTAnimal slot 0x90: a type zoom value, +0x484 / +0x488 by crated or egg (read in outline)"
+  },
+  "0x4ee7fe": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Only shows the picked animal's exhibit in a list already open: the Exhibit Information button (0x618c02) first opens or shuts the list through 0x6108f0"
   },
   "0x4ee8a7": {
    "by": "Claude",
@@ -56726,6 +56991,11 @@
    "by": "Claude",
    "on": "2026-11-15",
    "text": "Membership join (verified against Guests.cpp 2026-11-15): guest happiness +0x2a8 > cMembershipJoinHappiness (ZTGameMgr+0x148) and rand%100 < cMembershipJoinChance (+0x158) -> bookCount(1), a member"
+  },
+  "0x4fab40": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "measured 12-31 (Lab, both games): the round picture's middle is the button's own size (+0x4c, +0x50) halved from its layout place, then half the first frame's rise over the zoom"
   },
   "0x4fb175": {
    "by": "Claude",
@@ -57881,6 +58151,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: vector<int> map copy through 0x59779f (read 2026-11-19)"
+  },
+  "0x599ae7": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "Runs on the lit row too (list mouse-up 0x4ed344 always dispatches): measured 2026-12-31 (Play original) - the grass clicked lets the platform go (its arrow gone, the row and the Show Script stay), the same row clicked again selects it again. Any exhibit picked, a tank too, shuts the window of what was selected"
   },
   "0x59a44a": {
    "by": "Claude",
@@ -59191,6 +59466,11 @@
    "by": "Claude",
    "on": "2026-11-19",
    "text": "plumbing: a small thunk, constructor, destructor, copy or container accessor - it calls only the allocator, the C runtime or other such code, has no float, division or virtual call (found by pattern, not read one by one)"
+  },
+  "0x61a0af": {
+   "by": "Claude",
+   "on": "2026-12-31",
+   "text": "ZTHelicopter::save: +0x294 its base building's id, +0x298 flying (1), +0x29c. Its base is a building/building/helibase record: +0x19c its recoveries, its last list (v75 on) the helicopter's id. A helibase with no helicopter crashes the game when clicked (0x48cd15)"
   },
   "0x61a192": {
    "by": "Claude",
