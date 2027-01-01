@@ -5022,6 +5022,229 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
               "(0x487f34, measured)",rocks.size()==6&&at(rock,false,tx+3,ty));
       }
     }
+    // #320: fences between exhibits - whose gate and name stay (zoo.exe
+    // exhibitsReshape 0x50c3d8, habitatLeadsThrough 0x50adf9), which pieces
+    // wear (0x434b1d) and which stop an animal (0x414a73)
+    {
+      int tx=-1,ty=-1;
+      for(int y=4;y<map.getHeight()-14&&tx<0;++y)for(int x=4;x<map.getWidth()-14&&tx<0;++x){
+        bool ok=true;
+        for(int yy=y-2;yy<=y+10&&ok;++yy)for(int xx=x-2;xx<=x+10&&ok;++xx)
+          ok=f.exhibitAt(xx,yy)<0&&f.insideZoo(xx,yy)&&!map.isPath(xx,yy)&&!world.getIndex().blocked(xx,yy);
+        for(const auto &o:objects.objects())ok=ok&&!(o.x>x-3&&o.x<x+11&&o.y>y-3&&o.y<y+11);
+        if(ok){tx=x;ty=y;}
+      }
+      check("#320: room for the exhibits",tx>=0);
+      if(tx>=0) {
+        const int chain=f.typeIndex("chainlnk");
+        int rail=-1;
+        for(size_t k=0;k<f.types().size()&&rail<0;++k){const FenceType &t=f.types()[k];if(!t.habitatFence&&!t.tank&&!t.zooWall)rail=static_cast<int>(k);}
+        std::vector<Fences::Edge> laid;
+        auto box=[&](int x0,int y0,int w,int h,const char *name){
+          for(int k=0;k<w;++k)for(int y:{y0,y0+h}){const Fences::Edge e{true,x0+k,y};if(!f.at(e)){f.place(e,chain,drag,map);laid.push_back(e);}}
+          for(int k=0;k<h;++k)for(int x:{x0,x0+w}){const Fences::Edge e{false,x,y0+k};if(!f.at(e)){f.place(e,chain,drag,map);laid.push_back(e);}}
+          ++drag;
+          int id=-1;
+          for(int made:f.updateExhibits(map,1,0,1)){f.finishExhibit(made,name,map);id=made;}
+          return id;
+        };
+        auto gates=[&](int id){int n=0;for(const auto &kv:f.pieces())if(kv.second.gate){const Fences::Edge &e=kv.first;
+          if(f.exhibitAt(e.alongX?e.x:e.x-1,e.alongX?e.y-1:e.y)==id||f.exhibitAt(e.x,e.y)==id)++n;}return n;};
+        auto away=[&]{for(const Fences::Edge &e:laid)f.remove(e,map);laid.clear();f.updateExhibits(map,1,0,1);f.dropOrphanGates();};
+        // Side by side, the first one's gate in the wall between: the second
+        // still gets its own, and the first, reached only through it, goes
+        {
+          const int first=box(tx,ty,3,3,"First"),second=box(tx+3,ty,3,3,"Second");
+          const bool through=f.leadsThrough(first,second),back=f.leadsThrough(second,first);
+          int x=-1,y=-1;
+          const bool own=f.pastGateTile(second,x,y)&&f.exhibitAt(x,y)<0;
+          // A keeper of the first: through the second, in, its dung raked, and
+          // out on the zoo's ground again (0x4238ec, 0x423b28)
+          {
+            const int keeperType=st.typeOfFile("staff/keeper.ai");
+            const int k=keeperType>=0?st.hire(keeperType,tx+1.5f,ty-1.5f,map,f):-1;
+            world.getItems().addDung(first,tx+1.5f,ty+1.5f,false,0);
+            // (given it by hand: assign turns an exhibit with no animals down)
+            if(Staff::Member *km=st.member(k))km->exhibits={first};
+            world.reindex();
+            bool crossed=false,inside=false,raked=false,out2=false;float t=0;
+            for(;k>=0&&t<240&&!out2;t+=0.05f) {
+              st.update(0.05f,map,f);
+              const Staff::Member *km=st.member(k);if(!km)break;
+              const int at=f.exhibitAt(static_cast<int>(std::floor(km->x)),static_cast<int>(std::floor(km->y)));
+              crossed|=at==second;inside|=at==first&&crossed;
+              raked=true;for(const auto &item:world.getItems().items())raked&=!(item.kind==ZooItems::Kind::Dung&&item.exhibit==first);
+              out2=inside&&raked&&at<0;
+            }
+            const Staff::Member *km=st.member(k);
+            out<<"KEEP320 keeper "<<k<<" crossed "<<crossed<<" inside "<<inside<<" raked "<<raked<<" out "<<out2<<" after "<<t<<" s at "
+               <<(km?km->x:-1)<<","<<(km?km->y:-1)<<" duty "<<(km?km->dutyId:-1)<<"\n";
+            check("#320: a keeper reaches an exhibit whose gate opens into another, and comes out again (0x4238ec, 0x423b28)",crossed&&inside&&raked&&out2);
+            if(k>=0)st.fire(k);
+            st.takeNotices();
+          }
+          Fences::Edge wall{false,-1,-1};
+          for(int k=0;k<3;++k){const Fences::Edge e{false,tx+3,ty+k};if(f.at(e)&&!f.at(e)->gate)wall=e;}
+          f.remove(wall,map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+          const int kept=f.exhibitAt(tx,ty),n=gates(kept);
+          out<<"FACE320 first "<<first<<" second "<<second<<" leads "<<through<<back<<" own "<<own<<" stays "<<kept<<" gates "<<n<<"\n";
+          check("#320: an exhibit built against another's gate has one of its own (0x46616c)",first>=0&&second>=0&&through&&!back&&own);
+          check("#320: joined, the one whose gate led into the other goes (0x50adf9)",kept==second&&n==1);
+          away();
+        }
+        // Two of one size, each with its gate to the zoo: the wall's own side goes
+        const int right=box(tx+3,ty,3,3,"Right"),left=box(tx,ty,3,3,"Left");
+        Fences::Edge shared{false,-1,-1};
+        for(int k=0;k<3;++k){const Fences::Edge e{false,tx+3,ty+k};if(f.at(e)&&!f.at(e)->gate)shared=e;}
+        const int owner=shared.x>=0?f.exhibitAt(f.at(shared)->ownerX,f.at(shared)->ownerY):-1;
+        f.remove(shared,map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+        const int stays=f.exhibitAt(tx,ty),gatesLeft=gates(stays);
+        out<<"JOIN320 left "<<left<<" right "<<right<<" wall's side "<<owner<<" stays "<<stays<<" gates "<<gatesLeft<<"\n";
+        check("#320: two exhibits of one size joined: the one on the wall's other side stays, with one gate (0x486e44)",
+              left>=0&&right>=0&&owner>=0&&stays==(owner==left?right:left)&&f.exhibitAt(tx+5,ty)==stays&&gatesLeft==1);
+        away();
+        // The inner one's gate on its west side: still its own when the outer
+        // one's is moved, when that piece goes, and when a fence splits the outer
+        for(int way=0;way<2;++way) {
+          const int inner=box(tx+2,ty+2,3,3,"Inner");
+          f.moveGate({false,tx+2,ty+3});
+          const int outer=box(tx,ty,8,8,"Outer");
+          const Fences::Edge mine{false,tx+2,ty+3};
+          const bool whose=f.exhibitOf(mine)==inner;
+          f.moveGate({true,tx+6,ty});
+          const bool moved=f.at(mine)&&f.at(mine)->gate&&f.at({true,tx+6,ty})->gate&&gates(outer)==2;
+          int kept=-1;
+          if(way==0) {
+            f.remove(mine,map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+            kept=f.exhibitAt(tx+3,ty+3);
+          } else {
+            // (down from the top between the two gates, round nothing: west
+            // of the outer gate, east of the inner exhibit)
+            for(int k=0;k<8;++k){const Fences::Edge e{false,tx+5,ty+k};if(!f.at(e)){f.place(e,chain,drag,map);laid.push_back(e);}}
+            ++drag;
+            for(int made:f.updateExhibits(map,1,0,1))f.finishExhibit(made,"Split",map);
+            f.dropOrphanGates();
+            kept=f.exhibitAt(tx+6,ty+1);
+          }
+          out<<"OWN320 inner "<<inner<<" outer "<<outer<<" whose "<<whose<<" moved "<<moved<<(way?" split":" gate gone")<<" stays "<<kept<<"\n";
+          check(way?"#320: an exhibit split: the side with its own gate keeps it, not the one by the gate of an exhibit inside (0x50c3d8)"
+                   :"#320: the gate piece of an exhibit inside another gone: the inner one goes, and moving the outer's gate left it (0x486e00)",
+                inner>=0&&outer>=0&&whose&&moved&&kept==outer);
+          away();
+        }
+        // The outer one the older: its gate moved off a wall that comes before
+        // the inner one's, and two joined inside it
+        {
+          auto own=[&](int id){int n=0;for(const auto &kv:f.pieces())n+=kv.second.gate&&f.exhibitOf(kv.first)==id;return n;};
+          const int outer=box(tx,ty,8,8,"Outer");
+          f.moveGate({false,tx,ty+1});
+          const int inner=box(tx+1,ty+2,3,3,"Inner");
+          const int before=own(inner);
+          f.moveGate({true,tx+6,ty});
+          const int after=own(inner),outers=own(outer);
+          const int beside=box(tx+4,ty+2,3,3,"Beside");
+          const int besides=own(beside);
+          Fences::Edge wall{false,-1,-1};
+          for(int k=0;k<3;++k){const Fences::Edge e{false,tx+4,ty+2+k};if(f.at(e)&&!f.at(e)->gate)wall=e;}
+          f.remove(wall,map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+          const int joined=f.exhibitAt(tx+2,ty+3);
+          int x=-1,y=-1;
+          const bool out3=f.pastGateTile(joined,x,y)&&f.exhibitAt(x,y)==outer;
+          out<<"OLDER320 outer "<<outer<<" inner "<<inner<<" gates "<<before<<" then "<<after<<" outer's "<<outers<<"; beside "<<beside<<" gates "<<besides
+             <<" joined "<<joined<<" same "<<(joined==f.exhibitAt(tx+5,ty+3))<<" gates "<<own(joined)<<" opens into the outer "<<out3<<"\n";
+          check("#320: the outer exhibit's gate moved, the older of the two: the inner one's stays (0x46616c)",outer>=0&&inner>outer&&before==1&&after==1&&outers==1);
+          check("#320: two exhibits joined inside another keep one gate (0x50c3d8)",
+                beside>=0&&joined>=0&&joined!=outer&&joined==f.exhibitAt(tx+5,ty+3)&&own(joined)==1&&own(outer)==1&&out3);
+          away();
+        }
+        // Two joined through the fence of a third they stood either side of, all
+        // inside a fourth: each still has a way out
+        {
+          const auto sides=[&](const Fences::Edge &e){return std::pair<int,int>(f.exhibitAt(e.alongX?e.x:e.x-1,e.alongX?e.y-1:e.y),f.exhibitAt(e.x,e.y));};
+          const auto between=[&]{std::string s;for(const auto &kv:f.pieces())if(kv.second.gate){const auto [a,b]=sides(kv.first);
+            if(a>=0&&b>=0)s+=std::string(" ")+(kv.first.alongX?"h":"v")+std::to_string(kv.first.x-tx)+","+std::to_string(kv.first.y-ty)+":"+std::to_string(a)+"/"+std::to_string(b);}return s;};
+          // (the piece laid last has the gate: 'door')
+          const auto room=[&](int x0,int y0,int w,int h,const Fences::Edge &door,const char *name){
+            for(int k=0;k<w;++k)for(int y:{y0,y0+h}){const Fences::Edge e{true,x0+k,y};if(!f.at(e)&&!(e==door)){f.place(e,chain,drag,map);laid.push_back(e);}}
+            for(int k=0;k<h;++k)for(int x:{x0,x0+w}){const Fences::Edge e{false,x,y0+k};if(!f.at(e)&&!(e==door)){f.place(e,chain,drag,map);laid.push_back(e);}}
+            if(!f.at(door)){f.place(door,chain,drag,map);laid.push_back(door);}
+            ++drag;
+            int id=-1;
+            for(int made:f.updateExhibits(map,1,0,1)){f.finishExhibit(made,name,map);id=made;}
+            return id;
+          };
+          const int a=box(tx,ty,8,8,"A");
+          f.moveGate({true,tx+6,ty});
+          const int b=room(tx+1,ty+2,4,4,{true,tx+2,ty+6},"B");
+          const int c=room(tx+3,ty+3,2,2,{false,tx+3,ty+3},"C"),d=room(tx+5,ty+3,2,2,{false,tx+7,ty+4},"D");
+          const std::string was=between();
+          for(int k=0;k<2;++k)f.remove({false,tx+5,ty+3+k},map);
+          f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+          const int joined=f.exhibitAt(tx+4,ty+4),outer=f.exhibitAt(tx,ty),middle=f.exhibitAt(tx+1,ty+2);
+          out<<"ROUND320 "<<a<<" "<<b<<" "<<c<<" "<<d<<" gates"<<was<<"; joined "<<joined<<" gates"<<between()<<"\n";
+          check("#320: joined through a third one's fence inside a fourth: every one still has a way out (0x50c3d8)",
+                a>=0&&b>=0&&c>=0&&d>=0&&joined>=0&&joined==f.exhibitAt(tx+5,ty+4)&&f.reachesZoo(joined)&&f.reachesZoo(middle)&&f.reachesZoo(outer));
+          away();
+        }
+        // The one inside taken back by Undo, larger than what's left of the outer
+        {
+          const int outer=box(tx,ty,8,8,"Outer");
+          const size_t had=laid.size();
+          const int inner=box(tx+1,ty+1,6,6,"Inner");
+          world.undoSteps.clear();
+          for(size_t k=had;k<laid.size();++k){World::UndoStep u{World::UndoStep::Kind::Fence};u.edge=laid[k];world.undoSteps.push_back(u);}
+          world.undo();
+          const int kept=f.exhibitAt(tx+3,ty+3);
+          out<<"UNDO320 outer "<<outer<<" inner "<<inner<<" stays "<<kept<<" gates "<<gates(kept)<<"\n";
+          check("#320: Undo of an exhibit built inside another leaves the outer one (0x4de527, 0x50c3d8)",outer>=0&&inner>=0&&kept==outer&&gates(kept)==1);
+          away();
+        }
+        // One inside another's ring, the larger of the two
+        const int inner=box(tx+1,ty+1,6,6,"Inner"),outer=box(tx,ty,8,8,"Outer");
+        const int before=gates(inner);
+        f.place({true,tx-2,ty-1},chain,drag++,map);f.remove({true,tx-2,ty-1},map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+        const int after=gates(inner);
+        const bool in=f.leadsThrough(inner,outer),outThrough=f.leadsThrough(outer,inner);
+        Fences::Edge wall{false,-1,-1};
+        for(int k=0;k<6;++k){const Fences::Edge e{true,tx+1+k,ty+1};if(f.at(e)&&!f.at(e)->gate)wall=e;}
+        f.remove(wall,map);f.updateExhibits(map,1,0,1);f.dropOrphanGates();
+        const int kept=f.exhibitAt(tx+3,ty+3),keptGates=gates(kept);
+        out<<"NEST320 inner "<<inner<<" outer "<<outer<<" inner's gates "<<before<<" then "<<after<<" leads "<<in<<outThrough<<" stays "<<kept<<" gates "<<keptGates<<"\n";
+        check("#320: a gate into the exhibit round it stays when a fence elsewhere goes (0x50c455)",inner>=0&&outer>=0&&before==1&&after==1);
+        check("#320: an exhibit reached only through the one round it is the one that goes, larger or not (0x50adf9)",
+              in&&!outThrough&&kept==outer&&keptGates==1);
+        away();
+        // A small thing on a tile leaves room to stand there (0x434bae)
+        if(objects.add("scenery/other/lrock1.ai",tx+0.25f,ty+0.25f,0)&&objects.last()) {
+          const int rock=objects.last()->id;
+          world.reindex();
+          const int mask=world.getIndex().quarterMask(tx,ty);
+          const bool nowhere=f.nowhereToStand(tx,ty);
+          out<<"STAND320 quarters "<<mask<<" nowhere to stand "<<nowhere<<"\n";
+          check("#320: a tile with a quarter free is one to stand on, so the fence by it wears (0x434bae)",mask==0||mask==15?nowhere==(mask==15):!nowhere);
+          for(size_t i=0;i<objects.objects().size();++i)if(objects.objects()[i].id==rock){objects.remove(static_cast<int>(i));break;}
+          world.reindex();
+        }
+        // Wear, and what an animal walks through
+        const int pen=box(tx,ty,3,3,"Pen");
+        f.update(30.0f);
+        float gateLife=-1,gateFull=0,wallLife=-1,wallFull=0;
+        for(const Fences::Edge &e:laid){const Fences::Piece *p=f.at(e);const float full=static_cast<float>(f.types()[p->type].life);
+          if(p->gate){gateLife=p->life;gateFull=full;}else{wallLife=p->life;wallFull=full;}}
+        check("#320: a gate doesn't wear, the fence beside it does (0x434b80)",pen>=0&&gateLife==gateFull&&wallLife>=0&&wallLife<wallFull);
+        const Fences::Edge across{false,tx+1,ty+1};
+        const bool open=a.canStep(tx,ty+1,tx+1,ty+1,map,f);
+        if(rail>=0)f.place(across,rail,drag++,map);
+        const bool railed=a.canStep(tx,ty+1,tx+1,ty+1,map,f),laidRail=f.at(across)!=nullptr;f.remove(across,map);
+        f.place(across,chain,drag++,map);
+        const bool chained=a.canStep(tx,ty+1,tx+1,ty+1,map,f);f.remove(across,map);
+        out<<"STEP320 open "<<open<<" "<<(rail>=0?f.types()[rail].key:std::string("none"))<<" laid "<<laidRail<<" "<<railed<<" chain link "<<chained<<"\n";
+        check("#320: an animal walks through a fence that holds nothing in, not a habitat fence (0x414a73)",
+              open&&rail>=0&&laidRail&&railed&&!chained);
+        away();
+        world.reindex();
+      }
+    }
     // #261, zoo.exe 0x44e1e8: a show tank only when every wall round it is a
     // show wall (three show sides and one exhibit side: an exhibit tank) -
     // but a wall it shares with another tank stops nothing, and
@@ -7285,6 +7508,7 @@ std::string runParityChecks(World &world, ResourceManager *rm) {
             if(!d)return r;
             d->type=type;d->escaped=true;d->exhibit=-1;d->x=31.5f;d->y=26.5f;d->path.clear();d->pathAt=0;d->stack.clear();
             d->prey=d->huntStaff=-1;d->preyCheck=0;d->killIn=0;d->rampaging=false;
+            d->tickMs=1000; // (its look around is due now: a second's stroll first could take it out of reach)
             const int k=st.hire(staffType,31.5f-away,26.5f,map,f);
             if(Staff::Member *km=st.member(k)){km->x=31.5f-away;km->y=26.5f;}
             const std::string who=st.member(k)?st.member(k)->name:std::string("?"),by=d->name;

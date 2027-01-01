@@ -1,6 +1,5 @@
 #include "Fences.hpp"
 #include "WorldMap.hpp"
-#include <algorithm>
 #include <cmath>
 #include <map>
 
@@ -25,9 +24,18 @@ bool Fences::shoreAccess(const Edge &edge,const WorldMap &map,int &tank,int &lan
   if(pool->show || !bank->named || bank->pocket)return false;
   int bx=ea->tank?edge.x:ax,by=ea->tank?edge.y:ay;
   const auto *tile=map.getTile(bx,by);if(!tile || tile->terrainType==9 || tile->terrainType==10)return false;
-  float low=*std::min_element(tile->cornerHeight,tile->cornerHeight+4);
-  float high=*std::max_element(tile->cornerHeight,tile->cornerHeight+4);
-  if(high-low>1 || std::abs(pool->wallTop()-tile->height)>0.25f)return false;
+  // (0x5b2fa1: the bank's own fence back to back with the pool's wall keeps
+  // them apart there, 0x45797b, 0x4579ab; else both corners of the bank tile
+  // on the wall are level with its top, 0x450b5d, 0x450b7c - its far corners
+  // don't matter)
+  if(const auto back=this->wallBehind.find(edge);back!=this->wallBehind.end())
+    if(const Piece *wall=this->at(edge);wall && this->typeList[wall->type].habitatFence &&
+       this->typeList[back->second.type].habitatFence)return false;
+  const bool after=bx==edge.x && by==edge.y; // (the edge is its first side, else its far one)
+  const int one=after?CORNER_X0Y0:edge.alongX?CORNER_X0Y1:CORNER_X1Y0;
+  const int two=after?(edge.alongX?CORNER_X1Y0:CORNER_X0Y1):CORNER_X1Y1;
+  for(const int corner:{one,two})
+    if(std::abs(pool->wallTop()-static_cast<float>(tile->cornerHeight[corner]))>0.01f)return false;
   tank=pool->id;land=bank->id;return true;
 }
 // ours: how many of a tank's walls are a shore to each land beside it. A

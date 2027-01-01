@@ -51144,6 +51144,21 @@
    "by": "Claude",
    "on": "2027-01-01",
    "what": "Note at 0x4ed344: Clicked where no row is: +0x37c is -1 (0x5ac34a) and the handler gets -1; the Staff, Guest, Animal and an exhibit's animal lists then select nothing (0x5e1f42, 0x5e20df, 0x5e222b, 0x610771: ui_main_4b2322(0, 1)), the Exhibit List picks no exhibit (0x5d5c89). Measured 2027-01-01 in the Staff List, Play original: the window shuts, the list stays."
+  },
+  {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "what": "Note at 0x46616c: Every habitat keeps its own gate, tile +0x8c and side +0x90; a new one always gets one (exhibitAccessCheck 0x44e4eb). A gate between two habitats is the one's whose own way out it is, so a neighbour's gate in the shared fence doesn't serve as another's (ours: Fences::exhibitOf)."
+  },
+  {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "what": "Note at 0x423b28: ZTKeeper's tile cost doesn't ask whose ground a tile is, and staff cross any gate piece (type letter 'g', 0x4238ec): a keeper reaches a habitat inside another by walking through the outer one (ours: Staff::accessFor)."
+  },
+  {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "what": "Note at 0x434bae: The wear step's test of somewhere to stand by a fence (0x434b1d): a tile is out only with all four of its quarters taken, so a small thing on it leaves the fence wearing (ours: Fences::nowhereToStand)."
   }
  ],
  "notes": {
@@ -53037,6 +53052,11 @@
    "on": "2026-11-18",
    "text": "measured 2026-11-18 (#288, Lab Play original, B:/zt1-shots/r14-walk/walk.zoo + poll1.txt, 5 min): keepers after duties inside a paddock walked to (39,23), (40,23), (46,31) - the 3 x 3 round the tile past its gate; on zoo ground the keeper assigned to both paddocks and the unassigned one walked to (39,24) or (46,30), the tiles past the gates, either at random; standing on that tile, a path tile on a ring ((42,27), (48,24)); the guide assigned to B to (46,30), and from it the path ring 5 times. Keeper +0x2a0 0, guide +0x298 0"
   },
+  "0x423b28": {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "text": "ZTKeeper's tile cost doesn't ask whose ground a tile is, and staff cross any gate piece (type letter 'g', 0x4238ec): a keeper reaches a habitat inside another by walking through the outer one (ours: Staff::accessFor)."
+  },
   "0x423cee": {
    "by": "Claude",
    "on": "2026-11-19",
@@ -53636,6 +53656,11 @@
    "by": "Claude",
    "on": "2026-11-14",
    "text": "Wear: the timer (+0x16c, ms) runs down by the update's ms; out, the piece loses a point of life (+0x160) and cDecayDelta of strength (+0x15c, never under 1), broken at life 0 (0x4858a4), the timer set back to its own decay time (+0x168). At life == cDecayedLife it posts 10033 (or 10034 for an electrified one whose current has gone). Not for the zoo wall, a gate (subtype g), a type of cStrength 500, or a tank wall"
+  },
+  "0x434bae": {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "text": "The wear step's test of somewhere to stand by a fence (0x434b1d): a tile is out only with all four of its quarters taken, so a small thing on it leaves the fence wearing (ours: Fences::nowhereToStand)."
   },
   "0x434c4b": {
    "by": "Claude",
@@ -54646,6 +54671,11 @@
    "by": "Claude",
    "on": "2026-12-27",
    "text": "Measured 2026-12-27 (the Lab's Play original, a saved Free Admission): the gate a new exhibit gets costs nothing. Seven Post and Rail pieces closing one: $630 (7 x $90); a 2 x 2 tank's eight walls: $1,040 (8 x $130), before and after its name is given."
+  },
+  "0x46616c": {
+   "by": "Claude",
+   "on": "2027-01-01",
+   "text": "Every habitat keeps its own gate, tile +0x8c and side +0x90; a new one always gets one (exhibitAccessCheck 0x44e4eb). A gate between two habitats is the one's whose own way out it is, so a neighbour's gate in the shared fence doesn't serve as another's (ours: Fences::exhibitOf)."
   },
   "0x466236": {
    "by": "Claude",

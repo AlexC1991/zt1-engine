@@ -237,6 +237,9 @@ inline constexpr float seeThroughPurity = 1.0f;
 // half (zoo.exe 0x6354bc, passed by the glass 0x495793 and the water's sides
 // 0x49594c)
 inline constexpr float tankBlend = 0.5f;
+// The lowest walls (habitat +0x184) either tank of a show portal may have
+// (zoo.exe 0x5ab087, 0x5ab098)
+inline constexpr int portalMinWallHeight = 4;
 // A tank's salinity (habitat +0x18c, and +0x190 the kind it's to become):
 // salt is 100 (tanks.cfg initialSalinity; the Salt Water button's,
 // tankmod_Buttons_click 0x469128 -> tankFillBuy 0x6115f2(100)), fresh 0

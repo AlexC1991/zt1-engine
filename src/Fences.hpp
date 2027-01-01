@@ -330,6 +330,8 @@ public:
   // A gate no exhibit is behind any more is a plain piece again (as the
   // original, when an exhibit is opened up)
   void dropOrphanGates();
+  // Going out through an exhibit's gate, and each next one's: met before the zoo?
+  bool leadsThrough(int from, int to) const;
   // Buy Habitat's gate button ("Click to manually choose where to place the
   // entrance along an exhibit."): a piece between an exhibit and the open
   // zoo becomes its gate (the old one a plain fence), free unless worn
@@ -362,6 +364,7 @@ public:
   // footprint): no fence there
   std::function<bool(const Edge &)> edgeBlocked;
   std::function<bool(int x,int y)> platformBlocked; // static obstruction on the outside approach
+  std::function<bool(int x,int y)> nowhereToStand; // full, or water: a fence wears only beside a tile that isn't
   // The state of an exhibit's fence (zoo.exe 0x449920, the Exhibit/Show
   // List's icon): 2 a piece broken, 1 a piece worn to its cDecayedLife
   // (one that wears), else 0
@@ -501,6 +504,9 @@ public:
   void indexTiles();
   void tilesChanged() { this->tileIndexed = false; }
   int exhibitOf(const Edge &e) const;
+  // ours: whether there's a way from an exhibit to the zoo, gate by gate (but:
+  // a gate left out of it)
+  bool reachesZoo(int from, const Edge *but = nullptr) const;
   // The tile past an exhibit's gate, outside it (false: no gate)
   bool pastGateTile(int exhibit, int &x, int &y) const;
   // A low tank shore inside a fenced land exhibit, at the water's level.

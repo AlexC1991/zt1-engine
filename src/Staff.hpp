@@ -666,6 +666,7 @@ private:
   // (Nearest: with no way there, as near as it can get - Pathfinder::findAsOriginal;
   // NearestAnyGround: every ground alike to it, a path no quicker)
   enum class Reach { Goal, Nearest, NearestAnyGround };
+  int accessFor(const Member &m, int gx, int gy, const Fences &fences) const;
   bool findPath(Member &m, int gx, int gy, const WorldMap &map, const Fences &fences,
                 float endX, float endY, Reach reach = Reach::Goal);
   void wander(Member &m, const WorldMap &map, const Fences &fences);

@@ -355,7 +355,8 @@ bool Fences::showPortal(const Edge &e, int &show, int &home) const {
   const Exhibit *a=this->exhibit(this->exhibitAt(ax,ay));
   const Exhibit *b=this->exhibit(this->exhibitAt(e.x,e.y));
   if(!a || !b || a->id==b->id || !a->tank || !b->tank || a->show==b->show ||
-     !a->filling || !b->filling || std::abs(a->wallTop()-b->wallTop())>0.01f)return false;
+     !a->filling || !b->filling || std::abs(a->wallTop()-b->wallTop())>0.01f ||
+     a->wallSub<Original::portalMinWallHeight || b->wallSub<Original::portalMinWallHeight)return false;
   const auto pair=std::make_pair(a->show?a->id:b->id,a->show?b->id:a->id);
   const auto found=reuseFenceWork?sharedPortalCache.find(pair):sharedPortalCache.end();
   // (a piece that isn't their portal: no need to add up both tanks' water,
@@ -891,8 +892,46 @@ int Fences::exhibitAt(int x, int y) const {
 // sides of an edge)
 int Fences::exhibitOf(const Edge &e) const {
   // The tiles either side of it
-  int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
-  return a >= 0 ? a : this->exhibitAt(e.x, e.y);
+  const int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
+  const int b = this->exhibitAt(e.x, e.y);
+  if (a < 0 || b < 0 || a == b)
+    return a >= 0 ? a : b;
+  const Piece *p = this->at(e);
+  if (!p || !p->gate)
+    return a;
+  // A gate between two exhibits is the gate of one of them (each habitat
+  // keeps its own, +0x8c and +0x90, habitatSetGate 0x46616c). ours: the
+  // piece doesn't say whose, so it's the one that has no other way out to the
+  // zoo; a tank's platform is the tank's
+  if (p->tank >= 0) {
+    const Exhibit *other = this->exhibit(a);
+    return p->tank == b && other && !other->tank ? b : a;
+  }
+  const bool outA = this->reachesZoo(a, &e), outB = this->reachesZoo(b, &e);
+  // (both or neither: the older one's - the other was closed against it)
+  return outA != outB ? (outA ? b : a) : std::min(a, b);
+}
+
+bool Fences::reachesZoo(int from, const Edge *but) const {
+  std::vector<std::pair<int, int>> gates; // each gate's two sides
+  for (const auto &[o, q] : this->edges)
+    if (q.gate && q.tank < 0 && !(but && o == *but))
+      gates.push_back({o.alongX ? this->exhibitAt(o.x, o.y - 1) : this->exhibitAt(o.x - 1, o.y),
+                       this->exhibitAt(o.x, o.y)});
+  std::set<int> seen{from};
+  for (bool more = true; more;) {
+    more = false;
+    for (const auto &[c, d] : gates) {
+      if (c == d || seen.count(c) == seen.count(d))
+        continue;
+      const int next = seen.count(c) ? d : c;
+      if (next < 0)
+        return true;
+      seen.insert(next);
+      more = true;
+    }
+  }
+  return false;
 }
 
 // zoo.exe 0x411285 (habitatPastGateTile): the habitat's gate tile (+0x8c)
@@ -906,6 +945,7 @@ bool Fences::pastGateTile(int exhibit, int &x, int &y) const {
   const Exhibit *ex = this->exhibit(exhibit);
   if (!ex)
     return false;
+  bool found = false;
   for (const auto &[e, p] : this->edges) {
     if (!p.gate || (p.tank >= 0) != ex->tank)
       continue;
@@ -913,11 +953,29 @@ bool Fences::pastGateTile(int exhibit, int &x, int &y) const {
     const bool aIn = this->exhibitAt(ax, ay) == exhibit, bIn = this->exhibitAt(e.x, e.y) == exhibit;
     if (aIn == bIn)
       continue;
-    x = aIn ? e.x : ax;
-    y = aIn ? e.y : ay;
-    if (ex->tank && this->exhibitAt(x, y) >= 0)
+    const int ox = aIn ? e.x : ax, oy = aIn ? e.y : ay;
+    const bool between = this->exhibitAt(ox, oy) >= 0;
+    if (between && (ex->tank || found || this->exhibitOf(e) != exhibit))
       continue;
-    return true;
+    x = ox;
+    y = oy;
+    found = true;
+    if (!between)
+      return true;
+  }
+  return found;
+}
+
+// zoo.exe 0x50adf9 (habitatLeadsThrough): out through the first's gate and
+// then each next one's, whether the second is met before the zoo's own ground
+bool Fences::leadsThrough(int from, int to) const {
+  for (size_t n = 0; n <= this->exhibitList.size(); n++) {
+    int x, y;
+    if (!this->pastGateTile(from, x, y))
+      return false;
+    from = this->exhibitAt(x, y);
+    if (from < 0 || from == to)
+      return from == to;
   }
   return false;
 }
@@ -1027,17 +1085,32 @@ void Fences::breakPiece(const Edge &e) {
 }
 
 void Fences::dropOrphanGates() {
-  // A gate that's no exhibit's, or between two exhibits, or a second gate
-  // of an exhibit (joined): a plain fence again
+  // A gate that's no exhibit's, or a second gate of an exhibit (joined): a
+  // plain fence again. One between two exhibits stays while either has no
+  // other (zoo.exe exhibitsReshape 0x50c3d8 leaves every gate but the two
+  // joined habitats' alone, and 0x50adf9 follows such gates)
   std::set<int> gated;
+  std::vector<Edge> inner; // those between two
   for (auto &[e, p] : this->edges) {
     if (!p.gate || p.tank >= 0)
       continue;
-    int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
-    int b = this->exhibitAt(e.x, e.y);
-    int ex = a >= 0 ? a : b;
-    if (ex < 0 || (a >= 0 && b >= 0) || !gated.insert(ex).second)
+    const int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
+    const int b = this->exhibitAt(e.x, e.y);
+    if (a >= 0 && b >= 0 && a != b)
+      inner.push_back(e);
+    else if (a == b || !gated.insert(a >= 0 ? a : b).second)
       p.gate = false;
+  }
+  // (whose is asked one at a time: a second gate gone, the first one left is
+  // its exhibit's only way out - two exhibits joined inside a third
+  // ... and never one that's the only way out of what's either side)
+  for (const Edge &e : inner) {
+    if (gated.insert(this->exhibitOf(e)).second)
+      continue;
+    const int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
+    const int b = this->exhibitAt(e.x, e.y);
+    if ((this->reachesZoo(a, &e) || !this->reachesZoo(a)) && (this->reachesZoo(b, &e) || !this->reachesZoo(b)))
+      this->edges[e].gate = false;
   }
 }
 
@@ -1066,9 +1139,13 @@ void Fences::moveGate(const Edge &e) {
     return;
   int a = e.alongX ? this->exhibitAt(e.x, e.y - 1) : this->exhibitAt(e.x - 1, e.y);
   int ex = a >= 0 ? a : this->exhibitAt(e.x, e.y);
-  for (auto &[o, p] : this->edges)
+  // (found before any goes: whose a gate between two is depends on the others)
+  std::vector<Edge> was;
+  for (const auto &[o, p] : this->edges)
     if (p.gate && this->exhibitOf(o) == ex)
-      p.gate = false;
+      was.push_back(o);
+  for (const Edge &o : was)
+    this->edges[o].gate = false;
   auto it = this->edges.find(e);
   it->second.gate = true;
   if (it->second.life >= 0)
@@ -1217,9 +1294,14 @@ std::vector<int> Fences::updateExhibits(WorldMap &map, int day, int month, int y
   // the other's gate becomes a plain fence again
   if (!loading) {
     this->lastRemovedGateOf = this->lastRemovedGateOf; // (set by remove)
+    // (whose each gate is, before the exhibits' ground changes)
+    std::map<Edge, int> gateOf;
+    for (const auto &[e, p] : this->edges)
+      if (p.gate && p.tank < 0)
+        gateOf[e] = this->exhibitOf(e);
     auto gateTile = [&](const Exhibit &ex, int &gx, int &gy) {
-      for (const auto &[e, p] : this->edges)
-        if (p.gate && p.tank < 0) {
+      for (const auto &[e, whose] : gateOf)
+        if (whose == ex.id) {
           int ax = e.alongX ? e.x : e.x - 1, ay = e.alongX ? e.y - 1 : e.y;
           if (ex.tiles.count({ax, ay})) { gx = ax; gy = ay; return true; }
           if (ex.tiles.count({e.x, e.y})) { gx = e.x; gy = e.y; return true; }
@@ -1280,12 +1362,35 @@ std::vector<int> Fences::updateExhibits(WorldMap &map, int day, int month, int y
           for (Exhibit *ex : exs)
             if (ex->id == this->lastRemovedGateOf && alive.size() > 1)
               alive.erase(std::find(alive.begin(), alive.end(), ex));
-        // Else the larger (ties: the side the wall piece stood on)
+        // Else the one reached only through the other goes (0x50ad40,
+        // 0x50ad4d; both ways or neither: their sizes)
+        if (alive.size() == 2) {
+          const bool first = this->leadsThrough(alive[0]->id, alive[1]->id);
+          const bool second = this->leadsThrough(alive[1]->id, alive[0]->id);
+          if (first != second)
+            alive.erase(alive.begin() + (first ? 0 : 1));
+        }
+        // Else the larger (0x486e44: at equal sizes the wall piece's own
+        // side goes)
         keep = alive[0];
         for (Exhibit *ex : alive)
           if (ex->tiles.size() > keep->tiles.size() ||
-              (ex->tiles.size() == keep->tiles.size() && ex->id == this->lastRemovedOwner))
+              (ex->tiles.size() == keep->tiles.size() && keep->id == this->lastRemovedOwner))
             keep = ex;
+        // (the others' gates are plain fences again, if it has its own)
+        int gx, gy;
+        if (this->pastGateTile(keep->id, gx, gy) && !(this->exhibitAt(gx, gy) >= 0))
+          for (Exhibit *ex : exs)
+            if (ex != keep)
+              for (auto &[e, p] : this->edges)
+                if (p.gate && p.tank < 0) {
+                  const bool one = ex->tiles.count({e.alongX ? e.x : e.x - 1, e.alongX ? e.y - 1 : e.y}) > 0;
+                  const bool other = ex->tiles.count({e.x, e.y}) > 0;
+                  // (not one of an exhibit inside it)
+                  if (one != other && this->exhibitAt(one ? e.x : (e.alongX ? e.x : e.x - 1),
+                                                      one ? e.y : (e.alongX ? e.y - 1 : e.y)) < 0)
+                    p.gate = false;
+                }
       }
       if (!keep)
         continue;
@@ -1463,7 +1568,12 @@ void Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   for (const Edge &e : boundaryOf(*ex)) {
     auto it = this->edges.find(e);
     if (it != this->edges.end() && it->second.gate) {
-      if(!ex->tank)return;
+      // (one that leads out of the exhibit beside it is that one's: this
+      // one's own is still to come)
+      if(!ex->tank){
+        if(this->exhibitOf(e)==id)return;
+        continue;
+      }
       const int ax=e.alongX?e.x:e.x-1,ay=e.alongX?e.y-1:e.y;
       const bool aIn=ex->tiles.count({ax,ay})!=0;
       const int ox=aIn?e.x:ax,oy=aIn?e.y:ay;
@@ -1494,8 +1604,11 @@ void Fences::finishExhibit(int id, const std::string &name, WorldMap &map) {
   // (fenceMakeGate 0x46600c only changes the piece's type: nothing is booked.
   // measured 12-27, the Lab's Play original, Free Admission: seven Post and
   // Rail pieces that closed an exhibit cost $630, seven times $90, and a 2 x 2
-  // tank $1,040, eight walls; ours charged one piece more for the gate)
+  // tank $1,040, eight walls; ours charged one piece more for the gate) and
+  // starts its condition again (0x466117 -> 0x5b391c)
   it->second.gate = true;
+  it->second.life = static_cast<float>(this->typeList[it->second.type].life);
+  it->second.period = 0;
 }
 
 // zoo.exe exhibitAccessCheck 0x44e4eb, its walk: from the pair (inside,
@@ -1943,9 +2056,21 @@ void Fences::update(float seconds) {
     // (one that never wears is whole - also one an earlier build wore down)
     if (p.life < 0 || t.indestructible)
       p.life = static_cast<float>(t.life);
-    // (ours: with no [Decay] times read, nothing wears)
-    if (t.indestructible || p.tank >= 0 || t.decayDelta <= 0 || this->maxDecayTime <= 0)
+    // (ours: with no [Decay] times read, nothing wears). A gate never does
+    // (0x434b80: its type's name begins with a g)
+    if (t.indestructible || p.gate || p.tank >= 0 || t.decayDelta <= 0 || this->maxDecayTime <= 0)
       continue;
+    // Nor one nobody can stand beside: its own tile full or water (0x434bae,
+    // 0x434c02), and the tile across too, or a zoo wall on that side of it
+    // (0x43560a, 0x4356e0)
+    if (this->nowhereToStand && this->nowhereToStand(p.ownerX, p.ownerY)) {
+      const Edge &e = kv.first;
+      const bool first = p.ownerX == e.x && p.ownerY == e.y;
+      const auto back = this->wallBehind.find(e);
+      if (this->nowhereToStand(first && !e.alongX ? e.x - 1 : e.x, first && e.alongX ? e.y - 1 : e.y) ||
+          (back != this->wallBehind.end() && this->typeList[back->second.type].zooWall))
+        continue;
+    }
     if (p.period <= 0)
       p.period = this->minDecayTime +
                  std::uniform_real_distribution<float>(0.0f, 1.0f)(this->wearRng) *

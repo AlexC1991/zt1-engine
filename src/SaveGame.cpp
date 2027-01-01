@@ -3561,6 +3561,8 @@ bool SaveGame::encodeOriginal(World &world,ZooSim &sim,UiGameScreen &hud,
       const int ax=edge.alongX?edge.x:edge.x-1,ay=edge.alongX?edge.y-1:edge.y;
       const bool inA=ex.tiles.count({ax,ay})>0,inB=ex.tiles.count({edge.x,edge.y})>0;
       if(!inA&&!inB)continue;
+      // (not one of an exhibit or a tank inside it)
+      if(const int whose=world.fences.exhibitOf(edge);ex.named&&whose>=0&&whose!=ex.id)continue;
       const bool tankWall=p.type>=0&&p.type<int(world.fences.typeList.size())&&world.fences.typeList[p.type].tank;
       if(ex.tank&&tankWall) {
         h.gateX=inA?ax:edge.x;h.gateY=inA?ay:edge.y;

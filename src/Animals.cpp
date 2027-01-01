@@ -1506,12 +1506,18 @@ bool Animals::standable(int x, int y, const Type &t, int exhibit, const WorldMap
 // 1) goes over any land edge whose two tiles' heights (+0x3c, MapTile::height)
 // differ by no more than 1, whatever its cliff bits say; the others by the
 // edge's cliff bits (0x414728: code over 1 is a cliff - on the real maps only
-// edges with a drop have one, so ours takes the corners agreeing)
+// edges with a drop have one, so ours takes the corners agreeing). Only a
+// habitat fence, a tank's wall or the zoo's stops it: a picket fence or a
+// hedge is walked through (animalCanCrossFence 0x414a73, asked at 0x414654:
+// fence type +0x191, set at 0x4bbd6d)
 bool Animals::canStep(int x, int y, int nx, int ny, const WorldMap &map, const Fences &fences, bool climbsCliffs) const {
   Fences::Edge e = nx != x ? Fences::Edge{false, std::max(x, nx), y}
                            : Fences::Edge{true, x, std::max(y, ny)};
-  if (fences.at(e) && !fences.broken(e))
-    return false;
+  if (const Fences::Piece *p = fences.at(e); p && !fences.broken(e)) {
+    const FenceType &type = fences.types()[p->type];
+    if (type.habitatFence || type.tank || type.zooWall || p->tank >= 0)
+      return false;
+  }
   const MapTile *a = map.getTile(x, y), *b = map.getTile(nx, ny);
   if (!a || !b)
     return false;
@@ -5020,6 +5026,23 @@ void Animals::evaluateOne(int exhibit, const WorldMap &map, const Fences &fences
   };
   std::map<std::pair<int, int>, std::vector<int>> slotsOfTile; // tile -> objects, a slot each
   std::vector<Placed> placed;
+  // The habitats joined to it, when their ground isn't rated with it: a pool's
+  // shores, a shore's pools for the kinds that don't swim. Their shelters and
+  // toys count all the same (zoo.exe 0x4451f4 -> 0x507150, for any kind).
+  // (landScore's own rating, evalExtraKind, is the land's alone: measured)
+  std::set<std::pair<int, int>> beside;
+  std::vector<int> besideSlots;
+  if (ex->tank) {
+    for (const int id : fences.joinedLands(exhibit, map))
+      if (const auto *part = fences.exhibit(id))
+        beside.insert(part->tiles.begin(), part->tiles.end());
+  } else if (this->evalExtraKind < 0) {
+    // (every pool with a shore here, not only those whose longest shore it is)
+    for (const auto &pool : fences.exhibits())
+      if (pool.tank)
+        if (const auto lands = fences.joinedLands(pool.id, map); std::find(lands.begin(), lands.end(), exhibit) != lands.end())
+          beside.insert(pool.tiles.begin(), pool.tiles.end());
+  }
   auto put = [&](const ObjectInfo &info, float cx, float cy, int facing) {
     int fx = info.fx, fy = info.fy;
     if ((facing & 6) == 2 || (facing & 6) == 6)
@@ -5034,6 +5057,8 @@ void Animals::evaluateOne(int exhibit, const WorldMap &map, const Fences &fences
         int tx = static_cast<int>(std::floor(qx)), ty = static_cast<int>(std::floor(qy));
         if (ex->tiles.count({tx, ty}))
           slotsOfTile[{tx, ty}].push_back(index);
+        else if (beside.count({tx, ty}))
+          besideSlots.push_back(index);
       }
   };
   if (this->objects)
@@ -5057,13 +5082,17 @@ void Animals::evaluateOne(int exhibit, const WorldMap &map, const Fences &fences
       }
   // Its shelters and toys, as the tile scan finds them
   std::vector<int> buildings;
-  for (auto &[tile, slots] : slotsOfTile)
+  auto take = [&](const std::vector<int> &slots) {
     for (int k : slots) {
       const ObjectInfo &o = *placed[k].info;
       if (o.building && (o.shelter || o.toy > 0) &&
           std::find(buildings.begin(), buildings.end(), k) == buildings.end())
         buildings.push_back(k);
     }
+  };
+  for (auto &[tile, slots] : slotsOfTile)
+    take(slots);
+  take(besideSlots);
   // The animals in it, and their kinds
   std::vector<const Member *> here;
   std::vector<int> kinds;

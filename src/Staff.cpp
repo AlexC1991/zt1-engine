@@ -989,6 +989,22 @@ Fences::Fit Staff::canPlaceMember(float x, float y, const WorldMap &map,
   return Fences::Fit::Ok;
 }
 
+// The exhibit its route may use: the one it's let into, else the one it stands
+// in (it may always walk out, through its gate), else, going to an exhibit
+// whose gate opens into another, that other one. zoo.exe: staff cross any gate
+// (type letter 'g', 0x4238ec) and ZTKeeper's tile cost (0x423b28) asks nothing
+// of whose ground a tile is; ours lets them in only on their way
+int Staff::accessFor(const Member &m, int gx, int gy, const Fences &fences) const {
+  if (m.access >= 0)
+    return m.access;
+  const int at = fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
+  if (at >= 0 || m.dutyId != kGoingTo)
+    return at;
+  const int to = fences.exhibitAt(gx, gy);
+  const Fences::Exhibit *e = to >= 0 ? fences.exhibit(to) : nullptr;
+  return e && !e->tank ? to : -1;
+}
+
 // A* over the tiles (8 ways, no corner cutting) that keeps to paths:
 // open ground costs kOffPath times a path tile, so a route takes the path
 // network to the point nearest its goal and leaves it only for the last
@@ -1002,9 +1018,7 @@ bool Staff::findPath(Member &m, int gx, int gy, const WorldMap &map, const Fence
   m.pathLayers.clear();
   m.layer = 0;
   // Inside an exhibit it may always walk out of it (through its gate)
-  int access = m.access;
-  if (access < 0)
-    access = fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
+  const int access = accessFor(m, gx, gy, fences);
   // (staffpaths off, a tour guide's tile cost, ZTTourGuide class slot 0x164, zoo.exe 0x58cfd6: a
   // path tile 1; other ground blocked while it stands on a path, else Original::guideOffPathCost.
   // measured: 2026-12-23, a guide by a zebra pen with its gate on grass: every stroll of 6 and its
@@ -1161,9 +1175,7 @@ float Staff::heightOf(const Member &m, const WorldMap &map) const {
 bool Staff::findLayeredPath(Member &m, int gx, int gy, const WorldMap &map, const Fences &fences,
                             float endX, float endY) {
   const int W = map.getWidth(), H = map.getHeight(), N = W * H;
-  int access = m.access;
-  if (access < 0)
-    access = fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y)));
+  const int access = accessFor(m, gx, gy, fences);
   auto pass = [&](int x, int y) { return walkable(x, y, map, fences, access); };
   auto stepOk = [&](int x, int y, int nx, int ny) {
     return canStep(x, y, nx, ny, map, fences, access);
@@ -1638,6 +1650,9 @@ void Staff::wander(Member &m, const WorldMap &map, const Fences &fences) {
   // (staffpaths off: all ground counts as path, so they wander it freely)
   auto pathLike = [&](int x, int y) { return !Features::staffPaths || map.isPath(x, y); };
   bool onPath = pathLike(sx, sy);
+  // (standing in a land exhibit, come out of one inside it: out by its gate)
+  const Fences::Exhibit *in = fences.exhibit(fences.exhibitAt(sx, sy));
+  const int access = m.access >= 0 || !in || in->tank ? m.access : in->id;
   std::vector<std::pair<int, int>> reach;
   std::vector<char> seen(static_cast<size_t>(W) * H, 0);
   std::queue<std::pair<int, int>> q;
@@ -1663,13 +1678,15 @@ void Staff::wander(Member &m, const WorldMap &map, const Fences &fences) {
         continue;
       if (onPath && !pathLike(nx, ny))
         continue;
-      if (!walkable(nx, ny, map, fences, m.access) ||
-          !canStep(x, y, nx, ny, map, fences, m.access))
+      if (!walkable(nx, ny, map, fences, access) || !canStep(x, y, nx, ny, map, fences, access))
         continue;
       seen[ny * W + nx] = 1;
       q.push({nx, ny});
     }
   }
+  // (no path near: as with the addition off, a tile by its gate)
+  if (reach.empty() && in && !in->tank && walkAbout(m, map, fences))
+    return;
   if (reach.empty()) {
     m.idleLeft = kIdleSeconds * 2;
     m.walksLeft = 0;
@@ -2318,7 +2335,8 @@ bool Staff::keeperWork(Member &m, const WorldMap &map, Fences &fences, int finis
       // 2026-12-27, the Lab's Play original, a shelter right behind a tiger
       // pen's gate: "The entrance to Exhibit 6 is blocked...", its tigers
       // unfed, where ours went in and had trouble getting to the dung)
-      if (!walkable(ox, oy, map, fences) || (!fences.exhibit(ex)->tank && !walkable(ix, iy, map, fences, ex))) {
+      // (the one outside in another exhibit, whose ground it crosses: accessFor)
+      if (!walkable(ox, oy, map, fences, fences.exhibitAt(ox, oy)) || (!fences.exhibit(ex)->tank && !walkable(ix, iy, map, fences, ex))) {
         blocked = true;
         continue;
       }

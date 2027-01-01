@@ -642,6 +642,11 @@ bool World::loadFreeform(const std::string &path) {
     const auto *tile=this->worldMap.getTile(x,y);
     return !tile || !this->fences.insideZoo(x,y) || tile->terrainType==9 || tile->terrainType==10 || this->index.blocked(x,y);
   };
+  fences.nowhereToStand=[this](int x,int y) {
+    const auto *tile=this->worldMap.getTile(x,y);
+    // (all four quarters taken by things nobody walks through: 0x434bae, 0x43561d)
+    return !tile || tile->terrainType==9 || tile->terrainType==10 || this->index.full(x,y);
+  };
   // (a new exhibit's gate: where the staff access check's walk settles -
   // zoo.exe 0x44e4eb, with the staff's own tests)
   fences.gateCross=[this](int id,int ix,int iy,int ox,int oy,int &cost) {
@@ -949,7 +954,10 @@ void World::update(const bool *state, float deltaTime, float inputSeconds) {
         return along > start - 0.1f && along < start + 1.1f;
       };
       for (const Staff::Member &m : this->staff.members()) {
-        if (exhibit < 0 || (m.visit != exhibit && m.access != exhibit) || std::hypot(m.x - mx, m.y - my) >= 1.1f)
+        // (or one it crosses on the way to or from an exhibit inside it)
+        const bool through = (m.visit >= 0 && this->fences.exhibitAt(static_cast<int>(std::floor(m.outX)), static_cast<int>(std::floor(m.outY))) == exhibit) ||
+                             this->fences.exhibitAt(static_cast<int>(std::floor(m.x)), static_cast<int>(std::floor(m.y))) == exhibit;
+        if (exhibit < 0 || (m.visit != exhibit && m.access != exhibit && !through) || std::hypot(m.x - mx, m.y - my) >= 1.1f)
           continue;
         float px = m.x, py = m.y;
         for (size_t i = m.pathAt; i < m.path.size(); i++) {
@@ -3997,6 +4005,11 @@ Fences::Fit World::objectFit(const std::string &file, float x, float y, int faci
         if (const Fences::Exhibit *e = this->fences.exhibit(this->fences.exhibitAt(tx, ty)))
           if (e->tank) {
             const TankFlags &tf = this->tankFlagsOf(file);
+            // (the ladder first, whatever it is: 0x4e1589 before 0x4e15c0)
+            if (this->fences.byTankLadder(*e, tx, ty)) {
+              this->fitMessage = 10562;
+              return Fences::Fit::InTheWay;
+            }
             if (!tf.underwater && !tf.surface) {
               this->fitMessage = 10559;
               return Fences::Fit::Outside;
@@ -4004,10 +4017,6 @@ Fences::Fit World::objectFit(const std::string &file, float x, float y, int faci
             if (tf.surface && tf.depth > this->fences.waterLevel(*e)) {
               this->fitMessage = 10560;
               return Fences::Fit::Outside;
-            }
-            if (this->fences.byTankLadder(*e, tx, ty)) {
-              this->fitMessage = 10562;
-              return Fences::Fit::InTheWay;
             }
             if (tf.avoidEdges > 0 && this->fences.byTankWall(*e, tx, ty, tf.avoidEdges - 1)) {
               this->fitMessage = 10599;
@@ -6324,7 +6333,16 @@ World::UndoMoney World::undo() {
           // away by itself with what it cost, removeObject(it, price, 1, 0,
           // 1) - a tank wall piece alone, not the bulldozer's whole tank;
           // the tank it closed drained and gone with it)
+          const auto &e = u.edge;
+          const bool parts = this->fences.exhibitAt(e.alongX ? e.x : e.x - 1, e.alongX ? e.y - 1 : e.y) !=
+                             this->fences.exhibitAt(e.x, e.y);
           this->fences.remove(u.edge, this->worldMap, false);
+          // (each reshapes the exhibits as it goes, 0x50c3d8, while the
+          // gates still say which of two is the one inside)
+          if (parts) {
+            this->fences.updateExhibits(this->worldMap, date.day, date.month, date.year);
+            this->fences.dropOrphanGates();
+          }
         }
         m.construction += u.money;
         fences = true;
