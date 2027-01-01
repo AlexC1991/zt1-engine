@@ -197,7 +197,7 @@ void UiImage::ensureLoaded(SDL_Renderer *renderer) {
         }
       } else if (ext.empty() || ext == "ani") {
         this->animation =
-            this->resource_manager->getAnimation(this->image_path);
+            this->resource_manager->sharedAnimation(this->image_path);
       } else {
         this->image =
             this->resource_manager->getTexture(renderer, this->image_path);

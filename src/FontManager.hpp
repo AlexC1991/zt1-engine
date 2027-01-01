@@ -51,12 +51,25 @@ public:
   // Size of a texture from getStringTexture, in layout pixels
   void querySize(SDL_Texture *texture, int *w, int *h);
 
+  // ours: the texts drawn are kept to be drawn again, and the money, the date
+  // and the names keep making new ones: past kTextsKept of them, those not
+  // asked for in the last idleMs are let go
+  static constexpr size_t kTextsKept = 512;
+  void trimTexts(Uint64 idleMs);
+  size_t textsKept() const { return texture_cache.size(); }
+  // (moved on each time any are: what holds a text from frame to frame - a
+  // button - asks for it again)
+  uint32_t textsTrimmed() const { return trims; }
+
 private:
   StringLookup strings;
   float scale = 1.0f;
   std::unordered_map<std::string, TTF_Font *> fonts;
   std::unordered_map<std::string, SDL_Texture *> texture_cache;
-  std::unordered_map<SDL_Texture *, float> texture_scale;
+  struct Drawn { float scale = 1.0f; Uint64 used = 0; }; // (when last asked for)
+  std::unordered_map<SDL_Texture *, Drawn> texture_scale;
+  size_t trim_at = kTextsKept;
+  uint32_t trims = 0;
 
   TTF_Font *getFont(int fontId, int fontSizeId, float scale);
   void clearCache();

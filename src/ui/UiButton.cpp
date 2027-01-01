@@ -40,14 +40,14 @@ UiButton::UiButton(IniReader *ini_reader, ResourceManager *resource_manager,
   std::string animation_path = ini_reader->get(name, "animation");
   animation_path = animation_path.substr(0, animation_path.find(';'));
   if (!animation_path.empty()) {
-    this->animation = resource_manager->getAnimation(animation_path);
+    this->animation = resource_manager->sharedAnimation(animation_path); // (never freed here: one copy for all)
   }
 }
 
 void UiButton::chooseAnimation(size_t index) {
   std::vector<std::string> all = this->ini_reader->getList(this->name, "animation");
   if (index < all.size() && !all[index].empty())
-    if (Animation *a = this->resource_manager->getAnimation(all[index]))
+    if (Animation *a = this->resource_manager->sharedAnimation(all[index]))
       this->animation = a;
 }
 
@@ -184,6 +184,7 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
   const bool grey = this->isDisabled() && ini_reader->getList(name, "graycolor").size() == 3;
   if (!this->text_string.empty() &&
       (this->text == nullptr || grey != this->text_grey ||
+       this->text_trims != this->resource_manager->texts().textsTrimmed() ||
        (this->selected_updated && this->has_select_color))) {
     std::vector<std::string> color_values;
     this->text_grey = grey;
@@ -211,6 +212,7 @@ void UiButton::draw(SDL_Renderer *renderer, SDL_Rect *layout_rect) {
     this->text = this->resource_manager->getStringTexture(
         renderer, this->font, this->text_string, color,
         ini_reader->getInt(name, "fontsize", 0));
+    this->text_trims = this->resource_manager->texts().textsTrimmed();
     this->shadow = nullptr;
 
     this->selected_updated = false;

@@ -114,6 +114,10 @@ public:
   void getTextSize(SDL_Texture *texture, int *w, int *h) {
     font_manager.querySize(texture, w, h);
   }
+  // The texts kept for drawing again (FontManager::trimTexts)
+  FontManager &texts() { return font_manager; }
+  // How many animations are kept until the game ends (for the checks)
+  size_t animationsKept() const { return ownedAnimations.size(); }
   std::string getString(uint32_t string_id);
 
   bool hasResource(const std::string &resource_name_raw);

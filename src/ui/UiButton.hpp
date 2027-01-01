@@ -131,6 +131,7 @@ private:
   std::shared_ptr<std::vector<UiButton *>> radio_group;
   std::string text_string = "";
   SDL_Texture *text = nullptr;
+  uint32_t text_trims = 0; // (FontManager::textsTrimmed when it was asked for)
   SDL_Texture *shadow = nullptr;
   int font = 0;
   Animation *animation = nullptr;

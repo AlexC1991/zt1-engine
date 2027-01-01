@@ -173,6 +173,11 @@ public:
   // Without it a long look around a big zoo zoomed in ran out of memory.
   static void trimZoomedIn();
   static size_t zoomedInBytes();
+  // ours: and what the normal-size ones take, with their own budget - every
+  // frame of every guest's outfit ever drawn was kept, and a full zoo left
+  // running for two years held 4 GB of them (8 GB on OpenGL)
+  static size_t normalBytes();
+  static size_t normalBudget();
   // ours: what all the animations hold - their source frames, their
   // normal and lit textures, the zoomed-in ones - for finding where the
   // memory goes (the tour check prints it)
@@ -229,6 +234,14 @@ private:
   // drawn in - for keeping them all within a budget (trimZoomedIn)
   size_t hi_bytes = 0;
   uint32_t hi_drawn = 0;
+  // ours: the same of its normal-size map-art frames (textures and
+  // textures_lit, made one at a time as they're drawn: makeLazyFrame)
+  size_t plain_bytes = 0;
+  uint32_t plain_drawn = 0;
+  void countPlain(SDL_Texture *t);
+  void forgetPlain();
+  void releasePlain();
+  static void trimPlain();
   void releaseHi();
   // ours: its HD frames come from the background loader (HdArt::
   // requestFrames) under this number; each zoomed-in direction's level

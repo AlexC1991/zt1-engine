@@ -11,7 +11,7 @@ namespace {
 Animation *loadPart(IniReader *ini, ResourceManager *rm, const std::string &name,
                     const char *key) {
   std::string path = ini->get(name, key);
-  return path.empty() ? nullptr : rm->getAnimation(path);
+  return path.empty() ? nullptr : rm->sharedAnimation(path);
 }
 
 void partSize(Animation *a, int *w, int *h) {

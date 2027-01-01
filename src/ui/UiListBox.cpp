@@ -61,7 +61,7 @@ UiListBox::UiListBox(IniReader* ini_reader, ResourceManager* resource_manager, s
         this->visible_items = std::max(1, (dy - border * 2) / item_height);
     }
     if (this->toggle_select)
-        this->checkbox = resource_manager->getAnimation("ui/sharedui/checkbx/checkbx");
+        this->checkbox = resource_manager->sharedAnimation("ui/sharedui/checkbx/checkbx");
 
     SDL_Log("Created UiListBox: %s (id=%d, %dx%d, visible=%d items)",
             name.c_str(), id, dx, dy, visible_items);
@@ -397,7 +397,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
                 // The row's icon in the mini-icon column, as the plain rows'
                 if (!item.iconArt && !item.iconTex && !item.loadAttempted) {
                     if (item.iconPath.find('.') == std::string::npos)
-                        item.iconArt = resource_manager->getAnimation(item.iconPath);
+                        item.iconArt = resource_manager->sharedAnimation(item.iconPath);
                     if (!item.iconArt)
                         item.iconTex = loadIconTexture(renderer, item.iconPath);
                     item.loadAttempted = true;
@@ -492,7 +492,7 @@ void UiListBox::draw(SDL_Renderer* renderer, SDL_Rect* layout_rect) {
             // Use the UI animation path: it receives the same HD/upscale
             // handling as the rest of the interface, including show tricks.
             if (item.iconPath.find('.') == std::string::npos)
-                item.iconArt = resource_manager->getAnimation(item.iconPath);
+                item.iconArt = resource_manager->sharedAnimation(item.iconPath);
             if (!item.iconArt)
                 item.iconTex = loadIconTexture(renderer, item.iconPath);
             item.loadAttempted = true;

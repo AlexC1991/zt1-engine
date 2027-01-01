@@ -72,6 +72,28 @@ void FontManager::clearCache() {
     if (entry.second)
       SDL_DestroyTexture(entry.second);
   texture_cache.clear();
+  texture_scale.clear();
+}
+
+void FontManager::trimTexts(Uint64 idleMs) {
+  const Uint64 now = SDL_GetTicks();
+  bool any = false;
+  for (auto it = texture_cache.begin(); it != texture_cache.end();) {
+    auto drawn = texture_scale.find(it->second);
+    if (drawn != texture_scale.end() && now - drawn->second.used < idleMs) {
+      ++it;
+      continue;
+    }
+    if (drawn != texture_scale.end())
+      texture_scale.erase(drawn);
+    SDL_DestroyTexture(it->second);
+    it = texture_cache.erase(it);
+    any = true;
+  }
+  if (any)
+    ++trims;
+  // (not looked through again for every new text when all are in use)
+  trim_at = std::max(kTextsKept, texture_cache.size() + kTextsKept / 2);
 }
 
 TTF_Font *FontManager::getFont(int fontId, int fontSizeId, float scale) {
@@ -194,7 +216,11 @@ void FontManager::querySize(SDL_Texture *texture, int *w, int *h) {
   if (texture)
     ZT_QueryTexture(texture, nullptr, nullptr, &tw, &th);
   auto it = texture_scale.find(texture);
-  float s = it != texture_scale.end() ? it->second : 1.0f;
+  float s = 1.0f;
+  if (it != texture_scale.end()) {
+    s = it->second.scale;
+    it->second.used = SDL_GetTicks();
+  }
   if (w)
     *w = static_cast<int>(tw / s + 0.5f);
   if (h)
@@ -217,8 +243,12 @@ SDL_Texture *FontManager::getStringTexture(SDL_Renderer *renderer, int fontId,
      << (withShadow ? "" : "ns_") << string;
   std::string key = ss.str();
   auto cached = texture_cache.find(key);
-  if (cached != texture_cache.end())
+  if (cached != texture_cache.end()) {
+    texture_scale[cached->second].used = SDL_GetTicks();
     return cached->second;
+  }
+  if (texture_cache.size() >= trim_at)
+    trimTexts(10000);
 
   auto render = [&](SDL_Color c) {
     return smooth ? TTF_RenderText_Blended(font, string.c_str(), 0, c)
@@ -260,7 +290,7 @@ SDL_Texture *FontManager::getStringTexture(SDL_Renderer *renderer, int fontId,
     // Drawn at the size it was rendered for, pixel for pixel
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     texture_cache[key] = texture;
-    texture_scale[texture] = scale;
+    texture_scale[texture] = {scale, SDL_GetTicks()};
   }
   return texture;
 }

@@ -97,6 +97,16 @@ int runHudClockChecks(World &world,UiGameScreen &hud,ResourceManager *rm,SDL_Ren
     auto money=box(1016),date=box(1030);
     check(width<=money.w && date.x+date.w<=money.x,"large balance fits beside the clock without wrapping");
     cash->setText(saved);
+    // (the money said thousands of ways: the old ones let go, the bar drawn
+    // the same after as before)
+    capture("clock-texts-before");auto *before=IMG_Load((out+"/clock-texts-before.png").c_str());FontManager &texts=rm->texts();size_t most=0;
+    for(int i=0;i<3000;++i){rm->getStringTexture(renderer,1017,"$"+std::to_string(i)+",250",{83,219,83,255},1018);
+      if(i%500==499)texts.trimTexts(0);most=std::max(most,texts.textsKept());}
+    check(most<1100 && texts.textsKept()<100,"old texts are let go");
+    capture("clock-texts-after");auto *after=IMG_Load((out+"/clock-texts-after.png").c_str());bool same=before && after && before->w==after->w && before->h==after->h;
+    for(int y=0;same && y<before->h;++y)same=!SDL_memcmp(static_cast<char*>(before->pixels)+y*before->pitch,static_cast<char*>(after->pixels)+y*after->pitch,size_t(before->w)*4);
+    check(same,"the bar is drawn the same once its texts were let go");
+    if(before)SDL_DestroySurface(before);if(after)SDL_DestroySurface(after);
   }
   check(click(1072)==UiAction::HUD_PLAY,"native Play input remains available with clock");
   pause(false);capture("clock-running");

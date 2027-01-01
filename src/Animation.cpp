@@ -101,6 +101,12 @@ size_t hiBudget() {
   }();
   return budget;
 }
+// ours: the same for the normal-size map art (trimPlain): what each takes with
+// the driver's own share of a small texture, and those next to be let go
+std::unordered_set<Animation *> g_plainHolders;
+size_t g_plainBytes = 0;
+std::vector<Animation *> g_plainIdle;
+size_t plainCost(SDL_Texture *t) { return ((ArtScaler::textureBytes(t) + 4095) & ~size_t(4095)) + 2048; }
 } // namespace
 
 uint64_t Animation::nextLoaderId() { return g_nextLoaderId++; }
@@ -230,7 +236,7 @@ bool Animation::sameArt(const Animation &o) const {
 
 std::string Animation::memoryStats() {
   std::lock_guard<std::mutex> lock(g_liveMutex);
-  size_t surfaces = 0, frames = 0, normal = 0, lit = 0, hi = 0;
+  size_t surfaces = 0, frames = 0, normal = 0, lit = 0, hi = 0, count = 0;
   for (const Animation *a : g_live) {
     for (const auto &[key, list] : a->surfaces)
       for (const SDL_Surface *s : list)
@@ -241,6 +247,9 @@ std::string Animation::memoryStats() {
     normal += textureBytes(a->textures);
     lit += textureBytes(a->textures_lit);
     hi += textureBytes(a->textures_hi) + textureBytes(a->textures_lit_hi);
+    for (const auto *set : {&a->textures, &a->textures_lit, &a->textures_hi, &a->textures_lit_hi})
+      for (const auto &[key, list] : *set)
+        count += std::count_if(list.begin(), list.end(), [](const SDL_Texture *t) { return t != nullptr; });
   }
   size_t packedBytes = 0, packedFrames = 0;
   for (const Animation *a : g_live)
@@ -252,8 +261,8 @@ std::string Animation::memoryStats() {
       }
     }
   char out[320];
-  std::snprintf(out, sizeof out, "%zu animations; source frames packed %zu (%zu MB), unpacked %zu (%zu MB); textures: normal %zu MB, lit %zu MB, zoomed-in %zu MB",
-                g_live.size(), packedFrames, packedBytes >> 20, frames, surfaces >> 20, normal >> 20, lit >> 20, hi >> 20);
+  std::snprintf(out, sizeof out, "%zu animations; source frames packed %zu (%zu MB), unpacked %zu (%zu MB); %zu textures: normal %zu MB, lit %zu MB, zoomed-in %zu MB",
+                g_live.size(), packedFrames, packedBytes >> 20, frames, surfaces >> 20, count, normal >> 20, lit >> 20, hi >> 20);
   return out;
 }
 
@@ -273,6 +282,78 @@ void Animation::releaseHi() {
   ++textureGen;
 }
 
+void Animation::countPlain(SDL_Texture *t) {
+  if (!t)
+    return;
+  const size_t bytes = plainCost(t);
+  this->plain_bytes += bytes;
+  g_plainBytes += bytes;
+  g_plainHolders.insert(this);
+}
+
+// Its normal-size textures gone, or another's now: no longer counted
+void Animation::forgetPlain() {
+  g_plainBytes -= std::min(g_plainBytes, this->plain_bytes);
+  this->plain_bytes = 0;
+  g_plainHolders.erase(this);
+}
+
+// Its normal-size frames let go, each made again when it's next drawn: the
+// sets keep their places (null: makeLazyFrame), so what remembers a set
+// (framesMemo) still finds it. One that couldn't be made again is kept
+void Animation::releasePlain() {
+  for (auto *set : {&this->textures, &this->textures_lit})
+    for (auto &[direction, frames] : *set)
+      for (size_t i = 0; i < frames.size(); i++) {
+        int w = 0, h = 0;
+        if (frames[i] && this->sourceSize(direction, i, w, h)) {
+          SDL_DestroyTexture(frames[i]);
+          frames[i] = nullptr;
+        }
+      }
+  this->forgetPlain();
+}
+
+size_t Animation::normalBytes() { return g_plainBytes; }
+
+// (256 MB: several times what a busy zoo's view needs at once;
+// ZT_ART_BUDGET_MB sets another, for checks)
+size_t Animation::normalBudget() {
+  static const size_t budget = [] {
+    const char *mb = std::getenv("ZT_ART_BUDGET_MB");
+    return (mb && std::atoi(mb) > 0 ? size_t(std::atoi(mb)) : size_t(256)) << 20;
+  }();
+  return budget;
+}
+
+// Past the budget: the ones drawn longest ago let go, down to three quarters
+// of it, never one drawn in the last frame - a millisecond's worth a frame,
+// so no frame waits for thousands of them
+void Animation::trimPlain() {
+  if (g_plainIdle.empty()) {
+    if (g_plainBytes <= normalBudget())
+      return;
+    for (Animation *a : g_plainHolders)
+      if (a->plain_drawn + 1 < g_hiFrame)
+        g_plainIdle.push_back(a);
+    // (the last first off the back)
+    std::sort(g_plainIdle.begin(), g_plainIdle.end(),
+              [](const Animation *a, const Animation *b) { return a->plain_drawn > b->plain_drawn; });
+  }
+  const Uint64 from = SDL_GetPerformanceCounter(), most = SDL_GetPerformanceFrequency() / 1000;
+  while (!g_plainIdle.empty() && SDL_GetPerformanceCounter() - from < most) {
+    if (g_plainBytes <= normalBudget() / 4 * 3) {
+      g_plainIdle.clear();
+      return;
+    }
+    Animation *a = g_plainIdle.back();
+    g_plainIdle.pop_back();
+    // (gone since, or drawn again)
+    if (g_plainHolders.count(a) && a->plain_drawn + 1 < g_hiFrame)
+      a->releasePlain();
+  }
+}
+
 void Animation::setGradualZoomedIn(bool on) { g_hiGradual = on; }
 
 void Animation::releaseAllTextures() {
@@ -288,6 +369,7 @@ void Animation::releaseAllTextures() {
         if (t)
           SDL_DestroyTexture(t);
     a->textures.clear();
+    a->forgetPlain();
     a->releaseHi();
     a->releaseLighting();
   }
@@ -298,6 +380,7 @@ void Animation::trimZoomedIn() {
   g_hiSpentMs = 0;
   HdArt::loaderTick();
   trimSources();
+  trimPlain();
   const float zoom = RenderSettings::lastWorldZoom;
   const int level = zoom >= 2.4f ? 4 : zoom <= 2.1f ? 2 : g_hdLevel;
   if (level != g_hdLevel) {
@@ -629,6 +712,7 @@ Animation &Animation::operator=(Animation &&other) noexcept {
     releaseHi();
     releaseLighting();
     releaseSources();
+    forgetPlain();
     for (AnchorMemo &m : this->anchorMemo)
       m = AnchorMemo{};
     textures_lit=std::move(other.textures_lit);textures_lit_hi=std::move(other.textures_lit_hi);
@@ -690,6 +774,13 @@ Animation &Animation::operator=(Animation &&other) noexcept {
       this->hi_bytes = other.hi_bytes;
       other.hi_bytes = 0;
     }
+    this->plain_drawn = other.plain_drawn;
+    if (other.plain_bytes) {
+      g_plainHolders.erase(&other);
+      g_plainHolders.insert(this);
+      this->plain_bytes = other.plain_bytes;
+      other.plain_bytes = 0;
+    }
     // (and its packed frames, with their unpacked ones' count)
     this->packed = std::move(other.packed);
     other.packed.clear();
@@ -711,6 +802,7 @@ Animation::~Animation() {
   releaseSources();
   releaseHi();
   releaseLighting();
+  forgetPlain();
   if (onRelease) onRelease();
   for (auto surface_list : this->surfaces) {
     for (SDL_Surface *surface : surface_list.second) {
@@ -1220,6 +1312,7 @@ void Animation::makeLazyFrame(SDL_Renderer *renderer, std::vector<SDL_Texture *>
   if (!t)
     SDL_Log("Warning: Failed to create texture: %s", SDL_GetError());
   frames[index] = t;
+  this->countPlain(t);
   if (clean)
     SDL_DestroySurface(clean);
 }
@@ -1238,6 +1331,8 @@ std::vector<SDL_Texture *> *Animation::frameTextures(SDL_Renderer *renderer,
   const bool relight=this->world_art && !blackIsBody && RenderSettings::relightWorld && Features::dayNightLighting && paletteShadows;
   auto &set = relight ? (hi?textures_lit_hi:textures_lit) : (hi?this->textures_hi:this->textures);
   const bool lazy = !hi && !this->upscale && this->world_art;
+  if (lazy)
+    this->plain_drawn = g_hiFrame;
   // ours: HD frames at the zoom's level (a shader mod's art shader takes
   // them at 4x, as it always has)
   const bool hdBacked = hi && !this->hd_dir.empty() && HdArt::active();
@@ -1451,6 +1546,8 @@ std::vector<SDL_Texture *> *Animation::frameTextures(SDL_Renderer *renderer,
       g_hiBytes += bytes;
       g_hiHolders.insert(this);
     }
+    if (lazy)
+      this->countPlain(t);
     frames.push_back(t);
     if(clean)SDL_DestroySurface(clean);
   }

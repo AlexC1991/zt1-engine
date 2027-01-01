@@ -228,3 +228,14 @@ double processWorkingSetMb() {
 #endif
     return 0.0;
 }
+
+// ours: and what it has reserved in all, the graphics driver's own copies
+// among it (the soak check)
+double processCommitMb() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&pmc), sizeof(pmc)))
+        return static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+#endif
+    return 0.0;
+}
