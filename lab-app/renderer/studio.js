@@ -190,8 +190,8 @@ function stItemName(it) {
 async function stProblems(m) {
   if (ST.problems && ST.problems.folder === m.folder) return ST.problems.list;
   const list = [];
-  if (!(MK.picture && MK.picture.folder === m.folder && MK.picture.url)) list.push({ level: 'hint', text: 'No picture: the Mod Menu shows an empty box beside it.', node: 'about' });
-  if (!(m.about || '').trim()) list.push({ level: 'hint', text: 'No About: players read it in the Mod Menu.', node: 'about' });
+  if (!(MK.picture && MK.picture.folder === m.folder && MK.picture.url)) list.push({ level: 'hint', text: 'No picture: the Mods page shows an empty box beside it.', node: 'about' });
+  if (!(m.about || '').trim()) list.push({ level: 'hint', text: 'No About: players read it in the Mods page.', node: 'about' });
   const c = MK.contents && MK.contents.folder === m.folder ? MK.contents : null;
   if (c && c.ztds) for (const z of c.ztds) if (z.bad) list.push({ level: 'bad', text: `${z.file} isn't a .ztd the game can read.`, node: 'files' });
   for (const a of AN.list || []) {

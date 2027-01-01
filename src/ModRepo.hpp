@@ -62,6 +62,11 @@ std::string installedVersion(const Mod &mod, const Part &part);
 // ours: the mod's picture from the catalogue kept in its folder
 // (<mod>/.modrepo/picture.png), for Your mods - done after each download
 void keepPicture(const Mod &m);
+// ours: for the ZT1 Launcher, without a window (zt1-engine.exe --mod-repo):
+// "list" prints {"ok": true, "catalogue": <the DLL's own>}; "install" prints
+// {"done": n, "total": n} as it goes, then {"ok": true}; what went wrong is
+// {"ok": false, "message": "..."}. The program's exit code
+int cli(const std::string &what, const std::string &mod, const std::string &part);
 
 } // namespace ModRepo
 

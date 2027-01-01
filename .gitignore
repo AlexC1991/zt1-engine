@@ -12,6 +12,8 @@ __pycache__/
 
 # The Lab app (lab-app/): its packages, and what packing it leaves behind
 lab-app/node_modules/
+launcher-app/node_modules/
+launcher-app/.pack/
 zt1-engine-lab.exe
 zt1-engine-play.exe
 lab-app/clangd/
@@ -61,6 +63,8 @@ lab-app/_*
 /engine-build-resources/publish_release.py
 /engine-build-resources/coderook_release.py
 /engine-build-resources/pack_lab.py
+/engine-build-resources/pack_launcher.py
+/engine-build-resources/sign_launcher_list.js
 /engine-build-resources/sign_engine_update.js
 /engine-build-resources/sign_lab_update.js
 /engine-build-resources/vendor_ghidra.py

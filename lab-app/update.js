@@ -153,7 +153,7 @@ function matches(file, m) {
 // ZT1_LAB_UPDATE_TEST=1 looks, verifies and downloads - even in a checkout -
 // but never installs.
 // (off: why this Lab never updates - a test release - else '')
-function controller({ app, send, spawn, launchHelper, log = () => {}, off = '', services = {} }) {
+function controller({ app, send, spawn, launchHelper, log = () => {}, off = '', launcher = false, services = {} }) {
   const TEST = !!process.env.ZT1_LAB_UPDATE_TEST;
   const pendingDir = path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'zt1-lab-updater', 'pending');
   const st = { state: 'idle', message: '', version: null, file: null, manifest: null, installing: false,
@@ -163,7 +163,7 @@ function controller({ app, send, spawn, launchHelper, log = () => {}, off = '', 
   const fileMatches = services.matches || matches;
   let timer = null, lastCheck = 0, busy = false;
 
-  const publicState = () => ({ state: st.state, message: st.message, version: st.version, current: app.getVersion(), test: TEST,
+  const publicState = () => ({ state: st.state, message: st.message, version: st.version, current: app.getVersion(), test: TEST, launcher,
     bytes:st.bytes, total:st.total, bytesPerSecond:st.bytesPerSecond, etaSeconds:st.etaSeconds, source:st.source });
   function set(state, message, extra = {}) {
     Object.assign(st, { state, message }, extra);
@@ -202,10 +202,12 @@ function controller({ app, send, spawn, launchHelper, log = () => {}, off = '', 
     if (busy || st.installing) return publicState();
     busy = true;
     lastCheck = Date.now();
+    let found = false;
     try {
       const kept = { state:st.state, message:st.message, version:st.version, file:st.file };
       set('checking', 'Checking for updates…', {bytes:0,total:0,bytesPerSecond:0,etaSeconds:null});
       const m = validate(await readRelease());
+      found = true;
       const current = app.getVersion();
       if (compareVersions(m.version, current) <= 0) {
         set('current', 'All updated.', { version: null, file:null, manifest:null, source:m.base });
@@ -227,8 +229,15 @@ function controller({ app, send, spawn, launchHelper, log = () => {}, off = '', 
       }
       schedule(30 * 60 * 1000);
     } catch (e) {
+      // (the last Alpha: once the launcher has the releases, there's no list
+      // here to find, and that isn't a fault)
+      if (!found && /HTTP 404/.test(e.message)) {
+        set('current', 'All updated.', { version: null, file: null, manifest: null });
+        schedule(30 * 60 * 1000);
+      } else {
       set('error', `Couldn't update: ${e.message} (trying again in 5 minutes)`);
       schedule(5 * 60 * 1000);
+      }
     } finally {
       busy = false;
     }

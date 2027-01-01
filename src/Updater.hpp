@@ -39,6 +39,10 @@ bool official();
 // A test release (ZT1_TEST_BUILD): made to be tried before it's published -
 // it never updates, and keeps its own settings, saves and mods
 bool testBuild();
+// addition: a copy the ZT1 Launcher put here (its zt1-package.json is beside
+// the exe) or opened (ZT1_LAUNCHER): updates and the Mod Menu are the
+// launcher's there
+bool fromLauncher();
 
 // Whether this copy can update itself (an official install); why not
 bool possible(std::string *why);
@@ -56,6 +60,7 @@ struct Snapshot {
   uint64_t downloadedBytes = 0, totalBytes = 0;
   double bytesPerSecond = 0, secondsRemaining = -1;
   std::string status;
+  bool lastAlpha = false; // (see lastAlpha)
 };
 Snapshot snapshot();
 // Download only after the player accepts the signed release offer.
@@ -64,6 +69,15 @@ State state();
 std::string status();
 // An available or downloaded release to offer once (Check now offers again).
 bool takeOffer(Release &out);
+// addition: this is the last Alpha that updates itself: the releases after it
+// are the ZT1 Launcher's (launcher-app/). True once it's been looked for and no
+// newer Alpha is on offer (or looking at startup is switched off), in a copy
+// that updates itself
+bool lastAlpha();
+// Where the launcher is
+extern const char *const launcherPage;
+// To say so by itself, once
+bool takeGoodbye();
 // The player said not to be asked about this one again
 void skip(const Release &r);
 // Run the ready installer now (relaunching the game): quit after

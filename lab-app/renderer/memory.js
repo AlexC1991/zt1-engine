@@ -459,7 +459,11 @@ Object.assign(ACTIONS, {
     for (let k = 0; k < 16 && open && open.error && /no zoo runs/.test(open.error); k++) {
       // (confirm.lyt's OK at 528,352, confirmm's at 836,448 - the birth
       // donations come on confirm, the freeform donations on confirmm)
-      await ACTIONS.playSteps(k % 2 ? 'click 528 352; wait 1500' : 'click 836 448; wait 1500');
+      // (and the middle one wherever the window's size puts it: measured, its
+      // OK at 946,500 of 1904x897)
+      const pic = await lab.playShot(base + '.loaded.png', 'original');
+      const mid = pic && pic.width ? `click ${(pic.width >> 1) - 6} ${(pic.height >> 1) + 52}; wait 1500` : 'click 836 448; wait 1500';
+      await ACTIONS.playSteps([mid, 'click 836 448; wait 1500', 'click 528 352; wait 1500'][k % 3]);
       const a = await liveRead();
       await sleep(1500);
       const b = await liveRead();

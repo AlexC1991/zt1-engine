@@ -287,6 +287,13 @@ const int kLabelX = 196, kControlX = 356, kControlW = 254, kRowsY = 58;
 // (whether the window being made has the Game page: a zoo's open)
 bool g_makingInGame = true;
 
+// addition: opened by the ZT1 Launcher, which has the mods and the updates:
+// no Mods or Updates page here, and no Shaders with no shader mod on
+bool launchersPage(int page) {
+  return Updater::fromLauncher() &&
+         (page == kMods || page == kModSet || page == kUpdates || (page == kShaders && Shaders::all().empty()));
+}
+
 // Which page each extra is on (any other: Gameplay). This window's own
 // switch is Controls' Game Options row, not a tick box of its own
 int extraPage(const std::string &name) {
@@ -297,6 +304,8 @@ int extraPage(const std::string &name) {
     return kControls;
   if (name == "updatechecks")
     return kUpdates;
+  if (name == "infinitemoney" && Updater::fromLauncher())
+    return kGameplay; // (no Mods page there)
   if (name == "mods" || name == "modmenu" || name == "infinitemoney")
     return kMods;
   return kGameplay;
@@ -461,6 +470,8 @@ std::string optionsLayout() {
   std::vector<int> tabs;
   int tabRow = 0;
   for (int p : kTabPages) {
+    if (launchersPage(p))
+      continue;
     int id = kTabFirst + p;
     tabs.push_back(id);
     // (no zoo open: no Game page, the rest closed up)
@@ -829,6 +840,42 @@ int UiOptions::updateChecks(SDL_Renderer *renderer, ResourceManager *rm, const s
   bool wasDrag = Features::dragWindows;
   Features::dragWindows = false; // deterministic centring, without saving it
   SDL_Rect screen{0, 0, 800, 600};
+  // (ZT1_LAUNCHER set: as the launcher opens the game)
+  if (Updater::fromLauncher()) {
+    for (bool inGame : {false, true}) {
+      UiOptions options(rm);
+      options.open(inGame, kMods);
+      check(options.layout && options.shownPage() == (inGame ? kGame : kDisplay), "launcher: asked for Mods, the first page opens");
+      if (!options.layout) continue;
+      for (int page : {kMods, kUpdates, kModSet})
+        check(!options.layout->getElementById(kTabFirst + page), std::string("launcher: no tab for ") + kPageNames[page]);
+      for (int page : {kDisplay, kGraphics, kSound, kControls, kAccess, kGameplay}) {
+        options.showPage(page);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255); SDL_RenderClear(renderer);
+        options.draw(renderer, &screen);
+        check(options.shownPage() == page, std::string("launcher: page ") + kPageNames[page]);
+        bool none = true;
+        for (UiElement *e : options.layout->getChildren())
+          if (const int p = pageOf(e->getId()); p == kMods || p == kModSet || p == kUpdates) none = none && e->isHidden();
+        check(none, std::string("launcher: nothing of Mods or Updates on ") + kPageNames[page]);
+        if (page == kGameplay || page == kDisplay)
+          if (SDL_Surface *image = SDL_CreateSurface(800, 600, SDL_PIXELFORMAT_ARGB8888)) {
+            if (ZT_RenderReadPixels(renderer, &screen, SDL_PIXELFORMAT_ARGB8888, image->pixels, image->pitch) == 0)
+              IMG_SavePNG(image, (out + "/launcher-" + (inGame ? "zoo-" : "menu-") + kPageNames[page] + ".png").c_str());
+            SDL_DestroySurface(image);
+          }
+      }
+      int row = 0, at = -1;
+      for (const Features::Switch &f : Features::all())
+        if (extraPage(f.name) == kGameplay) {
+          if (std::string(f.name) == "infinitemoney") at = row;
+          ++row;
+        }
+      check(at >= 0 && options.layout->getElementById(pageId(kGameplay, kSwitchFirst + at)), "launcher: infinite money is on Gameplay");
+    }
+    Features::dragWindows = wasDrag;
+    return failed;
+  }
   for (bool inGame : {false, true}) {
     UiOptions options(rm);
     options.open(inGame, kMods);
@@ -1301,7 +1348,8 @@ void UiOptions::showUpdates() {
   const bool working = st == Updater::State::Checking || st == Updater::State::Downloading ||
                        st == Updater::State::Verifying || st == Updater::State::Installing;
   // The switch keeps a stable label; changing status has its own line below.
-  std::string said = can ? Updater::status() : "Updates aren't available in this copy.";
+  std::string said = can ? Updater::status()
+                         : Updater::fromLauncher() ? "Updates are in the ZT1 Launcher." : "Updates aren't available in this copy.";
   if (can && offered && this->inGame)
     said += "\nReturn to the main menu to review and install this update.";
   if (UiText *t = dynamic_cast<UiText *>(this->layout->getElementById(pageId(kUpdates, kUpdateStatus))))
@@ -1309,6 +1357,7 @@ void UiOptions::showUpdates() {
   this->about[pageId(kUpdates, kSwitchTextFirst + row)] = this->about[pageId(kUpdates, kSwitchFirst + row)] =
       can ? "Check for a new version whenever this installed copy starts. Turn this off to use Check now only. "
             "A downloaded update is installed only when you choose to update."
+          : Updater::fromLauncher() ? std::string("The ZT1 Launcher looks for new versions and puts them in.")
           : "This copy doesn't update itself (" + why +
                 "). The Game Build zip, a checkout, a test release and the Lab's Play don't: get the new version from "
                 "the releases, or install the game with its setup.exe.";
@@ -1449,6 +1498,8 @@ void UiOptions::showGameTimeSwitch() {
 }
 
 void UiOptions::setPage(int page) {
+  if (launchersPage(page))
+    page = kGame;
   if (!this->inGame && page == kGame)
     page = kDisplay;
   this->page = page;
@@ -1532,18 +1583,22 @@ void UiOptions::wire() {
   // of the main menu's, coming back here: greyed in a zoo)
   if (UiButton *b = button(pageId(kMods, kModMenu))) {
     b->setLabel("Mod Menu");
-    b->setDisabled(this->inGame || !Features::modMenu);
-    b->onClick = [this] {
-      if (this->inGame || !Features::modMenu)
+    // (addition: with the ZT1 Launcher, mods are added and found there)
+    const bool here = Features::modMenu && !Updater::fromLauncher();
+    b->setDisabled(this->inGame || !here);
+    b->onClick = [this, here] {
+      if (this->inGame || !here)
         return;
       this->pending = UiAction::STARTUP_ZOO_ITEMS;
       this->close();
     };
   }
-  text(pageId(kMods, kModMenuText), this->inGame ? "Each mod's details and pictures (from the main menu)."
+  text(pageId(kMods, kModMenuText), Updater::fromLauncher() ? "Add and find mods in the ZT1 Launcher."
+                                    : this->inGame ? "Each mod's details and pictures (from the main menu)."
                                                  : "Each mod's details and pictures, and its folder.");
   describe({pageId(kMods, kModMenu), pageId(kMods, kModMenuText)},
-           this->inGame ? "The Mod Menu opens from the main menu's Game Options."
+           Updater::fromLauncher() ? "The ZT1 Launcher's Mods page has each mod's details and pictures, and more to download."
+           : this->inGame ? "The Mod Menu opens from the main menu's Game Options."
                         : "Each mod's name, author, what it changes and pictures of it; a different mods folder.");
   this->showMods();
   this->showShaders();

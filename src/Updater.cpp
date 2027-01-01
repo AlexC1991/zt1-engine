@@ -306,11 +306,15 @@ bool verifyUpdateSignature(const std::string &message, const std::string &encode
 // read (taking the first that answered, CodeRook still offered the last
 // release while a new one's files were uploading there, though GitHub had the
 // new one). ZT1_UPDATE_FEED, a folder URL ending in /, takes their place: for
-// trying an update out
-bool lookUp(Updater::Release &out) {
+// trying an update out.
+// none: a feed's server answered that it has no such file, and no feed had a
+// bad one (the last Alpha: once the ZT1 Launcher has the releases, there's no
+// list here to find, and that isn't a fault)
+bool lookUp(Updater::Release &out, bool &none) {
+  none = false;
 #ifdef _WIN32
   Updater::Release best;
-  bool found = false;
+  bool found = false, bad = false;
   std::vector<Feed> feeds(std::begin(kFeeds), std::end(kFeeds));
   if (const char *test = std::getenv("ZT1_UPDATE_FEED"))
     feeds = {{"ZT1_UPDATE_FEED", test, "latest.yml"}};
@@ -318,6 +322,7 @@ bool lookUp(Updater::Release &out) {
     std::string yml, why;
     if (!httpGet(std::string(f.base) + f.yml, &yml, nullptr, why)) {
       SDL_Log("[Updater] %s: %s", f.name, why.c_str());
+      none = none || why == "the server answered 404";
       continue;
     }
     out.version = ymlValue(yml, "version");
@@ -355,7 +360,9 @@ bool lookUp(Updater::Release &out) {
       continue;
     }
     SDL_Log("[Updater] %s: latest.yml is invalid or its update signature is not trusted", f.name);
+    bad = true;
   }
+  none = none && !found && !bad;
   if (found)
     out = best;
   return found;
@@ -473,7 +480,12 @@ bool lookOnce() {
   }
   setState(Updater::State::Checking, "Checking for Updates");
   Updater::Release release;
-  if (!lookUp(release)) {
+  bool none = false;
+  if (!lookUp(release, none)) {
+    if (none) {
+      setState(Updater::State::UpToDate, "All updated");
+      return true;
+    }
     setState(Updater::State::Failed, "Could not check for updates. Check your connection and try again.");
     return false;
   }
@@ -613,11 +625,22 @@ const char *version() { return ZT1_VERSION; }
 bool official() { return ZT1_OFFICIAL_BUILD != 0; }
 bool testBuild() { return ZT1_TEST_BUILD != 0; }
 
+bool fromLauncher() {
+  static const bool is = [] {
+    std::error_code ec;
+    const char *said = std::getenv("ZT1_LAUNCHER");
+    return (said && *said) || fs::exists(fs::path(Paths::appDir()) / "zt1-package.json", ec);
+  }();
+  return is;
+}
+
 bool possible(std::string *why) {
   std::string w;
   // (a test release never updates: it's tried before the release is put up,
   // and the published copy is the one that updates)
-  if (testBuild())
+  if (fromLauncher())
+    w = "updates come from the ZT1 Launcher";
+  else if (testBuild())
     w = "none in a test build: the published release is the one that updates";
   else if (!official())
     w = "none in a build of your own";
@@ -681,6 +704,31 @@ bool takeOffer(Release &out) {
   return true;
 }
 
+const char *const launcherPage = "https://github.com/AlexC1991/zt1-engine/releases/latest";
+// (g_lock is held)
+static bool lastAlphaLocked() {
+  static const bool updates = possible(nullptr);
+  return updates && !g_available && !g_ready && !g_installing && !g_downloadRequested &&
+         (g_state == State::UpToDate || g_state == State::Off); // (not when it couldn't look: that says so)
+}
+bool lastAlpha() {
+  std::lock_guard<std::mutex> g(g_lock);
+  return lastAlphaLocked();
+}
+bool takeGoodbye() {
+  static bool asked = false;
+  if (asked || !lastAlpha())
+    return false;
+  asked = true;
+  const fs::path said = fs::path(Paths::dataDir()) / "last-alpha.txt";
+  std::error_code ec;
+  if (fs::exists(said, ec))
+    return false;
+  fs::create_directories(said.parent_path(), ec);
+  std::ofstream(said) << version() << "\n";
+  return true;
+}
+
 void skip(const Release &r) {
   {
     std::ofstream out(skipFile(), std::ios::trunc);
@@ -740,6 +788,7 @@ Snapshot snapshot() {
   value.bytesPerSecond = g_speed;
   value.secondsRemaining = g_speed > 0 && g_total >= g_downloaded ? (g_total - g_downloaded) / g_speed : -1;
   value.status = g_status;
+  value.lastAlpha = lastAlphaLocked();
   return value;
 }
 
@@ -789,7 +838,8 @@ int checkNowCli(bool installIt) {
     return 3;
   }
   Release r;
-  if (!lookUp(r)) {
+  bool none = false;
+  if (!lookUp(r, none)) {
     SDL_Log("[Updater] no feed answered");
     return 2;
   }

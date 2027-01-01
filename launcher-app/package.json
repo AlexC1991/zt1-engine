@@ -1,0 +1,16 @@
+{
+  "name": "zt1-launcher",
+  "productName": "ZT1 Launcher",
+  "author": "batty251 and the ZT1-Engine contributors",
+  "version": "0.1.0",
+  "description": "ZT1 Launcher: opens Zoo Tycoon (zt1-engine) and the ZT1 Lab, and asks a new player which additions they want",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/settings.test.js"
+  },
+  "devDependencies": {
+    "electron": "^44.4.5"
+  }
+}

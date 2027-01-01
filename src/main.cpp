@@ -760,7 +760,8 @@ static void createHud(ResourceManager *rm, World *world, int startingCash) {
   if (world->mapReader().hasGame())
     g_hud->setTerraformSize(world->mapReader().getView()[4]);
   // (the Help window's About topic: Version and the product number)
-  g_hud->helpVersion = std::string(Updater::version()) + (Updater::testBuild() ? " (test)" : "");
+  // (the ZT1 Launcher shows it: none here when that opened the game)
+  g_hud->helpVersion = Updater::fromLauncher() ? std::string() : std::string(Updater::version()) + (Updater::testBuild() ? " (test)" : "");
   g_hud->helpProductId = Paths::productId();
 
   // addition: each zoo starts at normal speed; changing rate never unpauses.
@@ -3299,6 +3300,13 @@ static void openNewItems(UiLayout *layout, ResourceManager *rm) {
     }
   };
   say(2103, 11611); // "Click the 'Check Internet' button to look for updates."
+  // (addition: opened by the ZT1 Launcher, whose Mods page is where they are)
+  if (Updater::fromLauncher())
+    if (UiListBox *l = dynamic_cast<UiListBox *>(layout->getElementById(2103))) {
+      l->clear();
+      l->addItem("New animals, buildings and maps are in the ZT1 Launcher, under Mods.");
+      l->setItemDisabled(0, true);
+    }
   if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(2111)))
     b->onClick = [] { g_queuedActions.push_back(static_cast<int>(UiAction::SCENARIO_BACK_TO_MAIN_MENU)); };
   // Check Internet (zoo.exe 0x60b7f0): its service is gone, and what it says
@@ -3309,6 +3317,9 @@ static void openNewItems(UiLayout *layout, ResourceManager *rm) {
       say(2106, 11647); // "No updates found."
       b->setDisabled(true);
     };
+  // (from the ZT1 Launcher it has nothing to look for: the note stays)
+  if (UiButton *b = dynamic_cast<UiButton *>(layout->getElementById(2115)); b && Updater::fromLauncher())
+    b->setDisabled(true);
   // Check Locally (0x60b4d3): a file picked in "Import local Zoo Tycoon
   // updates..." is added to the game. ours: to the mods folder, and there
   // without a restart
@@ -3325,7 +3336,10 @@ static void openNewItems(UiLayout *layout, ResourceManager *rm) {
 static void showVersionLabel(UiLayout *layout, ResourceManager *rm) {
   // Its Version_Label: string 1526 ("Version Number: %s") with the build's
   // version (zoo.exe startup_Panel_show 0x50f1c8: its own ProductVersion)
-  if (UiText *v = dynamic_cast<UiText *>(layout->getElementById(7119))) {
+  // (addition: opened by the ZT1 Launcher, which shows the version: none here)
+  if (UiText *v = dynamic_cast<UiText *>(layout->getElementById(7119)); v && Updater::fromLauncher()) {
+    v->setHidden(true);
+  } else if (v) {
     std::string label = rm->getString(1526);
     if (size_t p = label.find("%s"); p != std::string::npos)
       label.replace(p, 2, std::string(Updater::version()) + (Updater::testBuild() ? " (test)" : ""));
@@ -6671,6 +6685,15 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     long steps = 0;
     const int drawEvery = std::getenv("ZT_SOAK_DRAW") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DRAW"))) : 0;
     long drawn = 0;
+    std::vector<double> drawMs; // (each picture's time, since the last line about them)
+    const auto slowest = [&drawMs] {
+      std::sort(drawMs.begin(), drawMs.end());
+      const auto at = [&](double part) { return drawMs.empty() ? 0.0 : drawMs[static_cast<size_t>(part * (drawMs.size() - 1))]; };
+      char s[120];
+      std::snprintf(s, sizeof s, "; a picture %.1f ms, one in a hundred over %.1f, the slowest %.1f", at(0.5), at(0.99), at(1.0));
+      drawMs.clear();
+      return std::string(s);
+    };
     const int onlyDays = std::getenv("ZT_SOAK_DAYS") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DAYS"))) : 0;
     const double firstDay = g_sim.today();
     std::ofstream dayLog;
@@ -7089,13 +7112,23 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
             g_hud->showPanel(tabs[at / 5 % std::size(tabs)].first, tabs[at / 5 % std::size(tabs)].second);
           }
         }
+        const Uint64 drawFrom = SDL_GetPerformanceCounter();
         world->setView(gameViewRect(renderer), getUiTransform(renderer).scale);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
         world->draw(renderer);
         drawHud(renderer, rm);
         SDL_RenderPresent(renderer);
+        drawMs.push_back((SDL_GetPerformanceCounter() - drawFrom) * 1000.0 / static_cast<double>(SDL_GetPerformanceFrequency()));
         SDL_PumpEvents();
+        if (n % 1000 == 999) {
+          extern double processCommitMb();
+          log << "  drawn " << n + 1 << ": " << std::lround(workingSet()) << " MB, " << std::lround(processCommitMb()) << " MB reserved; "
+              << Animation::memoryStats() << "; " << rm->texts().textsKept() << " texts"
+              << slowest() << "  [" << std::lround((SDL_GetPerformanceCounter() - t0) / static_cast<double>(SDL_GetPerformanceFrequency()))
+              << " s]\n";
+          log.flush();
+        }
       }
       if (g_hud->hasDialog()) {
         // (a message or question the game brought up, answered)
@@ -7170,6 +7203,10 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                     sa.members().size(), worstHunger, loose, ss.members().size(), stillStaff, stillAnimals, oldGuests,
                     (SDL_GetPerformanceCounter() - t0) / static_cast<double>(SDL_GetPerformanceFrequency()));
       log << line;
+      {
+        extern double processCommitMb();
+        log << "    memory: " << std::lround(processCommitMb()) << " MB reserved; " << Animation::memoryStats() << "\n";
+      }
       // (who: the starving, the ones that never moved, the guests that stayed)
       {
         int shown = 0;
@@ -9524,6 +9561,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
     const bool about = g_hud->isPanelOpen(38) && g_hud->helpTopicShown() == 0 &&
                        g_hud->helpTopicText().find("Zoo Tycoon") != std::string::npos &&
                        g_hud->helpTopicText().find("%s") == std::string::npos;
+    capture("help_about");
     g_hud->openHelp(2);
     const std::string quick = g_hud->helpTopicText();
     g_hud->setPanelOpen(38, false);
@@ -9933,7 +9971,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         break;
       // (as UiGameScreen's extrasOrder: the cheat and the lighting and clock
       // switches live in the Options window only)
-      if (name != "optionswindow" && name != "infinitemoney" && name != "daynight" && name != "gametime")
+      if (name != "optionswindow" && name != "infinitemoney" && name != "daynight" && name != "gametime" &&
+          !(Updater::fromLauncher() && (name == "mods" || name == "modmenu" || name == "updatechecks")))
         at++;
     }
     bool was = Features::hotkeys;
@@ -9950,7 +9989,8 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       const std::string name = f.name;
       if (name == "optionswindow")
         listed.insert(listed.begin(), &f);
-      else if (name != "infinitemoney" && name != "daynight" && name != "gametime")
+      else if (name != "infinitemoney" && name != "daynight" && name != "gametime" &&
+               !(Updater::fromLauncher() && (name == "mods" || name == "modmenu" || name == "updatechecks")))
         listed.push_back(&f);
     }
     int last = static_cast<int>(listed.size()) - 1;
@@ -14982,11 +15022,30 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
                 click(4632);
                 g_hud->handleInputs(none);
                 capture("house_programs2");
+                // (a window left open, and a message put up again and again,
+                // keep no more pictures)
+                const size_t kept = rm->animationsKept();
+                for (int k = 0; k < 60; k++)
+                  g_hud->handleInputs(none);
+                check("an animal house's window left open loads its pictures once", rm->animationsKept() == kept);
                 secondOk = world->objectsMutable().byId(house)->program == 1 && textOf(4640) == rm->getString(23340) &&
                            textOf(4642) == "$120.00" && textOf(4644) == "+10" && textOf(4646) == "+12";
                 snakes->done = false;
               }
               g_hud->showPanel(0, "");
+              size_t first = 0;
+              for (int k = 0; k < 6; k++) {
+                g_hud->alert("A message");
+                Input enter{};
+                enter.type = InputType::BUTTON;
+                enter.event = InputEvent::KEY_DOWN;
+                enter.key = SDLK_RETURN;
+                std::vector<Input> ok = {enter};
+                g_hud->handleInputs(ok);
+                if (k == 0)
+                  first = rm->animationsKept();
+              }
+              check("a message put up again loads its pictures once", !g_hud->hasDialog() && first > 0 && rm->animationsKept() == first);
             }
             check(("reptile house programs: " + textOf(4640) + " " + textOf(4642)).c_str(), house >= 0 && firstOk && secondOk);
           }
@@ -16888,6 +16947,11 @@ int main(int argc, char *argv[]) {
       std::fflush(stdout);
       return r.ok ? 0 : 1;
     }
+  // The online mod list for the ZT1 Launcher's Mods page: --mod-repo list, or
+  // --mod-repo install <mod> <part> - a line of JSON each, and done
+  for (int i = 1; i + 1 < argc; i++)
+    if (std::string(argv[i]) == "--mod-repo")
+      return ModRepo::cli(argv[i + 1], i + 2 < argc ? argv[i + 2] : "", i + 3 < argc ? argv[i + 3] : "");
   // Sound effects, and every button's click (uiclick.wav)
   Sound::get().init(&resource_manager);
   UiButton::clickSound = [] { Sound::get().play("sounds/uiclick"); };
@@ -17432,7 +17496,7 @@ int main(int argc, char *argv[]) {
     // original's screen
     case UiAction::STARTUP_ZOO_ITEMS:
       delete layout;
-      if (!Features::modMenu) {
+      if (!Features::modMenu || Updater::fromLauncher()) {
         layout = new UiLayout(resource_manager.getIniReader("ui/zt1items.lyt"), &resource_manager);
         openNewItems(layout, &resource_manager);
         g_currentState = LayoutState::NEW_ITEMS;

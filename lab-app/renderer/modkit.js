@@ -127,22 +127,22 @@ function mkOverviewPage(m) {
   return `<div class="mkpicture">
       <div class="mkpicbox">${pic ? `<img src="${pic}" alt="Its picture">` : `<span class="muted">No picture yet</span>`}</div>
       <div class="mkpicside"><div class="label">Its picture</div>
-        <div class="muted" style="font-size:12px">The Mod Menu shows it beside the mod (367 x 276; a picture of another shape is cut to fill it, from the middle). It's picture.png in the mod's folder.</div>
+        <div class="muted" style="font-size:12px">The Mods page shows it beside the mod (367 x 276; a picture of another shape is cut to fill it, from the middle). It's picture.png in the mod's folder.</div>
         <div class="mkpicbtns"><div class="btn small${busy}" data-act="mkPicture" data-arg="file">Choose a picture…</div><div class="btn small${busy}" data-act="mkPicture" data-arg="zoo" title="The Test Zoo's view as it is now">From the Test Zoo view</div>${
           pic ? `<div class="btn small ghost${busy}" data-act="mkPicture" data-arg="remove">Remove</div>` : ''
         }</div></div></div>
     <div class="mkform">
-      ${field('name', 'Name', 'What the Mod Menu calls it.')}
+      ${field('name', 'Name', 'What the Mods page calls it.')}
       ${field('id', 'Id', 'Its id in the mod repository: lower-case letters, numbers, . _ - (made from the name if empty). Yours alone once uploaded.')}
       ${field('author', 'Author', "Who made it (and who it's credited to).")}
       ${field('version', 'Version', "e.g. 1.0 - raise it when you change it, so players see there's an update.")}
-      ${field('about', 'About', 'What it does, in a sentence or two. Players read this in the Mod Menu.', true)}
+      ${field('about', 'About', 'What it does, in a sentence or two. Players read this in the Mods page.', true)}
     </div>
     <div class="mkactions"><div class="btn primary${MK.busy ? ' disabled' : ''}" data-act="mkSave">Save</div><span class="muted" id="mk-dirty">${MK.dirty ? 'Not saved' : ''}</span></div>
     <div class="mkguide"><div class="label">Making a mod</div>
       <div><b>Game files</b> (new or changed animals, objects, scenery) go in a .ztd: a zip with the game's own paths inside. <span class="blue clickable" data-act="modsLeft" data-arg="game">Game files</span> shows every path; its animation maker makes a recoloured animal as a mod.</div>
       <div><b>Shaders</b> go in a shaders/ folder (mods/zt1-toon is the example). <b>HD art</b> goes in hd/; the HD art lab script makes it.</div>
-      <div><b>Only game data:</b> no programs or scripts - the mod repository turns those down. <b>Old downloads</b> work as they did: bring them in here, or in the game (Mod Menu › Add a mod...).</div>
+      <div><b>Only game data:</b> no programs or scripts - the mod repository turns those down. <b>Old downloads</b> work as they did: bring them in here, or add them on the Mods page (Add a mod...).</div>
       <div class="muted">The whole guide: <span class="mono">docs/MODDING.md</span></div></div>`;
 }
 
@@ -192,7 +192,7 @@ function mkContentsPage(m, c) {
     );
   if (c.hd.files) out.push(sec('HD art', `<div class="mkline"><span>${c.hd.files} frames</span><span class="dim">${mkSize(c.hd.bytes)}, shown only zoomed in</span></div>`));
   if (c.replaces.length)
-    out.push(sec('It changes', c.replaces.map((r) => `<div class="mkthing mono">${esc(r)}</div>`).join(''), 'mod.json "replaces": the Mod Menu lists these'));
+    out.push(sec('It changes', c.replaces.map((r) => `<div class="mkthing mono">${esc(r)}</div>`).join(''), 'mod.json "replaces": the Mods page lists these'));
   if (c.settings.length)
     out.push(
       sec(
@@ -232,7 +232,7 @@ function mkPublishPage(m) {
           ? `<div class="mkline"><span><b>${esc(up.name)}</b> <span class="dim">${esc(up.version)}</span></span><span class="${up.live ? 'green' : 'amber'}">${esc(up.status)}</span></div>${up.reason ? `<div class="red" style="font-size:12px">${esc(up.reason)}</div>` : ''}`
           : ''
       }
-      <div class="muted" style="font-size:12px">Uploaded, it's checked there (the same rules, and a virus scan), then offered in every official game's Mod Menu. Uploading it again updates it.</div>
+      <div class="muted" style="font-size:12px">Uploaded, it's checked there (the same rules, and a virus scan), then offered to every player. Uploading it again updates it.</div>
       <div style="display:flex;gap:8px"><div class="btn small primary${busy}${MK.signedIn ? '' : ' disabled'}" data-act="mkUpload">${up ? 'Upload this version' : 'Upload it'}</div>${
         up && up.stuck
           ? `<div class="btn small${busy}${MK.signedIn ? '' : ' disabled'}" data-act="mkUpload" data-arg="stuck" title="Only the parts the repository doesn't offer are sent again (that asks for their checks again); every part it offers is left alone">Send the ${up.stuck} stuck part${up.stuck > 1 ? 's' : ''} again</div>`
@@ -457,7 +457,7 @@ Object.assign(ACTIONS, {
     if (!r.ok) return r.cancelled || toast(esc(r.error || 'It couldn’t be set.'), 4000);
     MK.picture = { folder: MK.sel, url: r.url || '' };
     ST.problems = null;
-    toast(r.url ? 'Picture set: the Mod Menu shows it.' : 'Picture removed.', 2500);
+    toast(r.url ? 'Picture set: the Mods page shows it.' : 'Picture removed.', 2500);
     renderModKit();
   },
   mkToggle: async () => {

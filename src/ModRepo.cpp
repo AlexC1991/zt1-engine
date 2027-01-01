@@ -1,6 +1,7 @@
 #include "ModRepo.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -69,6 +70,17 @@ Client &client() {
   SDL_Log("[ModRepo] %s", g_client.ok ? "the repository's client is here" : "modrepo.dll isn't one this engine knows");
 #endif
   return g_client;
+}
+
+// The catalogue as the DLL gives it: its length, or below 0
+int catalogueText(std::string &text) {
+  int n = client().catalogue(nullptr, 0);
+  if (n < -1) {
+    text.resize(static_cast<size_t>(-n));
+    n = client().catalogue(text.data(), static_cast<int>(text.size()));
+  }
+  text.resize(n > 0 ? static_cast<size_t>(n) : 0);
+  return n;
 }
 
 std::string lastError() {
@@ -202,18 +214,13 @@ void fetch() {
   }
   std::thread([] {
     std::string text;
-    int n = client().catalogue(nullptr, 0);
-    if (n < -1) {
-      text.resize(static_cast<size_t>(-n));
-      n = client().catalogue(text.data(), static_cast<int>(text.size()));
-    }
+    const int n = catalogueText(text);
     std::lock_guard<std::mutex> g(g_lock);
     if (n < 0) {
       g_state = State::Failed;
       g_status = lastError();
       return;
     }
-    text.resize(static_cast<size_t>(n));
     g_mods = parse(text);
     g_state = State::Ready;
     g_status = g_mods.empty() ? "The repository has nothing yet." : "";
@@ -253,6 +260,49 @@ void install(const std::string &mod, const std::string &part) {
     g_status = r == 0 ? "Downloaded: it's in your mods, switched off. Switch it on in Your mods." : lastError();
     g_progress = r == 0 ? 1.0 : 0.0;
   }).detach();
+}
+
+int cli(const std::string &what, const std::string &mod, const std::string &part) {
+  auto failed = [](const std::string &why) {
+    std::string o;
+    for (char c : why)
+      o += c == '"' || c == '\\' ? std::string("\\") + c : static_cast<unsigned char>(c) < 32 ? std::string(" ") : std::string(1, c);
+    std::printf("{\"ok\": false, \"message\": \"%s\"}\n", o.c_str());
+    std::fflush(stdout);
+    return 1;
+  };
+  if (!available())
+    return failed("This copy of the game has no online list.");
+  // (asked for first either way: the DLL installs only what its own list has)
+  std::string text;
+  if (catalogueText(text) < 0)
+    return failed(lastError());
+  if (what == "list") {
+    for (char &c : text) // (one line: a line break in JSON is only between things)
+      if (c == '\r' || c == '\n')
+        c = ' ';
+    std::printf("{\"ok\": true, \"catalogue\": %s}\n", text.empty() ? "{}" : text.c_str());
+    std::fflush(stdout);
+    return 0;
+  }
+  if (what != "install")
+    return failed("Not something it can do.");
+  static Uint64 said = 0;
+  auto onProgress = [](void *, long long done, long long total) {
+    if (const Uint64 now = SDL_GetTicks(); now - said >= 200 || done == total) {
+      said = now;
+      std::printf("{\"done\": %lld, \"total\": %lld}\n", done, total);
+      std::fflush(stdout);
+    }
+  };
+  if (client().install(mod.c_str(), part.c_str(), Mods::folder().c_str(), onProgress, nullptr) != 0)
+    return failed(lastError());
+  for (const Mod &m : parse(text))
+    if (m.id == mod)
+      keepPicture(m);
+  std::printf("{\"ok\": true}\n");
+  std::fflush(stdout);
+  return 0;
 }
 
 namespace {

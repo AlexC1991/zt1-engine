@@ -137,8 +137,8 @@ it** runs local package rules; it does not upload. This pack passed the local
 rules and had Problems 0, with an author metadata hint still to complete before
 public upload. Nothing was publicly uploaded during this session.
 
-Install `Park-Workshop-Tutorial.zip` through the game's **Mod Menu → Add a
-mod…**, switch it on and restart. In Lab Play, stop and start Play to reload it.
+Install `Park-Workshop-Tutorial.zip` through the ZT1 Launcher's **Mods** page
+(without the launcher: the game's **Mod Menu → Add a mod…**), switch it on and restart. In Lab Play, stop and start Play to reload it.
 Keep `Workshop-Authoring-Sources.zip` separately for the models and editable
 projects; authoring files are deliberately excluded from the installable ZIP.
 

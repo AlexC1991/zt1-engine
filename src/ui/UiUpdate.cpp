@@ -86,6 +86,13 @@ void gear(SDL_Renderer *r, float x, float y, float radius, bool moving) {
 }
 }
 
+namespace {
+// (what the window and the footer say: the last Alpha's own words first)
+std::string label(const Updater::Snapshot &s) {
+  return s.lastAlpha ? "The last Alpha update" : label(s.state);
+}
+}
+
 UiUpdate::UiUpdate(ResourceManager *resources) : rm(resources) {
   std::string source = layout();
   panel = std::make_unique<UiLayout>(new IniReader(source.data(), source.size()), rm);
@@ -99,6 +106,7 @@ UiUpdate::~UiUpdate() = default;
 // addition: copy the exact native Version_Label, changing only its identity and
 // horizontal alignment. Its font IDs, fitfont, border, colour and shadow stay native.
 std::string UiUpdate::withStatus(const std::string &startup) {
+  if (Updater::fromLauncher()) return startup; // (the ZT1 Launcher has the updates)
   std::string low = Utils::string_to_lower(startup);
   size_t from = low.find("[version_label]");
   if (from == std::string::npos) return startup;
@@ -126,7 +134,7 @@ void UiUpdate::dismiss() { visible = false; installWhenReady = false; installAt 
 void UiUpdate::tick() {
   if (!preview) {
     Updater::Release release;
-    if (Updater::takeOffer(release)) visible = true;
+    if (Updater::takeOffer(release) || Updater::takeGoodbye()) visible = true;
     if (installWhenReady && Updater::state() == Updater::State::Ready) {
       if (!installAt) installAt = SDL_GetTicks() + 300;
       if ((static_cast<Sint64>((SDL_GetTicks()) - (installAt)) >= 0)) {
@@ -142,7 +150,9 @@ void UiUpdate::primary() {
   if (preview) return;
   error.clear();
   auto s = Updater::state();
-  if (s == Updater::State::Available) {
+  if (Updater::lastAlpha()) {
+    if (!SDL_OpenURL(Updater::launcherPage)) error = "Your browser could not be opened. The launcher is at github.com/AlexC1991/zt1-engine, under Releases.";
+  } else if (s == Updater::State::Available) {
     installWhenReady = Updater::downloadNow();
     installAt = 0;
   } else if (s == Updater::State::Ready) {
@@ -155,7 +165,7 @@ void UiUpdate::refresh() {
     if (auto *t = dynamic_cast<UiText *>(panel->getElementById(id)))
       if (t->getText() != value) t->setText(value);
   };
-  std::string state = label(snap.state);
+  std::string state = label(snap);
   if (spinning(snap.state)) state += std::string((SDL_GetTicks() / 400) % 4, '.');
   say(kState, state);
   std::string ver = Updater::version();
@@ -164,6 +174,7 @@ void UiUpdate::refresh() {
   std::string message;
   using S = Updater::State;
   if (!error.empty()) message = error;
+  else if (snap.lastAlpha) message = "From now on, new versions come with the ZT1 Launcher. It has the game, the ZT1 Lab and your mods in one place. Your zoos and settings carry on there.";
   else switch (snap.state) {
     case S::Available: message = "Update now downloads, verifies and installs this update, then reopens the game. Your saved zoos and settings are kept."; break;
     case S::Downloading: {
@@ -185,7 +196,7 @@ void UiUpdate::refresh() {
   if (auto *b = dynamic_cast<UiButton *>(panel->getElementById(kPrimary))) {
     bool active = snap.state == S::Available || snap.state == S::Ready || snap.state == S::Failed || snap.state == S::UpToDate || snap.state == S::Off;
     b->setDisabled(!active);
-    b->setLabel(snap.state == S::Available || snap.state == S::Ready ? "Update now" : "Check now");
+    b->setLabel(snap.lastAlpha ? "Get Launcher" : snap.state == S::Available || snap.state == S::Ready ? "Update now" : "Check now");
     if (!preview && !Updater::possible(nullptr)) b->setDisabled(true);
   }
 }
@@ -209,7 +220,7 @@ void UiUpdate::prepareFooter(UiLayout *menu) {
   if (!menu) return;
   if (auto *t = dynamic_cast<UiText *>(menu->getElementById(kStatus))) {
     auto snap = current();
-    std::string value = label(snap.state);
+    std::string value = snap.lastAlpha ? "Get the ZT1 Launcher" : label(snap.state);
     if (spinning(snap.state)) value += std::string((SDL_GetTicks() / 400) % 4, '.');
     if (t->getText() != value) t->setText(value);
   }
@@ -249,11 +260,17 @@ int UiUpdate::checks(SDL_Renderer *r, ResourceManager *rm, const std::string &ou
   auto *native = dynamic_cast<UiText *>(menu.getElementById(7119));
   auto *status = dynamic_cast<UiText *>(menu.getElementById(kStatus));
   if (native) native->setText(std::string("Version Number: ") + Updater::version());
-  check(native && status, "version and status labels exist");
+  if (!Updater::fromLauncher()) check(native && status, "version and status labels exist");
   auto *ini = menu.getIniReader();
   if (native && status)
     for (const char *key : {"font", "fontsize", "y", "dy", "border", "forecolor", "shadowtext"})
       check(ini->get(native->getName(), key) == ini->get(status->getName(), key), std::string("native footer ") + key);
+  if (Updater::fromLauncher()) {
+    check(native && !status, "launcher: no update status on the main menu");
+    check(!Updater::takeGoodbye(), "launcher: no last Alpha message");
+    failed += UiOptions::updateChecks(r, rm, out);
+    return failed ? 1 : 0;
+  }
   SDL_SetRenderScale(r, 1, 1);
   SDL_SetRenderViewport(r, nullptr);
   for (auto s : {Updater::State::Checking, Updater::State::Available, Updater::State::Downloading, Updater::State::Verifying, Updater::State::Ready, Updater::State::UpToDate, Updater::State::Failed}) {
@@ -280,6 +297,19 @@ int UiUpdate::checks(SDL_Renderer *r, ResourceManager *rm, const std::string &ou
     if (image) SDL_DestroySurface(image);
     check(saved, "capture " + label(s));
     SDL_RenderPresent(r);
+  }
+  {
+    Updater::Snapshot snap{};
+    snap.state = Updater::State::UpToDate; snap.lastAlpha = true;
+    ui.preview = snap; ui.visible = true; ui.refresh();
+    SDL_SetRenderDrawColor(r, 0, 0, 0, 255); SDL_RenderClear(r);
+    SDL_Rect screen{0, 0, 800, 600}; ui.prepareFooter(&menu); menu.draw(r, &screen); ui.draw(r, &menu);
+    auto rect = [&](int id) { return ui.panel->getElementById(id)->getLastRect(); };
+    check(rect(kMessage).y + rect(kMessage).h <= rect(kPrimary).y && rect(kPrimary).x + rect(kPrimary).w <= (800 + kWidth) / 2, "the last Alpha's words fit");
+    SDL_Surface *image = SDL_CreateSurface(800, 600, SDL_PIXELFORMAT_ARGB8888);
+    check(image && ZT_RenderReadPixels(r, &screen, SDL_PIXELFORMAT_ARGB8888, image->pixels, image->pitch) == 0 &&
+          IMG_SavePNG(image, (out + "/update-last-alpha.png").c_str()), "capture the last Alpha");
+    if (image) SDL_DestroySurface(image);
   }
   ui.installWhenReady = true; ui.installAt = SDL_GetTicks() + 300; ui.visible = true;
   Input escape{}; escape.event = InputEvent::KEY_ESCAPE;

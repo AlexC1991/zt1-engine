@@ -14,6 +14,7 @@
 #include "../ZooSim.hpp"
 #include "../OriginalConstants.hpp"
 #include "../Features.hpp"
+#include "../Updater.hpp"
 #include "../Settings.hpp"
 #include "../RenderSettings.hpp"
 #include "../Embed.hpp"
@@ -86,7 +87,8 @@ static std::vector<Features::Switch *> extrasOrder() {
     if (std::string(f.name) == "optionswindow")
       out.insert(out.begin(), &f);
     else if (std::string(f.name) != "infinitemoney" && std::string(f.name) != "daynight" &&
-             std::string(f.name) != "gametime") // The lighting/clock additions use the Options window; the cheat uses Mods.
+             std::string(f.name) != "gametime" && // The lighting/clock additions use the Options window; the cheat uses Mods.
+             !(Updater::fromLauncher() && std::set<std::string>{"mods", "modmenu", "updatechecks"}.count(f.name))) // (the ZT1 Launcher's own)
       out.push_back(&f);
   return out;
 }
@@ -5555,7 +5557,7 @@ void UiGameScreen::refreshStaff() {
         // reader drew the zookeeper's 17 x 32 at half its size)
         const std::string &path = t.listImage[m->female ? 1 : 0];
         if (!path.empty() && this->resource_manager->hasResource(path + ".ani"))
-          list->addItem(m->name, this->resource_manager->getAnimation(path));
+          list->addItem(m->name, this->resource_manager->sharedAnimation(path));
         else
           list->addItem(m->name, "", path);
       }
@@ -6056,6 +6058,14 @@ void UiGameScreen::showHelpTopic(int row) {
   const HelpTopic &t = this->helpTopics[row];
   std::string text = langText(t.text);
   if (row == 0) {
+    // (addition: no version to show - the ZT1 Launcher has it - no Version line)
+    if (this->helpVersion.empty())
+      if (const size_t at = text.find("%s"); at != std::string::npos) {
+        const size_t from = text.rfind('\n', at), to = text.find('\n', at);
+        text.replace(from == std::string::npos ? 0 : from, (to == std::string::npos ? text.size() : to) - (from == std::string::npos ? 0 : from), "");
+        if (const size_t p = text.find("%s"); p != std::string::npos)
+          text.replace(p, 2, this->helpProductId);
+      }
     // (About: sprintf(text, Version, product number))
     for (const std::string &fill : {this->helpVersion, this->helpProductId})
       if (size_t at = text.find("%s"); at != std::string::npos)
@@ -6565,7 +6575,7 @@ void UiGameScreen::refreshBuilding() {
             b->setHidden(!has);
             if (has) {
               Animation *pic = shows[k]->entityIcon.empty() ? nullptr
-                                                            : this->resource_manager->getAnimation(shows[k]->entityIcon);
+                                                            : this->resource_manager->sharedAnimation(shows[k]->entityIcon);
               b->setIcon(pic);
               b->setToggledOn(k == o->program);
               int id = o->id;

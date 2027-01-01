@@ -16,6 +16,12 @@ const updateHandoff = require('./update-helper-launch.js');
 const modProfiles = require('./mod-profiles.js');
 const { watchEngineOutput } = require('./play-output.js');
 
+// Put here or opened by the ZT1 Launcher (launcher-app/), which has the
+// version, the updates and the mods: none of those shown here, nor in the
+// game played from here (src/Updater.cpp fromLauncher)
+const FROM_LAUNCHER = !!process.env.ZT1_LAUNCHER || fs.existsSync(path.join(path.dirname(process.execPath), 'zt1-package.json'));
+if (FROM_LAUNCHER) process.env.ZT1_LAUNCHER = '1';
+
 // A test release (pack_lab.py --test, its package.json says so): the Lab as
 // it will be released, tried before it's put up - it never updates, and its
 // state is its own (Electron's folder, and zt1-engine-test where the test
@@ -303,7 +309,9 @@ ipcMain.on('engine:send', (_e, cmd) => {
 // Installation is explicit, after a native helper window is visibly ready.
 const labUpdater = labUpdates.controller({
   app,
-  off: TEST_RELEASE ? 'A test release: it never updates. The published Lab is the one that updates.' : '',
+  launcher: FROM_LAUNCHER,
+  off: TEST_RELEASE ? 'A test release: it never updates. The published Lab is the one that updates.'
+    : FROM_LAUNCHER ? 'The ZT1 Launcher looks for new versions of the Lab and puts them in.' : '',
   send: (st) => send('lab:updateState', st),
   spawn: (file, args, opts) => cp.spawn(file, args, opts),
   launchHelper: request => updateHandoff.launch(request, {
@@ -3029,7 +3037,7 @@ async function checkMod(dir) {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) errors.push(`Its id ("${id}") must be lower-case letters, numbers, . _ or -.`);
   if (meta && !String(meta.name || '').trim()) errors.push('mod.json needs a "name".');
   if (meta && !String(meta.author || '').trim()) warnings.push('mod.json has no "author": say who made it.');
-  if (meta && !String(meta.version || '').trim()) warnings.push('mod.json has no "version" (e.g. 1.0): the Mod Menu shows updates by it.');
+  if (meta && !String(meta.version || '').trim()) warnings.push('mod.json has no "version" (e.g. 1.0): the Mods page shows updates by it.');
   if (meta && !String(meta.about || '').trim()) warnings.push('mod.json has no "about": what it does, in a sentence or two.');
   let files = 0, bytes = 0;
   const walk = async (d) => {
@@ -3758,7 +3766,7 @@ ipcMain.handle('modkit:upload', async (_e, folder, stuck) => {
       if (states.some((s) => s.state === 'rejected' || s.state === 'error'))
         return { ok: false, message: `${row.status}: ${row.reason}`, check };
       if (states.length && states.every((s) => s.state === 'live' || (s.state !== 'queued' && s.state !== 'checking' && s.live)))
-        return { ok: true, message: "It passed the checks: it's in every official game's Mod Menu (Mod repository).", check };
+        return { ok: true, message: "It passed the checks: it's offered to every player now.", check };
     }
     return { ok: true, message: "Uploaded: it's still being checked. Your uploads shows when it's offered.", check };
   } catch (e) {

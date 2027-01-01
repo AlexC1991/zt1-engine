@@ -2,6 +2,8 @@
 
 A mod changes or adds to Zoo Tycoon without touching the game's own files. Players switch mods on and off in the **Mod Menu** (main menu › Game Options › Mods & Updates › Mod Menu), and every mod is off until they switch it on.
 
+In a game installed by the **ZT1 Launcher**, mods are on the launcher's **Mods** page instead: the same switches and settings, **Add a mod**, and the mod repository's downloads. Wherever this guide says Mod Menu, use that page.
+
 There are three ways to get a mod into the game:
 
 | | Who can use it | How |
@@ -259,6 +261,7 @@ be read by older released engines. See [save compatibility and limits](ORIGINAL_
 
 Fan-made downloads from 2001 to 2010 (new animals, objects, expansion-style packs) are `.ztd` files, the same kind the game itself uses. To use one you already have:
 
+- **In the ZT1 Launcher:** Mods › **Add a mod**, or drop the file on the page.
 - **In the game:** Mod Menu › **Add a mod...**, then pick the `.ztd`, or a `.zip` of several.
 - **In the Lab:** Your mods › **Bring in a mod**.
 

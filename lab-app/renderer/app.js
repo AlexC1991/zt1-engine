@@ -2384,6 +2384,7 @@ const ACTIONS = {
       if (!result?.ok) { LAB_UPDATE_INSTALLING = false; toast(esc(result?.message || 'The update did not start.'), 6000); showLabUpdate(); }
     } catch (e) { LAB_UPDATE_INSTALLING = false; toast(esc(e.message), 6000); showLabUpdate(); }
   },
+  getLauncher: () => lab.helpOpenExternal('https://github.com/AlexC1991/zt1-engine/releases/latest'),
   cancelLabUpdateRestart: () => { LAB_UPDATE_QUEUED = false; showLabUpdate(); },
 };
 
@@ -2404,6 +2405,9 @@ function showLabUpdate(st) {
   document.body.inert = LAB_UPDATE_INSTALLING;
   const b = $('lab-update-btn'), menu = $('lab-update-menu');
   if (!b || !menu) return;
+  // (the ZT1 Launcher has the updates and the version: no button for them)
+  b.classList.toggle('hidden', !!LAB_UPDATE.launcher);
+  if (LAB_UPDATE.launcher) { LAB_UPDATE_OPEN = false; menu.classList.add('hidden'); return; }
   b.textContent = 'Check updates';
   b.classList.toggle('update-ready', LAB_UPDATE.state === 'ready');
   b.setAttribute('aria-expanded', String(LAB_UPDATE_OPEN));
@@ -2416,7 +2420,11 @@ function showLabUpdate(st) {
   menu.innerHTML = LabUpdateView.menu(visible, {queued:LAB_UPDATE_QUEUED,reason:labUpdateBusyReason(),details});
   if (active) menu.querySelector(`[data-act="${active}"]`)?.focus({preventScroll:true});
 }
-lab.onLabUpdate((st) => showLabUpdate(st));
+lab.onLabUpdate((st) => {
+  // (the last Alpha says so once, by itself)
+  if (st.state === 'current' && !localStorage.getItem('zt1lab.lastAlphaTold')) { localStorage.setItem('zt1lab.lastAlphaTold', '1'); LAB_UPDATE_OPEN = true; }
+  showLabUpdate(st);
+});
 lab.labUpdateState().then(showLabUpdate);
 setInterval(() => {
   if (!LAB_UPDATE_QUEUED || LAB_UPDATE_INSTALLING) return;
