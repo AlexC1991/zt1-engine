@@ -29,7 +29,8 @@ function remembered(file) {
 async function findZooTycoon(dataDir, chosen) {
   const tries = [process.env.ZT1_GAME_DIR, chosen, remembered(path.join(dataDir, 'game-folder.txt'))];
   for (const dir of tries) if (looksLikeGame(dir)) return dir;
-  for (const dir of [await registry('HKLM\\SOFTWARE\\Microsoft\\Microsoft Games\\Zoo Tycoon\\1.0', 'AppPath', ' /reg:32'), 'C:\\Program Files (x86)\\Microsoft Games\\Zoo Tycoon', 'C:\\Program Files\\Microsoft Games\\Zoo Tycoon'])
+  for (const dir of [await registry('HKLM\\SOFTWARE\\Microsoft\\Microsoft Games\\Zoo Tycoon\\1.0', 'AppPath', ' /reg:32'), 'C:\\Program Files (x86)\\Microsoft Games\\Zoo Tycoon', 'C:\\Program Files\\Microsoft Games\\Zoo Tycoon',
+    'C:\\Program Files (x86)\\EA Games\\Zoo Tycoon', 'C:\\Program Files (x86)\\GOG Galaxy\\Games\\Zoo Tycoon', 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Zoo Tycoon', 'C:\\GOG Games\\Zoo Tycoon'])
     if (looksLikeGame(dir)) return dir;
   return '';
 }

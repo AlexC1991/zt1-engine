@@ -16,7 +16,7 @@ Known gaps: repository browsing has no remote picture delivery; Your mods does d
 
 ![Actual checkpoint](../../renderer/help/media/0bab43b7a3bb0efc07.webp)
 
-## 3. Actual game: Game Options > Mods & Updates > Mod Menu > Mod repository. Select the wildlife mod and Download.
+## 3. Actual game: Game Options > Mods > Mod Menu > Mod repository. Select the wildlife mod and Download.
 
 ![Actual checkpoint](../../renderer/help/media/e4985e1034a83f4d4e.webp)
 

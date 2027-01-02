@@ -31,6 +31,8 @@ const PAGES = { github: 'https://github.com/AlexC1991/zt1-engine', coderook: 'ht
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] || '' : ''; };
 const tryDir = arg('--try'), shotsDir = arg('--shots');
 const dataDir = tryDir ? path.resolve(tryDir) : path.join(process.env.LOCALAPPDATA || app.getPath('home'), 'zt1-engine'); // (Paths::setup's)
+const documents = () => { try { return app.getPath('documents'); } catch { return path.join(os.homedir(), 'Documents'); } }; // (moved to a drive that isn't there now)
+const zoosDir = tryDir ? path.join(dataDir, 'Saved Games') : path.join(documents(), 'zt1-engine', 'Saved Games'); // (SaveGame::folder's)
 const settings = new Settings(dataDir);
 app.setPath('userData', path.join(dataDir, 'launcher'));
 app.setAppUserModelId('zt1.launcher'); // (its shortcuts' own, installer/zt1-launcher.iss: one button on the taskbar)
@@ -64,7 +66,7 @@ function state() {
   return {
     version: app.getVersion(), hasSettings: settings.exist(), original: settings.isOriginal(), answers: settings.answers(), questions: QUESTIONS.map((q) => q.id),
     zooTycoon, apps: Object.fromEntries(['game', 'lab'].map((id) => { const { exe, version, ours } = program(id); return [id, { here: !!exe, version, ours, open: isOpen(id) }]; })),
-    config: { ...config.all, library: packages.library }, modsFolder: mods.folder(), saves: path.join(dataDir, 'saves'), updates: updates.state(), getting, stars: stars.count,
+    config: { ...config.all, library: packages.library }, modsFolder: mods.folder(), saves: zoosDir, updates: updates.state(), getting, stars: stars.count,
   };
 }
 // (at most ten times a second)
@@ -253,7 +255,7 @@ const handlers = {
   },
   setting: (v) => saving(() => { if (['check', 'auto', 'stay', 'tray'].includes(v?.name)) config.set(v.name, v.value); if (v?.name === 'tray') needTray(config.all.tray); }),
   shortcut: (id) => saving(() => { const { exe } = program(id === 'lab' ? 'lab' : 'game'); if (exe && !shell.writeShortcutLink(path.join(app.getPath('desktop'), id === 'lab' ? 'ZT1 Lab.lnk' : 'Zoo Tycoon.lnk'), { target: exe, cwd: path.dirname(exe) })) return "The shortcut couldn't be made."; }),
-  show: async (what) => { const dir = { mods: mods.folder(), saves: path.join(dataDir, 'saves') }[what]; if (dir && canWrite(dir)) await shell.openPath(dir); return state(); },
+  show: async (what) => { const dir = { mods: mods.folder(), saves: zoosDir }[what]; if (dir && canWrite(dir)) await shell.openPath(dir); return state(); },
   async library() {
     if (updates.job) return { error: 'Wait for the download to finish first.' };
     if (['game', 'lab'].some((id) => packages.installed(id))) return { error: "Remove what's installed there first, then pick another folder." };

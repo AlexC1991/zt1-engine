@@ -18,7 +18,7 @@ The current Lab generates a small repository thumbnail automatically from the Ab
 
 ## Retrieve it in the actual game
 
-1. Open the **ZT1 Launcher → Mods**. (A last Alpha without the launcher: **Game Options → Mods & Updates → Mod Menu → Mod repository**.)
+1. Open the **ZT1 Launcher → Mods**. (A last Alpha without the launcher: **Game Options → Mods → Mod Menu → Mod repository**.)
 2. Select the mod or pack. Read its description and preview its cover.
 3. Choose **Download** and wait for completion.
 4. Open **Your mods**, switch it on and restart the game. A new download starts off.

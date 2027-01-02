@@ -282,8 +282,10 @@ void Window::placeSaved() {
     SDL_DisplayID *ids = SDL_GetDisplays(&displays);
     for (int d = 0; ids && d < displays; d++) {
       SDL_Rect b;
-      // (its title bar on that monitor, so it can be grabbed)
-      if (SDL_GetDisplayUsableBounds(ids[d], &b) && x + 40 < b.x + b.w && x + cw - 40 > b.x && y >= b.y - 8 &&
+      // (its title bar on that monitor, so it can be grabbed: the original's
+      // zoo.ini, read until ours has a place, says 0,0 - full screen for it,
+      // but the title bar above the top of the screen here)
+      if (SDL_GetDisplayUsableBounds(ids[d], &b) && x + 40 < b.x + b.w && x + cw - 40 > b.x && y >= b.y + 16 &&
           y < b.y + b.h - 40) {
         SDL_SetWindowPosition(w, x, y);
         break;

@@ -26,8 +26,8 @@ It needs `build\Release\zt1-engine.exe` built first. The first time, it
 installs its packages (Electron) into `node_modules/`, which isn't
 committed.
 
-**Installed:** `dist/ZT1-Lab-Setup-<version>.exe` (a release's third
-download), which is this app - Electron and
+**Installed:** from the ZT1 Launcher's ZT1 Lab page, or
+`dist/ZT1-Lab-Setup-<version>.exe`, which is this app - Electron and
 all - with the engine and what the Lab needs inside it, and no admin
 prompt. It installs into `%LocalAppData%\Programs\ZT1-Lab`:
 
@@ -647,7 +647,7 @@ game code on the live zoo, then move it where it belongs. Copying zoo.exe?
 - **Game Options:** the main menu's Game Options (in Get New Zoo Tycoon
   Items' place) and the in-game disk button open the Options window
   (`src/ui/UiOptions.cpp`): Game (in a zoo), Graphics, Sound, Controls,
-  Gameplay, Mods & Updates, every setting kept in zoo.ini. The
+  Gameplay, Mods, every setting kept in zoo.ini. The
   `optionswindow` extra off brings back the original side panel. A
   checkout's loose `build/Release/ui/startup.lyt` overrides the game's;
   the engine edits its Game Options line by key, so either works.
@@ -761,7 +761,7 @@ A Lab script can make things as well as test them: mods, art packs, anything a p
 
 ### The HD art Lab script (`re/lab/scripts/hd_art.cpp`)
 
-This makes a mod of AI-upscaled map art: the animals, people, fences and objects drawn while the map is zoomed in. The game shows the original art until a player switches the mod on in the Mod Menu or Game Options › Mods & Updates, and the switch takes effect at once. It's an ordinary Lab script, so copy it to make your own version with another upscaler, model or set of art.
+This makes a mod of AI-upscaled map art: the animals, people, fences and objects drawn while the map is zoomed in. The game shows the original art until a player switches the mod on in the Mod Menu or Game Options › Mods, and the switch takes effect at once. It's an ordinary Lab script, so copy it to make your own version with another upscaler, model or set of art.
 
 - Its settings are at the top of the file: the mod's name and folder, the mods folder, the art to upscale (folder prefixes such as `animals/lion staff/keeper fences/chainlnk`, or empty for all of it), and the upscaler and its model.
 - Running it does three steps:

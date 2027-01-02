@@ -1,8 +1,8 @@
 # Making mods for ZT1-Engine
 
-A mod changes or adds to Zoo Tycoon without touching the game's own files. Players switch mods on and off in the **Mod Menu** (main menu › Game Options › Mods & Updates › Mod Menu), and every mod is off until they switch it on.
+A mod changes or adds to Zoo Tycoon without touching the game's own files. Players switch mods on and off in the **Mod Menu** (main menu › Game Options › Mods › Mod Menu), and every mod is off until they switch it on.
 
-In a game installed by the **ZT1 Launcher**, mods are on the launcher's **Mods** page instead: the same switches and settings, **Add a mod**, and the mod repository's downloads. Wherever this guide says Mod Menu, use that page.
+In a game installed by the **ZT1 Launcher**, mods are on the launcher's **Mods** page instead: the same switches, each mod's own settings (not yet the Graphics card memory setting the game adds to HD art mods), **Add a mod**, and the mod repository's downloads. Wherever this guide says Mod Menu, use that page.
 
 There are three ways to get a mod into the game:
 
@@ -119,7 +119,7 @@ check, not an upload or a complete behavior test.
 ### Night lights
 
 Buildings, scenery, shelters, toys and other placed items can light up at
-night when the player has **Day and night** on (Game Options > Graphics).
+night when the player has **Day/night cycle** on (Game Options > Gameplay).
 In the drawing editor:
 
 - **A Night light layer** (the bulb button on the Layers card) is what glows.
@@ -181,7 +181,7 @@ diagnostics, and compare inherited warnings with the base species.
 **Save as a map** preserves the habitat design for ordinary Play. Live animals
 and staff must be adopted again when starting that freeform map.
 
-**Publish → Check it** checks the package locally. **Upload it** sends it to the repository for its own checks; a local pass does not mean it is published. Players download through the game's **Mod Menu → Mod repository**, then switch the downloaded mod on under **Your mods** or **Settings → Mods & Updates**. Downloaded mods remain listed while switched off. Settings has left and right arrow buttons and a page counter for the full installed list.
+**Publish → Check it** checks the package locally. **Upload it** sends it to the repository for its own checks; a local pass does not mean it is published. Players download through the game's **Mod Menu → Mod repository**, then switch the downloaded mod on under **Your mods** or **Game Options → Mods**. Downloaded mods remain listed while switched off. Settings has left and right arrow buttons and a page counter for the full installed list.
 
 Optional mod switches apply to the running engine without manually restarting Play. Turning off a replacement restores the stock asset. A pack that supplies the current custom map, or unique animals, objects, fencing, paths, food or filters in use, stays enabled and explains why. Leave that map or remove its dependent custom content first. The engine checkpoints the current zoo privately before refreshing assets and rolls back a change that would lose zoo contents or cash; it does not overwrite the player's save.
 
@@ -254,7 +254,7 @@ the relevant expansions/assets; arbitrary fan-mod compatibility is not promised.
 
 An original-game resave discards the engine snapshot. Save the original-game
 copy separately if you want to keep engine-only features. **Engine-only save
-(.zt1save)** remains available. New native snapshots use version 14 and cannot
+(.zt1save)** remains available. New native snapshots use version 32 and cannot
 be read by older released engines. See [save compatibility and limits](ORIGINAL_SAVE_COMPATIBILITY.md).
 
 ## Old mods from the 2001 game

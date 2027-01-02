@@ -773,7 +773,7 @@ void selectionChanged(UiLayout *layout, ResourceManager *rm) {
   // What it changes, in the objectives' list
   std::vector<std::string> lines = m.replaces;
   if (lines.empty())
-    lines.push_back(m.settings.empty() ? "(it doesn't say)" : "Its own settings: Game Options > Mods & Updates");
+    lines.push_back(m.settings.empty() ? "(it doesn't say)" : "Its own settings: Game Options > Mods");
   setDetails(layout, "It changes", lines);
   // Its picture: its own (mod.json "picture"), else the first frame it
   // changes (as loaded now: the mod's own when it's on), with the palette it

@@ -2455,7 +2455,7 @@ static std::string devCommand(const std::vector<std::string> &w, ResourceManager
     return std::string("art upscaling: ") + Display::artName(Display::art());
   }
   // HD art mods (HdArt.hpp): the mods with an hd/ folder, listed, or all
-  // switched on or off - at once, as Game Options > Mods & Updates does
+  // switched on or off - at once, as Game Options > Mods does
   if (c == "hdart") {
     std::vector<Mods::Mod> hd;
     std::error_code ec;

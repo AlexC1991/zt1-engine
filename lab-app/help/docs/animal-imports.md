@@ -42,7 +42,7 @@ In Play, start a freeform zoo. Adopt Animals → filter Mods → select an icon 
 
 The studio's top Publish button opens Check it and Upload it. Check it validates the local package; a pass does not publish it. Upload it sends the package using the signed-in CodeRook account. Wait for the repository's rules and malware checks to pass and confirm Your uploads says In the mod repository. For an update, raise the version and upload the same mod ID.
 
-Players use the ZT1 Launcher's Mods page (a last Alpha without the launcher: Game Options → Mods & Updates → Mod Menu → Mod repository). Download a part, return to Your mods, switch it on, and restart. In Lab Play, stop and start Play instead of the game's Restart. The repository button requires the official repository client; the test installation had it and successfully fetched the live Plasma Fence listing. We did not upload the tutorial prototype or replace that existing download. Local Add a mod can import the supplied mod ZIP.
+Players use the ZT1 Launcher's Mods page (a last Alpha without the launcher: Game Options → Mods → Mod Menu → Mod repository). Download a part, return to Your mods, switch it on, and restart. In Lab Play, stop and start Play instead of the game's Restart. The repository button requires the official repository client; the test installation had it and successfully fetched the live Plasma Fence listing. We did not upload the tutorial prototype or replace that existing download. Local Add a mod can import the supplied mod ZIP.
 
 ## Recorded results
 

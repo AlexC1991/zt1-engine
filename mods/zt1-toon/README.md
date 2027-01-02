@@ -4,7 +4,7 @@ This mod gives the map's animals, people, fences and objects a toon (cel) look,
 and adds an optional colour grade for the whole picture. It also serves as the
 example for writing your own shaders.
 
-Switch the mod on in **Game Options › Mods & Updates**. Then open **Game Options › Shaders** to turn each shader on or off and adjust its settings with sliders. Changes show at once; art shaders show on the map when you zoom in.
+Switch the mod on from the ZT1 Launcher's **Mods** page, or in the Alpha in **Game Options › Mods**. Then open **Game Options › Shaders** to turn each shader on or off and adjust its settings with sliders. Changes show at once; art shaders show on the map when you zoom in.
 
 ## Making a shader mod
 
@@ -56,7 +56,7 @@ Several shaders can be on at once. Art shaders run in name order, each one on th
 
 ### Mod settings
 
-A shader's own `settings` show on the Shaders page. A mod can also have settings of its own, in its `mod.json`. They show on the mod's own page: Game Options > Mods & Updates, then the **Settings** button beside the mod.
+A shader's own `settings` show on the Shaders page. A mod can also have settings of its own, in its `mod.json`. They show on the mod's own page: Game Options > Mods, then the **Settings** button beside the mod.
 
 ```json
 "settings": [

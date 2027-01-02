@@ -20,7 +20,7 @@ The ZT1 Lab's **Explore › Code 1:1 with zoo.exe** view lists every function an
 ## Ways to help
 
 - **Report differences from the original.** Open an issue with what you did, what the original does, what the engine does, and screenshots or a saved zoo. These are the most valuable reports there are.
-- **Test the weekly alphas** and report crashes. A log or a saved zoo helps a lot.
+- **Test the new versions** and report crashes. A log or a saved zoo helps a lot.
 - **Make mods** (see the README) and tell us what the mod system is missing.
 - **Write code:** fix a difference, cite an uncited function, move a bare number into `OriginalConstants.hpp`, or add a formula check (below).
 - **Write docs and guides,** especially for newcomers.

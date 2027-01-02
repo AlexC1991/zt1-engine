@@ -6,7 +6,7 @@ Recorded 26 October 2026. These are actual native-game checkpoints, presented as
 2. Set its cover under **About**, using your own image or **From the Test Zoo view**. Save edits and increase the version for an update.
 3. Open **Publish**, run **Check it**, then **Upload it**. The current Lab prepares the repository thumbnail automatically. No separate picture upload is required.
 4. Wait for the repository rules and malware scan to finish. A local check alone does not publish it.
-5. Open the **ZT1 Launcher > Mods** (a last Alpha without the launcher: **Game Options > Mods & Updates > Mod Menu > Mod repository**). Select the listing: its cover appears before installation.
+5. Open the **ZT1 Launcher > Mods** (a last Alpha without the launcher: **Game Options > Mods > Mod Menu > Mod repository**). Select the listing: its cover appears before installation.
 6. Choose **Download**. After completion, open **Your mods**, switch it on and restart to load it. For a theme pack, keep its component mods off.
 
 Older uploads need a version update through the current Lab to gain a repository thumbnail. A listing without a cover remains downloadable. This feature is in the current game build and the repository service; older installed game builds need the next engine release.
