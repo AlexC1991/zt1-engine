@@ -3,6 +3,7 @@
 
 #include <string>
 #include <functional>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 #include <map>
@@ -204,8 +205,11 @@ public:
   // its shapes, anchors, shadows, timing and options as they are, no
   // textures yet. Null when a direction isn't packed. (A guest's outfit:
   // the same frames in other colours, made from one load rather than read
-  // and decoded again for every outfit)
+  // and decoded again for every outfit.) The packed frames themselves are
+  // shared with this one, not copied: only the colours are the copy's own
   Animation *recolouredCopy(const std::function<uint32_t(uint32_t)> &map) const;
+  // ours: (checks) its packed frames are other's, shared: none held twice
+  bool sharesFrames(const Animation &other) const;
   // ours: (checks) the same art: every frame's pixels, its shadows, anchors,
   // timing and options
   bool sameArt(const Animation &other) const;
@@ -287,7 +291,10 @@ private:
   struct PackedDirection {
     bool indexed = true;
     std::vector<uint32_t> colours;
-    std::vector<PackedFrame> frames;
+    // (never changed once made: an outfit's are its art's own, shared -
+    // recolouredCopy. Each guest's outfit kept a copy of its own, and a busy
+    // zoo held 350 MB of them, more with each thing a guest first did)
+    std::shared_ptr<const std::vector<PackedFrame>> frames;
   };
   mutable std::unordered_map<std::string, PackedDirection> packed;
   mutable size_t src_bytes = 0;  // (its unpacked frames')
@@ -307,7 +314,10 @@ private:
   std::unordered_map<std::string, std::vector<SDL_Texture *>> textures;
   // addition: the untouched original and shadow-free art have separate caches.
   bool paletteShadows=false,blackIsBody=false;
-  std::unordered_map<std::string,std::vector<std::vector<uint64_t>>> shadowRuns;
+  // (each direction's, a frame at a time; shared as the packed frames are)
+  using ShadowRuns=std::vector<std::vector<uint64_t>>;
+  std::unordered_map<std::string,std::shared_ptr<const ShadowRuns>> shadowRuns;
+  const std::vector<uint64_t> *shadowsOf(const std::string &direction,size_t frame)const;
   std::unordered_map<std::string,std::vector<SDL_Texture *>> textures_lit,textures_lit_hi;
   std::map<std::tuple<std::string,int,int>,std::vector<EmissionPatch>> emissions;
   void releaseLighting();

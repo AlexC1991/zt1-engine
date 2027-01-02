@@ -102,11 +102,19 @@ size_t hiBudget() {
   return budget;
 }
 // ours: the same for the normal-size map art (trimPlain): what each takes with
-// the driver's own share of a small texture, and those next to be let go
+// the driver's own share of a small texture, and those next to be let go.
+// OpenGL's share is some 40 KB a texture, half of it the game's own memory
+// (measured: a laptop's Radeon, 42,000 of them kept, 2027-01-02); counted as
+// 2 KB, the budget let it hold over twice as much as it says
 std::unordered_set<Animation *> g_plainHolders;
 size_t g_plainBytes = 0;
+uint64_t g_plainMade = 0, g_plainLetGo = 0;
 std::vector<Animation *> g_plainIdle;
-size_t plainCost(SDL_Texture *t) { return ((ArtScaler::textureBytes(t) + 4095) & ~size_t(4095)) + 2048; }
+size_t plainCost(SDL_Texture *t) {
+  const char *api = SDL_GetRendererName(SDL_GetRendererFromTexture(t));
+  const size_t share = api && std::strncmp(api, "opengl", 6) == 0 ? 40960 : 2048;
+  return ((ArtScaler::textureBytes(t) + 4095) & ~size_t(4095)) + share;
+}
 } // namespace
 
 uint64_t Animation::nextLoaderId() { return g_nextLoaderId++; }
@@ -164,14 +172,15 @@ Animation *Animation::recolouredCopy(const std::function<uint32_t(uint32_t)> &ma
   for (const auto &[direction, frames] : this->surfaces)
     c->surfaces[direction].assign(frames.size(), nullptr);
   for (const auto &[direction, pd] : this->packed) {
-    PackedDirection &out = c->packed[direction] = pd;
+    PackedDirection &out = c->packed[direction] = pd; // (its frames shared, not copied)
     if (out.indexed) {
       for (uint32_t &colour : out.colours)
         colour = map(colour);
       continue;
     }
     // (four bytes a colour: each run's, row by row)
-    for (PackedFrame &f : out.frames) {
+    auto own = std::make_shared<std::vector<PackedFrame>>(*pd.frames);
+    for (PackedFrame &f : *own) {
       uint8_t *p = f.data.data(), *end = p + f.data.size();
       for (int y = 0; y < f.h && p + 2 <= end; y++) {
         const unsigned runs = p[0] | (p[1] << 8);
@@ -188,15 +197,40 @@ Animation *Animation::recolouredCopy(const std::function<uint32_t(uint32_t)> &ma
         }
       }
     }
+    out.frames = std::move(own);
   }
   return c;
+}
+
+bool Animation::sharesFrames(const Animation &o) const {
+  for (const auto &[direction, pd] : this->packed) {
+    auto it = o.packed.find(direction);
+    if (it == o.packed.end() || it->second.frames != pd.frames)
+      return false;
+  }
+  for (const auto &[direction, runs] : this->shadowRuns) {
+    auto it = o.shadowRuns.find(direction);
+    if (it == o.shadowRuns.end() || it->second != runs)
+      return false;
+  }
+  return !this->packed.empty();
+}
+
+const std::vector<uint64_t> *Animation::shadowsOf(const std::string &direction, size_t frame) const {
+  auto it = this->shadowRuns.find(direction);
+  return it != this->shadowRuns.end() && it->second && frame < it->second->size() ? &(*it->second)[frame] : nullptr;
 }
 
 bool Animation::sameArt(const Animation &o) const {
   if (frame_time_in_ms != o.frame_time_in_ms || frame_count != o.frame_count || has_background != o.has_background ||
       paletteShadows != o.paletteShadows || blackIsBody != o.blackIsBody || world_art != o.world_art ||
-      upscale != o.upscale || hd_dir != o.hd_dir || recoloured != o.recoloured || shadowRuns != o.shadowRuns)
+      upscale != o.upscale || hd_dir != o.hd_dir || recoloured != o.recoloured || shadowRuns.size() != o.shadowRuns.size())
     return false;
+  for (const auto &[direction, runs] : shadowRuns) {
+    auto it = o.shadowRuns.find(direction);
+    if (it == o.shadowRuns.end() || (it->second != runs && (!runs || !it->second || *it->second != *runs)))
+      return false;
+  }
   auto samePoints = [](const std::unordered_map<std::string, SDL_Point> &a,
                        const std::unordered_map<std::string, SDL_Point> &b) {
     if (a.size() != b.size())
@@ -251,11 +285,15 @@ std::string Animation::memoryStats() {
       for (const auto &[key, list] : *set)
         count += std::count_if(list.begin(), list.end(), [](const SDL_Texture *t) { return t != nullptr; });
   }
+  // (each set of packed frames once, however many share it)
   size_t packedBytes = 0, packedFrames = 0;
+  std::unordered_set<const void *> counted;
   for (const Animation *a : g_live)
     for (const auto &[key, pd] : a->packed) {
       packedBytes += pd.colours.size() * 4;
-      for (const PackedFrame &f : pd.frames) {
+      if (!pd.frames || !counted.insert(pd.frames.get()).second)
+        continue;
+      for (const PackedFrame &f : *pd.frames) {
         packedBytes += f.data.capacity();
         packedFrames += f.present ? 1 : 0;
       }
@@ -288,6 +326,7 @@ void Animation::countPlain(SDL_Texture *t) {
   const size_t bytes = plainCost(t);
   this->plain_bytes += bytes;
   g_plainBytes += bytes;
+  g_plainMade++;
   g_plainHolders.insert(this);
 }
 
@@ -309,12 +348,16 @@ void Animation::releasePlain() {
         if (frames[i] && this->sourceSize(direction, i, w, h)) {
           SDL_DestroyTexture(frames[i]);
           frames[i] = nullptr;
+          g_plainLetGo++;
         }
       }
   this->forgetPlain();
 }
 
 size_t Animation::normalBytes() { return g_plainBytes; }
+// ours: how many of them were ever made, and let go for the budget (the soak's trace)
+uint64_t mapPicturesMade() { return g_plainMade; }
+uint64_t mapPicturesLetGo() { return g_plainLetGo; }
 
 // (256 MB: several times what a busy zoo's view needs at once;
 // ZT_ART_BUDGET_MB sets another, for checks)
@@ -407,16 +450,18 @@ size_t Animation::zoomedInBytes() { return g_hiBytes; }
 
 namespace {
 // ours: the animations holding unpacked source frames, and their size; the
-// budget for them (512 MB: what's on the screen and near it; ZT_SOURCE_
+// budget for them (512 MB with the day and night lighting, which reads what's
+// on the screen and near it every frame; 128 MB without, when one is only
+// wanted while its texture is made or the pointer's over it; ZT_SOURCE_
 // BUDGET_MB sets another, for checks); and who's told when one's let go
 std::unordered_set<const Animation *> g_srcHolders;
 size_t g_srcBytes = 0;
 size_t sourceBudget() {
-  static const size_t budget = [] {
+  static const size_t set = [] {
     const char *mb = std::getenv("ZT_SOURCE_BUDGET_MB");
-    return (mb && std::atoi(mb) > 0 ? size_t(std::atoi(mb)) : size_t(512)) << 20;
+    return (mb && std::atoi(mb) > 0 ? size_t(std::atoi(mb)) : size_t(0)) << 20;
   }();
-  return budget;
+  return set ? set : size_t(Features::dayNightLighting ? 512 : 128) << 20;
 }
 std::function<void(SDL_Surface *)> g_frameFreed;
 const void *g_frameFreedOwner = nullptr;
@@ -510,6 +555,7 @@ void Animation::packAll() {
       continue;
     if (!pd.indexed)
       pd.colours.clear();
+    auto made = std::make_shared<std::vector<PackedFrame>>();
     for (SDL_Surface *s : frames) {
       PackedFrame f;
       if (s) {
@@ -548,8 +594,9 @@ void Animation::packAll() {
         }
         f.data.shrink_to_fit();
       }
-      pd.frames.push_back(std::move(f));
+      made->push_back(std::move(f));
     }
+    pd.frames = std::move(made);
     for (SDL_Surface *&s : frames)
       if (s) {
         SDL_DestroySurface(s);
@@ -567,9 +614,9 @@ SDL_Surface *Animation::sourceFrame(const std::string &direction, size_t frame) 
   if (SDL_Surface *s = slots->second[frame])
     return s;
   auto pd = this->packed.find(direction);
-  if (pd == this->packed.end() || frame >= pd->second.frames.size() || !pd->second.frames[frame].present)
+  if (pd == this->packed.end() || frame >= pd->second.frames->size() || !(*pd->second.frames)[frame].present)
     return nullptr;
-  const PackedFrame &f = pd->second.frames[frame];
+  const PackedFrame &f = (*pd->second.frames)[frame];
   SDL_Surface *s = SDL_CreateSurface(f.w, f.h, SDL_PIXELFORMAT_RGBA32);
   if (!s)
     return nullptr;
@@ -610,10 +657,10 @@ bool Animation::sourceSize(const std::string &direction, size_t frame, int &w, i
     return true;
   }
   auto pd = this->packed.find(direction);
-  if (pd == this->packed.end() || frame >= pd->second.frames.size() || !pd->second.frames[frame].present)
+  if (pd == this->packed.end() || frame >= pd->second.frames->size() || !(*pd->second.frames)[frame].present)
     return false;
-  w = pd->second.frames[frame].w;
-  h = pd->second.frames[frame].h;
+  w = (*pd->second.frames)[frame].w;
+  h = (*pd->second.frames)[frame].h;
   return true;
 }
 
@@ -625,7 +672,7 @@ void Animation::releaseSources() const {
     if (pd == this->packed.end())
       continue;
     for (size_t i = 0; i < frames.size(); i++)
-      if (frames[i] && i < pd->second.frames.size() && pd->second.frames[i].present) {
+      if (frames[i] && i < pd->second.frames->size() && (*pd->second.frames)[i].present) {
         if (g_frameFreed)
           g_frameFreed(frames[i]);
         SDL_DestroySurface(frames[i]);
@@ -1093,7 +1140,7 @@ Animation::LightingFrame Animation::lightingFrame(CompassDirection side,int fram
   const auto found=surfaces.find(key);
   if(found==surfaces.end() || found->second.empty())return {};
     const size_t index=std::max(0,frame)%found->second.size();
-  const auto masks=shadowRuns.find(key);const std::vector<uint64_t> *mask=!blackIsBody && masks!=shadowRuns.end() && index<masks->second.size()?&masks->second[index]:nullptr;
+  const std::vector<uint64_t> *mask=!blackIsBody?shadowsOf(key,index):nullptr;
   return {sourceFrame(key,index),anchor_points[key],renderer_flip==SDL_FLIP_HORIZONTAL,mask};
 }
 
@@ -1202,9 +1249,9 @@ bool Animation::hitTestAnchored(float px,float py,float x,float y,CompassDirecti
   Uint32 pixel=0;std::memcpy(&pixel,static_cast<Uint8*>(source->pixels)+sy*source->pitch+sx*SDL_BYTESPERPIXEL(source->format),SDL_BYTESPERPIXEL(source->format));
   Uint8 r,g,b,a;ZT_GetRGBA(pixel,source->format,&r,&g,&b,&a);
   if(Features::dayNightLighting && world_art && !blackIsBody && paletteShadows) {
-    auto masks=shadowRuns.find(key);if(masks!=shadowRuns.end() && size_t(index)<masks->second.size()) {
+    if(const auto *runs=shadowsOf(key,size_t(index))) {
       const uint32_t at=uint32_t(sy*source->w+sx);
-      for(uint64_t run:masks->second[index]){const uint32_t start=uint32_t(run>>32),count=uint32_t(run);if(start>at)break;if(at-start<count)return false;}
+      for(uint64_t run:*runs){const uint32_t start=uint32_t(run>>32),count=uint32_t(run);if(start>at)break;if(at-start<count)return false;}
     }
   }
   return a>=32;
@@ -1297,9 +1344,8 @@ void Animation::makeLazyFrame(SDL_Renderer *renderer, std::vector<SDL_Texture *>
   SDL_Surface *clean = nullptr;
   if (relight) {
     std::vector<Uint8> shadowMask(size_t(surface->w) * surface->h, 0);
-    auto masks = shadowRuns.find(direction);
-    if (masks != shadowRuns.end() && index < masks->second.size())
-      for (uint64_t run : masks->second[index]) {
+    if (const std::vector<uint64_t> *runs = this->shadowsOf(direction, index))
+      for (uint64_t run : *runs) {
         const size_t start = size_t(run >> 32), count = uint32_t(run);
         if (start + count <= shadowMask.size())
           std::fill_n(shadowMask.begin() + start, count, Uint8(1));
@@ -1476,8 +1522,7 @@ std::vector<SDL_Texture *> *Animation::frameTextures(SDL_Renderer *renderer,
     SDL_Surface *original=surface;std::vector<Uint8> shadowMask;
     if(relight) {
       shadowMask.assign(size_t(surface->w)*surface->h,0);
-      auto masks=shadowRuns.find(direction_string);
-      if(masks!=shadowRuns.end() && size_t(frame)<masks->second.size())for(uint64_t run:masks->second[frame]) {
+      if(const auto *runs=shadowsOf(direction_string,size_t(frame)))for(uint64_t run:*runs) {
         const size_t start=size_t(run>>32),count=uint32_t(run);if(start+count<=shadowMask.size())std::fill_n(shadowMask.begin()+start,count,Uint8(1));
       }
     }
@@ -1774,7 +1819,7 @@ void Animation::loadSurfaces(std::string direction_string,
   calculateOffset(data, &offset_x, &offset_y);
 
   this->surfaces[direction_string] = std::vector<SDL_Surface *>();
-  shadowRuns[direction_string].clear();
+  auto shadows = std::make_shared<ShadowRuns>();
 
   // ours: each frame packed as it's drawn, a row at a time - the same
   // packed frame (and shadow runs) as drawing it whole and packing it after
@@ -1785,6 +1830,7 @@ void Animation::loadSurfaces(std::string direction_string,
   // more
   struct Packer {
     PackedDirection pd;
+    std::vector<PackedFrame> frames;
     ColourTable table;
     bool fits = true;
     int w = 0, lo = 0, hi = 0;
@@ -1842,7 +1888,7 @@ void Animation::loadSurfaces(std::string direction_string,
           if (at < 0) {
             if (table.size == 256) {
               fits = false;
-              for (PackedFrame &done : pd.frames)
+              for (PackedFrame &done : frames)
                 done.data = widened(done.data, done.h, pd.colours);
               f.data = widened(f.data, y, pd.colours);
               break;
@@ -1904,12 +1950,13 @@ void Animation::loadSurfaces(std::string direction_string,
     }
     void endFrame(std::vector<std::vector<uint64_t>> &shadows) {
       f.data.shrink_to_fit();
-      pd.frames.push_back(std::move(f));
+      frames.push_back(std::move(f));
       shadows.push_back(std::move(runs));
       runs = {};
     }
     PackedDirection finish() {
       pd.indexed = fits;
+      pd.frames = std::make_shared<std::vector<PackedFrame>>(std::move(frames));
       if (!fits)
         pd.colours.clear();
       return std::move(pd);
@@ -1979,8 +2026,9 @@ void Animation::loadSurfaces(std::string direction_string,
         paint(data->frames[i], yy);
         packer->endRow(yy);
       }
-      packer->endFrame(shadowRuns[direction_string]);
+      packer->endFrame(*shadows);
     }
+    shadowRuns[direction_string] = std::move(shadows);
     this->surfaces[direction_string].assign(size_t(count), nullptr);
     this->packed[direction_string] = packer->finish();
     AniFile::freeAnimationData(data);
@@ -2057,8 +2105,9 @@ void Animation::loadSurfaces(std::string direction_string,
       }
       packer->endRow(yy);
     }
-    packer->endFrame(shadowRuns[direction_string]);
+    packer->endFrame(*shadows);
   }
+  shadowRuns[direction_string] = std::move(shadows);
   this->surfaces[direction_string].assign(size_t(data->frame_count), nullptr);
   this->packed[direction_string] = packer->finish();
   if (data)

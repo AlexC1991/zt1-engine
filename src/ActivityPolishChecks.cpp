@@ -186,6 +186,31 @@ std::string runActivityPolishChecks(World &world, ResourceManager *rm, bool demo
     const std::string r=world.getGuests().outfitCheck();
     check(r.substr(5),r.rfind("PASS ",0)==0);
   }
+  // ours: and a copy in other colours holds no frames of its own, only its
+  // colours, and outlives the art it was made from
+  {
+    const std::string path="animals/dolphin/m/belyflop/belyflop";
+    Animation *art=rm->hasResource(path+".ani")?rm->getAnimation(path):nullptr;
+    Animation *copy=art?art->recolouredCopy([](uint32_t v){return v;}):nullptr;
+    Animation *inverse=art?art->recolouredCopy([](uint32_t v){return v^0xFFFFFF;}):nullptr;
+    const bool shares=copy && inverse && copy->sharesFrames(*art) && inverse->sharesFrames(*art);
+    const bool looks=copy && inverse && copy->sameArt(*art) && !inverse->sameArt(*art);
+    delete art;
+    auto pixels=[](Animation *a) {
+      std::map<std::string,std::vector<uint32_t>> out;
+      if(a)a->forEachFrame([&](const std::string &d,int i,SDL_Surface *f) {
+        auto &row=out[d+std::to_string(i)];
+        for(int y=0;y<f->h;y++)for(int x=0;x<f->w;x++)
+          row.push_back(reinterpret_cast<const uint32_t*>(static_cast<const Uint8*>(f->pixels)+size_t(y)*f->pitch)[x]);
+      });
+      return out;
+    };
+    auto a=pixels(copy),b=pixels(inverse);
+    for(auto &[key,row]:b)for(uint32_t &v:row)if(v)v^=0xFFFFFF;
+    check("a copy in other colours shares its art's frames, each in its own colours, and keeps them once the art is gone ("+std::to_string(a.size())+" frames)",
+          shares && looks && !a.empty() && a==b);
+    delete copy;delete inverse;
+  }
   auto fileRoundTrip=[&](const std::string &stage) {
     const auto na=world.getAnimals().members().size(),ns=world.getStaff().members().size(),ng=world.getGuests().guests().size();
     ZooSim books;books.start(1000000,50);UiGameScreen hud(rm,"","");

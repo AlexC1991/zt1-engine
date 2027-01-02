@@ -64,6 +64,7 @@
 #include "ZooSim.hpp"
 #include "ZooReader.hpp"
 #include <fstream>
+#include <array>
 #include <map>
 #include "OriginalConstants.hpp"
 #include "Paths.hpp"
@@ -6694,6 +6695,23 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       drawMs.clear();
       return std::string(s);
     };
+    // (ZT_SOAK_TRACE=1, with ZT_SOAK_DRAW: whose the memory is every ten
+    // seconds, each time it reaches a new high and what the picture then did,
+    // and what each kind of picture added in all: trace.txt. ZT_SOAK_STILL=1:
+    // the view stays put; ZT_SOAK_NOWINDOWS=1: no windows opened)
+    const bool stillView = std::getenv("ZT_SOAK_STILL") != nullptr, noWindows = std::getenv("ZT_SOAK_NOWINDOWS") != nullptr;
+    std::ofstream trace;
+    if (drawEvery > 0 && std::getenv("ZT_SOAK_TRACE"))
+      trace.open(outDir + "/trace.txt");
+    struct Added {
+      long times = 0;
+      double net = 0, most = 0;
+    };
+    std::map<std::string, Added> addedBy;
+    double commitWas = 0, commitHigh = 0;
+    uint64_t madeAtHigh = 0, letGoAtHigh = 0;
+    Uint64 traceNext = 0, highAt = 0;
+    bool monthEnded = false;
     const int onlyDays = std::getenv("ZT_SOAK_DAYS") ? std::max(1, std::atoi(std::getenv("ZT_SOAK_DAYS"))) : 0;
     const double firstDay = g_sim.today();
     std::ofstream dayLog;
@@ -7076,15 +7094,22 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         const long n = drawn++;
         // (round the map in 1200 pictures, now wide, now near its middle)
         const double turn = n * 6.283185307 / 1200, wide = 0.12 + 0.28 * std::fabs(std::sin(n / 700.0));
-        world->centreOn(static_cast<float>(smap.getWidth() * (0.5 + wide * std::cos(turn))),
-                        static_cast<float>(smap.getHeight() * (0.5 + wide * std::sin(turn))));
-        if (n % 3000 == 2999)
+        std::string did = stillView ? "still" : "moving";
+        if (stillView)
+          world->centreOn(smap.getWidth() * 0.5f, smap.getHeight() * 0.5f);
+        else
+          world->centreOn(static_cast<float>(smap.getWidth() * (0.5 + wide * std::cos(turn))),
+                          static_cast<float>(smap.getHeight() * (0.5 + wide * std::sin(turn))));
+        if (n % 3000 == 2999 && !stillView) {
           world->rotateView(1);
-        if (n % 150 == 0) {
+          did = "view turned";
+        }
+        if (n % 150 == 0 && !noWindows) {
           static const std::pair<int, const char *> tabs[] = {{3, "animals"}, {3, "shelters"}, {4, "structures"}, {5, ""},
                                                               {8, "fence"},   {8, "paths"},    {10, ""},          {14, ""},
                                                               {15, ""},       {30, ""},        {31, ""},          {0, ""}};
           const size_t at = static_cast<size_t>(n / 150);
+          did = std::array<const char *, 5>{"list or panel opened", "animal window", "staff window", "guest window", "building window"}[at % 5];
           const auto pickOne = [&](size_t count) { return (at * 7919) % std::max<size_t>(1, count); };
           switch (at % 5) {
           case 1:
@@ -7121,6 +7146,48 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
         SDL_RenderPresent(renderer);
         drawMs.push_back((SDL_GetPerformanceCounter() - drawFrom) * 1000.0 / static_cast<double>(SDL_GetPerformanceFrequency()));
         SDL_PumpEvents();
+        if (trace.is_open()) {
+          extern double processCommitMb();
+          extern void processMemoryParts(double &own, double &others, double &card, double &shared, double &used);
+          extern uint64_t mapPicturesMade(), mapPicturesLetGo();
+          const double commit = processCommitMb();
+          const Uint64 nowMs = SDL_GetTicks();
+          if (monthEnded)
+            did = "after a month's end";
+          monthEnded = false;
+          char line[400];
+          if (n > 0) {
+            Added &a = addedBy[did];
+            a.times++, a.net += commit - commitWas, a.most = std::max(a.most, commit - commitWas);
+          }
+          if (n == 0 || commit >= commitHigh + 8) {
+            std::snprintf(line, sizeof line, "HIGH %6.1f min  picture %ld  %.0f MB (+%.1f since %.0f s before; +%.1f in this picture: %s)  pictures made %llu let go %llu since  guests %zu\n",
+                          (nowMs - 0.0) / 60000.0, n, commit, n ? commit - commitHigh : 0.0, (nowMs - highAt) / 1000.0, n ? commit - commitWas : 0.0, did.c_str(),
+                          static_cast<unsigned long long>(mapPicturesMade() - madeAtHigh), static_cast<unsigned long long>(mapPicturesLetGo() - letGoAtHigh),
+                          world->getGuests().guests().size());
+            trace << line;
+            commitHigh = commit, highAt = nowMs;
+            madeAtHigh = mapPicturesMade(), letGoAtHigh = mapPicturesLetGo();
+          }
+          if (nowMs >= traceNext) {
+            traceNext = nowMs + 10000;
+            double own, others, card, shared, used;
+            processMemoryParts(own, others, card, shared, used);
+            std::snprintf(line, sizeof line, "AT %6.1f min  picture %ld  all %.0f  ram %.0f  own heap %.0f  in use %.0f  other heaps %.0f  card %.0f  shared %.0f  art %.0f  made %llu  let go %llu  texts %zu  guests %zu  | ",
+                          nowMs / 60000.0, n, commit, workingSet(), own, used, others, card, shared, Animation::normalBytes() / 1048576.0,
+                          static_cast<unsigned long long>(mapPicturesMade()), static_cast<unsigned long long>(mapPicturesLetGo()),
+                          rm->texts().textsKept(), world->getGuests().guests().size());
+            trace << line << Animation::memoryStats() << "\n";
+          }
+          if (n % 1000 == 999) {
+            for (const auto &[what, a] : addedBy) {
+              std::snprintf(line, sizeof line, "ADDED by picture %ld: %s: %.1f MB over %ld, the most at once %.1f\n", n + 1, what.c_str(), a.net, a.times, a.most);
+              trace << line;
+            }
+          }
+          trace.flush();
+          commitWas = processCommitMb();
+        }
         if (n % 1000 == 999) {
           extern double processCommitMb();
           log << "  drawn " << n + 1 << ": " << std::lround(workingSet()) << " MB, " << std::lround(processCommitMb()) << " MB reserved; "
@@ -7145,6 +7212,7 @@ static int runPanelShots(SDL_Renderer *renderer, ResourceManager *rm,
       if (month == lastMonth)
         continue;
       lastMonth = month;
+      monthEnded = true;
       if (keepWell && g_sim.cash() < 50000) {
         log << "cash " << std::lround(g_sim.cash()) << " -> 100000\n";
         g_sim.setCash(100000);

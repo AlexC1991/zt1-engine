@@ -6,6 +6,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#include <dxgi1_4.h>
 #pragma comment(lib, "psapi.lib")
 #endif
 
@@ -238,4 +239,53 @@ double processCommitMb() {
         return static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
 #endif
     return 0.0;
+}
+
+// ours: where the memory is, in MB, for the soak's trace: the process's main
+// heap (the game's own, and what a graphics driver takes from it: OpenGL's
+// share shows against a Direct3D 11 run of the same zoo) and how much of that
+// is in use (the rest: gaps it keeps for the next); its other heaps; and
+// what Windows counts as its graphics memory, on the card and shared with the
+// PC's own - for OpenGL as well as Direct3D
+void processMemoryParts(double &own, double &others, double &card, double &shared, double &used) {
+    own = others = card = shared = used = 0.0;
+#ifdef _WIN32
+    struct Summary { DWORD cb; SIZE_T allocated, committed, reserved, most; };
+    using HeapSummaryFn = BOOL(WINAPI *)(HANDLE, DWORD, Summary *);
+    static const auto summary = reinterpret_cast<HeapSummaryFn>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "HeapSummary"));
+    HANDLE heaps[256];
+    const DWORD n = GetProcessHeaps(256, heaps);
+    for (DWORD i = 0; summary && i < n && i < 256; i++) {
+        Summary s{};
+        s.cb = sizeof s;
+        if (summary(heaps[i], 0, &s)) {
+            (heaps[i] == GetProcessHeap() ? own : others) += static_cast<double>(s.committed) / (1024.0 * 1024.0);
+            if (heaps[i] == GetProcessHeap())
+                used = static_cast<double>(s.allocated) / (1024.0 * 1024.0);
+        }
+    }
+    static IDXGIAdapter3 *const adapter = [] {
+        IDXGIAdapter3 *found = nullptr;
+        using MakeFn = HRESULT(WINAPI *)(REFIID, void **);
+        HMODULE lib = LoadLibraryA("dxgi.dll");
+        const auto make = lib ? reinterpret_cast<MakeFn>(GetProcAddress(lib, "CreateDXGIFactory1")) : nullptr;
+        IDXGIFactory1 *factory = nullptr;
+        if (make && SUCCEEDED(make(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) {
+            IDXGIAdapter1 *first = nullptr;
+            if (SUCCEEDED(factory->EnumAdapters1(0, &first))) {
+                first->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void **>(&found));
+                first->Release();
+            }
+            factory->Release();
+        }
+        return found;
+    }();
+    if (adapter) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO v{};
+        if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &v)))
+            card = static_cast<double>(v.CurrentUsage) / (1024.0 * 1024.0);
+        if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &v)))
+            shared = static_cast<double>(v.CurrentUsage) / (1024.0 * 1024.0);
+    }
+#endif
 }
