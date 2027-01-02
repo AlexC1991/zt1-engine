@@ -36,7 +36,11 @@ Think of it as OpenRCT2 for Zoo Tycoon. The original game is the spec. Every rul
 > You need your own copy of Zoo Tycoon. The engine ships **none** of the game's art, sound or files: it plays the copy on your PC.
 
 > [!IMPORTANT]
-> **Status: moving from alpha to beta.** Zoo Tycoon is playable from start to finish: freeform, the tutorials and every scenario, with Marine Mania and Dinosaur Digs. There are still bugs. v2027.1.1 is the last Alpha and the first Beta of the **[ZT1 Launcher](#the-zt1-launcher-beta)**, both with the very same game. New versions come with the launcher from now on. Back up saves you care about, and please report anything that behaves differently from the original.
+> **This is the last Alpha, and the start of the Beta.** v2027.1.1 is the last Alpha and the first Beta of the **[ZT1 Launcher](#the-zt1-launcher-beta)**, both with the very same game. New versions come with the launcher from now on.
+>
+> **Why a launcher?** I wanted a one-stop shop for everything, instead of lots of separate downloads and builds, and I didn't want to keep cluttering Zoo Tycoon 1 and making it feel less original. So now it's all in one launcher: the game, the ZT1 Lab, updates and mods. The game itself stays and looks as close to the original as it can, and everything new is just a switch you turn on or off in the launcher.
+>
+> Zoo Tycoon is playable from start to finish: freeform, the tutorials and every scenario, with Marine Mania and Dinosaur Digs. There are still bugs, so back up saves you care about, and please report anything that behaves differently from the original.
 
 
 ---
@@ -83,8 +87,8 @@ The launcher checks everything it downloads before putting it in. The three Alph
 
 | | |
 |---|---|
-| ![The ZT1 Launcher's Zoo Tycoon page, with the additions as round buttons and a Play button](docs/screenshots/launcher_home.jpg) | ![The ZT1 Launcher's Mods page, with each mod's picture](docs/screenshots/launcher_mods.jpg) |
-| Zoo Tycoon's page: play, and switch each addition on or off | The Mods page: your own mods, and more to download |
+| ![The ZT1 Launcher's Zoo Tycoon page, with the additions as round buttons and a Play button](docs/screenshots/launcher_home.jpg) | ![The ZT1 Launcher's ZT1 Lab page, with a button to open it](docs/screenshots/launcher_lab.jpg) |
+| Zoo Tycoon's page: play, and switch each addition on or off | The ZT1 Lab's page: open the workshop, or download it |
 
 - **The first time,** it asks new players how they'd like to play: just like the original, or with new additions picked one at a time. **Change how you play** asks again whenever you like.
 - **Zoo Tycoon and ZT1 Lab downloads** show how far they've got and how long is left. You can pause them and carry on later, even after closing the launcher.
@@ -133,7 +137,7 @@ Zoo Tycoon plays from start to finish: freeform, the tutorials and every scenari
 
 ### Graphics and Game Options
 
-**Game Options** is a window with every setting, opened from the in-game disk button or the main menu. Each page is one list you scroll, with the setting under the mouse explained at its foot. To get the original's side panel back, pick Controls › Game Options › Original panel. Opened from the ZT1 Launcher, the game has no Mods or Updates page, as the launcher has those.
+**Game Options** is a window with every setting, opened from the in-game disk button or the main menu. Each page is one list you scroll, with the setting under the mouse explained at its foot. To get the original's side panel back, pick Controls › Game Options › Original panel. Mods and updates aren't in it: the launcher looks after those.
 
 - **Display:** a window, borderless, or full screen at any resolution your monitor has, a frame rate limit, a frame rate display (F3), vertical sync, brightness, the graphics API (Auto, Direct3D 11, OpenGL or Vulkan) and HDR output for HDR monitors (experimental; it needs Direct3D 11). The graphics API and HDR change the next time the game starts.
 - **Quality presets:** Low, Medium, High or Ultra for the day and night lighting, with an Auto-detect button. The first start picks one to suit the PC: Low on laptops and other built-in graphics, High on a graphics card.
@@ -156,7 +160,7 @@ The game runs on SDL3 and draws with Direct3D 11 by default, the fastest on Wind
 
 ### Optional extras
 
-Each is a switch; off means the original's behaviour. The launcher asks new players about the main ones. They're on the Gameplay and Controls pages of **Game Options**. In the Alpha, the two mod switches and the infinite money cheat are on its Mods page; opened from the launcher, the cheat is on Gameplay and the mod switches aren't there, as the launcher looks after your mods. In a zoo you can also use the dev console (the \` key or F10): `features` lists them, and `set <name> on` or `set <name> off` changes one until you close the game (Game Options keeps your choice). Among them:
+Each is a switch; off means the original's behaviour. The launcher asks new players about the main ones. They're on the Gameplay and Controls pages of **Game Options**. Mods aren't there: they're in the launcher. In a zoo you can also use the dev console (the \` key or F10): `features` lists them, and `set <name> on` or `set <name> off` changes one until you close the game (Game Options keeps your choice). Among them:
 
 | In Game Options | Console name | To begin with | What it does |
 |---|---|---|---|
@@ -172,7 +176,6 @@ Each is a switch; off means the original's behaviour. The launcher asks new play
 | Full exhibit advice | `suitabilityadvice` | on | while an exhibit is less suitable than its animals want, their recommendations name each thing holding it back |
 | Show status lines | `showstatus` | on | the Show Script window says why a show can't start yet, or what it's doing |
 | Custom maps | `custommaps` | on | freeform maps made in the Lab |
-| Load mods, Mod Menu button | `mods`, `modmenu` | on | load mods; the Mod Menu |
 | Day/night cycle | `daynight` | off | the day and night cycle and its lighting |
 | Game speed | `fastforward` | off | the 2x and 5x speed button, with the 24-hour clock |
 | Themed celebrations | `celebrations` | off | New Year, Valentine's Day, the zoo's birthday, Halloween and Christmas in the zoo |
@@ -185,19 +188,18 @@ Each is a switch; off means the original's behaviour. The launcher asks new play
 
 Mods use the game's own kind of files. A mod is a folder in your mods folder with a `mod.json` (`id`, `name`, `author`, `version`, `about`, `replaces`) and `.ztd` archives holding files under their game paths. They take the place of the originals while switched on, the same way the original game's own patches work. The full guide is [docs/MODDING.md](docs/MODDING.md).
 
-- **The ZT1 Launcher's Mods page** is where your mods are if you play from the launcher: your own, and everything in the **mod repository**, with their pictures. Switch them on and off, change their settings, update them or download more. Close the game first: mods can't be changed while it's open.
-- **The Mod Menu** does the same inside the game, in the Alpha.
+- **The ZT1 Launcher's Mods page** is where your mods are: your own, and everything in the **mod repository**, with their pictures. Switch them on and off, change their settings, update them or download more. Close the game first: mods can't be changed while it's open.
 - **The mod repository** holds mods other players have uploaded, checked (the rules and a virus scan) and ready to download. Big mods come in parts, so a dropped connection only costs one part.
-- **Old Zoo Tycoon downloads** (`.ztd` files from fan sites) can be added too: **Add a mod** on the launcher's Mods page, or in the Mod Menu.
-- **Mods can have settings**, shown with the mod on the launcher's Mods page, or in Game Options › Mods in the Alpha.
+- **Old Zoo Tycoon downloads** (`.ztd` files from fan sites) can be added too: click **Add a mod** on the launcher's Mods page, or drop the file on it.
+- **Mods can have settings**, shown with the mod on the launcher's Mods page.
 - **Shader mods** bring their own looks: art shaders for the map's art and screen shaders for the whole picture. The bundled **Toon** mod is one.
-- **HD art mods** replace the map's art with pictures four times the size, used when you zoom in. There are three, one each for Zoo Tycoon, Marine Mania and Dinosaur Digs, all in the repository. They're big, so you can take only the parts you want. Their art is the game's own, enlarged on the author's PC by Real-ESRGAN, an open-source upscaler; that's why they carry the AI tag. Their pictures are kept compressed on the graphics card, which takes a quarter of the memory. In the Alpha, each one's **Graphics card memory** setting (Game Options › Mods) can change that; the launcher doesn't have this setting yet.
+- **HD art mods** replace the map's art with pictures four times the size, used when you zoom in. There are three, one each for Zoo Tycoon, Marine Mania and Dinosaur Digs, all in the repository. They're big, so you can take only the parts you want. Their art is the game's own, enlarged on the author's PC by Real-ESRGAN, an open-source upscaler; that's why they carry the AI tag. Their pictures are kept compressed on the graphics card, which takes a quarter of the memory.
 - **The ZT1 Lab** makes mods without code: new animals from your own art, buildings, scenery, fences, staff and guest looks, freeform maps, theme packs and HD art, then checks and uploads them to the repository. Uploading needs a CodeRook account; downloading doesn't.
 
 | | |
 |---|---|
-| ![The Mod Menu with a freeform map mod picked: its picture, details and size](docs/screenshots/mod_menu.jpg) | ![The mod repository in the Mod Menu, with each mod's picture](docs/screenshots/mod_repository.jpg) |
-| The Mod Menu: your mods with their pictures and sizes, sorting, and the mods folder on any drive | The mod repository: checked mods to download in the game |
+| ![The launcher's Mods page: a square with a picture for every mod, installed or not](docs/screenshots/launcher_mods.jpg) | ![The launcher's list of your own mods, each with its switch](docs/screenshots/launcher_your_mods.jpg) |
+| All mods: what you have, and checked mods to download | Your mods: switch each one on or off, and update it |
 | ![HD art: giraffe, dolphin, grizzly bear and cheetah before and after](docs/screenshots/hd_art.jpg) | ![The ZT1 Lab making a new animal: its pictures and values](docs/screenshots/lab_animal_maker.jpg) |
 | HD art mods: the game's own art at four times the detail | The ZT1 Lab: a new animal made from your own art, with its values |
 
@@ -258,7 +260,7 @@ You're also free to fork it and take it your own way. That's what open source is
 4. **The original's `.zoo` saves:** loading the original's zoos, and saving zoos the original can open, both work. What's left is making everyone carry on exactly with what they were doing when you saved.
 5. **Graphics for today's PCs, always optional:** quality presets, Direct3D 11, OpenGL and Vulkan, and lighting on the graphics card are in; HDR output is experimental. Next: more of what a modern game's graphics page offers, such as smoother zoomed-out art and ambient occlusion, each one a switch that's off unless you pick it.
 
-Done: scenarios and tutorials, the Game Options window, the Mod Menu and the mod repository.
+Done: scenarios and tutorials, the Game Options window, mods and the mod repository.
 
 ---
 

@@ -4,6 +4,8 @@
 
 Zoo Tycoon plays from start to finish: freeform, the tutorials and every scenario, with Marine Mania and Dinosaur Digs if you have them. There are still bugs, so **back up any saves you care about.**
 
+**Why a launcher?** I wanted a one-stop shop for everything, instead of lots of separate downloads and builds, and I didn't want to keep cluttering Zoo Tycoon 1 and making it feel less original. So now it's all in one launcher: the game, the ZT1 Lab, updates and mods. The game itself stays and looks as close to the original as it can, and everything new is just a switch you turn on or off in the launcher.
+
 > **You need your own copy of Zoo Tycoon.** ZT1-Engine comes with **no** Zoo Tycoon art, sound, maps or game files: it plays the copy you have, and never changes your game's folder.
 
 What's new in each version: **https://github.com/AlexC1991/zt1-engine/releases**

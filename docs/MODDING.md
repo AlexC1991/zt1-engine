@@ -1,16 +1,16 @@
 # Making mods for ZT1-Engine
 
-A mod changes or adds to Zoo Tycoon without touching the game's own files. Players switch mods on and off in the **Mod Menu** (main menu › Game Options › Mods › Mod Menu), and every mod is off until they switch it on.
+A mod changes or adds to Zoo Tycoon without touching the game's own files. Players switch mods on and off on the **ZT1 Launcher's Mods page**, and every mod is off until they switch it on.
 
-In a game installed by the **ZT1 Launcher**, mods are on the launcher's **Mods** page instead: the same switches, each mod's own settings (not yet the Graphics card memory setting the game adds to HD art mods), **Add a mod**, and the mod repository's downloads. Wherever this guide says Mod Menu, use that page.
+Mods used to be in the game's own Mod Menu. With the ZT1 Launcher (beta) they're in the launcher, and new versions of the game come with it.
 
 There are three ways to get a mod into the game:
 
 | | Who can use it | How |
 |---|---|---|
-| **Add a mod** | Only you, on your own PC | Mod Menu › **Add a mod...** in the game, or the Lab's **Your mods** › **Bring in a mod** |
-| **The mods folder** | Only you | Put the mod's folder in the mods folder (Mod Menu › **Folder...** shows where) |
-| **The mod repository** | Everyone with the official game | The Lab's **Your mods** › **Upload to the mod repository**. Players download it from Mod Menu › **Mod repository**. |
+| **Add a mod** | Only you, on your own PC | The launcher's Mods page › **Add a mod**, or the Lab's **Your mods** › **Bring in a mod** |
+| **The mods folder** | Only you | Put the mod's folder in the mods folder (**Open folder** on the launcher's Mods page opens it) |
+| **The mod repository** | Everyone with the official game | The Lab's **Your mods** › **Upload to the mod repository**. Players download it on the launcher's Mods page, under **All mods**. |
 
 ## What a mod is
 
@@ -19,7 +19,7 @@ A mod is a folder with a `mod.json` and its files:
 ```
 My Plasma Fence/
   mod.json          what it is (below)
-  picture.png       optional: its picture in the Mod Menu (367 x 276)
+  picture.png       optional: its picture in the launcher (367 x 276)
   content.ztd       game files: a zip with the game's own paths inside
   shaders/          optional: shaders (a look for the art)
   hd/               optional: HD art (bigger frames for the zoomed-in map)
@@ -42,8 +42,8 @@ My Plasma Fence/
 
 - **id** is the mod's name in the mod repository. Use lower-case letters, numbers, `.`, `_` and `-`. Once you've uploaded a mod, its id is yours.
 - **version**: raise it each time you change the mod, so players see there's an update.
-- **replaces**: the game files or folders it changes, which the Mod Menu lists under "It changes".
-- **picture**: an image in the mod's folder that the Mod Menu shows beside it, 367 x 276 (the Lab's mod Overview sets one for you, cut to that size).
+- **replaces**: the game files or folders it changes.
+- **picture**: an image in the mod's folder that the launcher shows with it, 367 x 276 (the Lab's mod Overview sets one for you, cut to that size).
 
 Lab Upload automatically prepares a small `repository-preview.png` from this
 picture for browsing in **Mod repository**, before the player downloads the mod.
@@ -181,13 +181,13 @@ diagnostics, and compare inherited warnings with the base species.
 **Save as a map** preserves the habitat design for ordinary Play. Live animals
 and staff must be adopted again when starting that freeform map.
 
-**Publish → Check it** checks the package locally. **Upload it** sends it to the repository for its own checks; a local pass does not mean it is published. Players download through the game's **Mod Menu → Mod repository**, then switch the downloaded mod on under **Your mods** or **Game Options → Mods**. Downloaded mods remain listed while switched off. Settings has left and right arrow buttons and a page counter for the full installed list.
+**Publish → Check it** checks the package locally. **Upload it** sends it to the repository for its own checks; a local pass does not mean it is published. Players download it on the launcher's Mods page (**All mods**), then switch it on there or under **Your mods**. Downloaded mods stay listed while they're switched off.
 
-Optional mod switches apply to the running engine without manually restarting Play. Turning off a replacement restores the stock asset. A pack that supplies the current custom map, or unique animals, objects, fencing, paths, food or filters in use, stays enabled and explains why. Leave that map or remove its dependent custom content first. The engine checkpoints the current zoo privately before refreshing assets and rolls back a change that would lose zoo contents or cash; it does not overwrite the player's save.
+Mods are switched on and off while the game is closed, and count from its next start. Turning off a replacement brings the stock art back.
 
 A mod can declare external requirements with `"dependencies": ["other-mod-id"]` (or `"requires"`). Required mods must be installed; enabling the dependent mod enables them too. They stay enabled until their dependent mod is switched off. A self-contained theme pack already includes its component files: its `themePack.components` list records those components and does not require the separate component mods to be enabled.
 
-**Download** installs a mod switched off; it is separate from **Enable**. The main-menu Mod Menu and Settings use the same smart switch. After **Load mods** was switched off, enabling one mod activates only that mod and its requirements. The old remembered selection is not reactivated. Temporary tests have their own master switch and load only the selected mod and its requirements.
+**Download** installs a mod switched off: switch it on when you want it in your zoo. Temporary tests from the Lab have their own master switch and load only the selected mod and its requirements.
 
 ## Habitat items and theme packs
 
@@ -235,7 +235,7 @@ In the Lab: **Mods**, pick your mod, then **Publish → Upload it**. Set its cov
 on **About** first, using your own image or the Test Zoo view.
 
 - You need a CodeRook account. Sign in with `cbx sign-in`, or paste a personal access token into the Lab's **Your uploads** panel.
-- The upload is checked automatically. This includes the rules above and a malware scan. Once the checks pass, it's offered in every official game's Mod Menu.
+- The upload is checked automatically. This includes the rules above and a malware scan. Once the checks pass, it's offered on every player's Mods page in the launcher.
 - **To update it**, raise its version and upload it again.
 - **To take it down**, use **Your uploads › Take it down**. You can only change or remove mods you uploaded yourself.
 
@@ -261,8 +261,7 @@ be read by older released engines. See [save compatibility and limits](ORIGINAL_
 
 Fan-made downloads from 2001 to 2010 (new animals, objects, expansion-style packs) are `.ztd` files, the same kind the game itself uses. To use one you already have:
 
-- **In the ZT1 Launcher:** Mods › **Add a mod**, or drop the file on the page.
-- **In the game:** Mod Menu › **Add a mod...**, then pick the `.ztd`, or a `.zip` of several.
+- **In the ZT1 Launcher:** Mods › **Add a mod**, or drop the file on the page: the `.ztd`, or a `.zip` of several.
 - **In the Lab:** Your mods › **Bring in a mod**.
 
 It becomes a mod of its own, switched off, with a `mod.json` that says what it adds. It loads exactly as it did in the original game. We don't re-host other people's old downloads; bring in the ones you have.
