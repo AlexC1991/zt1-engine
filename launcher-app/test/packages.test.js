@@ -62,6 +62,37 @@ const fails = (promise, kind) => assert.rejects(promise, (e) => { assert.strictE
     release('2027.1.10', { extra }); await p.look(); await p.install('game'); assert.strictEqual(fs.readFileSync(key, 'utf8'), was);
     release('2027.1.8'); await p.look(); await p.install('game');
   });
+  await check('a file the first place has not got yet comes from the next one', async () => {
+    const half = path.join(dir, 'half'); fs.mkdirSync(half); fs.copyFileSync(path.join(feed, LIST), path.join(half, LIST));
+    const two = new Packages({ library: path.join(dir, 'two'), sources: [pathToFileURL(half).href + '/', ...p.sources], key: publicKey });
+    await two.look(); assert.ok(two.list.base.includes('half')); assert.strictEqual(await two.install('game'), '2027.1.8');
+    const one = new Packages({ library: path.join(dir, 'one'), sources: two.sources.slice(0, 1), key: publicKey }); await one.look(); await fails(one.install('game'), 'offline');
+  });
+  await check('a place that never answers, is still checking the file, calls part of it done or breaks off is left for the next one', async () => {
+    const zip = fs.readFileSync(path.join(feed, 'ZT1-2027.1.8.zip')), list = fs.readFileSync(path.join(feed, LIST)), asked = [];
+    for (const how of ['silent', 'busy', 'short', 'broken']) {
+      const s = http.createServer((q, a) => { asked.push(how); if (q.url.endsWith(LIST)) a.end(list); else if (how === 'busy') { a.statusCode = 503; a.end('attachment_checking'); } else if (how === 'short') a.end(zip.subarray(0, 200000)); else if (how === 'broken') { a.writeHead(200, { 'Content-Length': zip.length }); a.write(zip.subarray(0, 200000), () => setTimeout(() => a.destroy(), 50)); } });
+      await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+      const q = new Packages({ library: path.join(dir, `q-${how}`), sources: [`http://127.0.0.1:${s.address().port}/`, ...p.sources], key: publicKey, patience: 300 });
+      await q.look(); assert.ok(q.list.base.startsWith('http')); assert.strictEqual(await q.install('game'), '2027.1.8');
+      // (half of it down already: the rest comes from the next place too)
+      const r = new Packages({ library: path.join(dir, `r-${how}`), sources: q.sources, key: publicKey, patience: 300 }); await r.look();
+      fs.mkdirSync(r.temp(), { recursive: true }); fs.writeFileSync(path.join(r.temp(), 'ZT1-2027.1.8.zip'), zip.subarray(0, zip.length >> 1));
+      assert.strictEqual(await r.install('game'), '2027.1.8'); s.closeAllConnections(); s.close();
+    }
+    assert.strictEqual(asked.length, 16);
+  });
+  await check('a line that slows to next to nothing is asked again, from where it was; and nothing that came is thrown away', async () => {
+    const zip = fs.readFileSync(path.join(feed, 'ZT1-2027.1.8.zip')), list = fs.readFileSync(path.join(feed, LIST)), from = []; let drip;
+    // (one place crawls after the first 2 MB; the other can't carry on, only start again)
+    const crawl = http.createServer((q, a) => { if (q.url.endsWith(LIST)) return a.end(list); const at = +(/\d+/.exec(q.headers.range || '')?.[0] || 0); from.push(at); a.statusCode = at ? 206 : 200;
+      if (at) return a.end(zip.subarray(at)); let n = 0; drip = setInterval(() => a.write(zip.subarray(n, n += n < 2 << 20 ? 1 << 18 : 100)), 60); a.on('close', () => clearInterval(drip)); });
+    const whole = http.createServer((q, a) => { if (q.url.endsWith(LIST)) return a.end(list); from.push('again'); a.end(zip.subarray(0, 1000)); });
+    for (const s of [crawl, whole]) await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+    const q = new Packages({ library: path.join(dir, 'crawl'), sources: [crawl, whole].map((s) => `http://127.0.0.1:${s.address().port}/`), key: publicKey, patience: 1500 });
+    await q.look(); assert.strictEqual(await q.install('game'), '2027.1.8'); assert.strictEqual(from[0], 0); assert.strictEqual(from[1], 'again'); assert.ok(from[2] > 2 << 20, String(from)); assert.strictEqual(from.length, 3);
+    for (const s of [crawl, whole]) { s.closeAllConnections(); s.close(); }
+  });
   await check("another person's files, or a source checkout, are never put aside", async () => {
     const other = new Packages({ library: path.join(dir, 'other'), sources: p.sources, key: publicKey }), at = other.dir('game');
     fs.mkdirSync(path.join(at, 'src'), { recursive: true }); fs.writeFileSync(path.join(at, 'zt1-engine.exe'), 'mine'); fs.writeFileSync(path.join(at, 'unins000.exe'), 'x');
@@ -145,15 +176,15 @@ const fails = (promise, kind) => assert.rejects(promise, (e) => { assert.strictE
     const all = fs.readFileSync(file), from = Number(/bytes=(\d+)/.exec(q.headers.range || '')?.[1] || 0);
     if (file.endsWith('.zip')) asked.push(from);
     a.writeHead(from ? 206 : 200, { 'Content-Length': all.length - from });
-    if (cut && file.endsWith('.zip')) { const n = cut; cut = 0; a.write(all.subarray(from, from + n), () => setTimeout(() => a.destroy(), 50)); }
+    if (cut && file.endsWith('.zip')) { const n = cut; cut = -1; if (n < 0) { a.statusCode = 503; a.end(); } else a.write(all.subarray(from, from + n), () => setTimeout(() => a.destroy(), 50)); }
     else if (slow && file.endsWith('.zip')) { let i = from; const t = setInterval(() => { a.write(all.subarray(i, i += 200000)); if (i >= all.length) { clearInterval(t); a.end(); } }, 40); a.on('close', () => clearInterval(t)); }
     else a.end(all.subarray(from));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const web = make(`http://127.0.0.1:${server.address().port}/`);
   try {
-    await check('a line that drops: said so, and carried on from where it was', async () => {
-      release('2027.2.1'); await web.look(); cut = 1 << 20; await fails(web.install('game'), 'offline');
+    await check('a line that drops and stays down: said so, and carried on from where it was', async () => {
+      release('2027.2.1'); await web.look(); cut = 1 << 20; await fails(web.install('game'), 'offline'); cut = 0;
       assert.strictEqual(says(), 'game 2027.1.17'); assert.strictEqual(await web.install('game'), '2027.2.1'); assert.ok(asked[1] > 0, String(asked)); assert.strictEqual(says(), 'game 2027.2.1');
     });
     await check('paused, then carried on', async () => {

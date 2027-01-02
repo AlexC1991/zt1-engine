@@ -235,6 +235,8 @@ window.launcherShow = async (name, more) => {
   if (s === 'home' && n) document.querySelectorAll('.badge')[n]?.dispatchEvent(new Event('mouseenter'));
 };
 (async () => {
+  // (pages.js, after this one, draws the bottom bar: it may not be in yet)
+  if (document.readyState === 'loading') await new Promise((ok) => addEventListener('DOMContentLoaded', ok, { once: true }));
   now = await launcher.state();
   show(now.hasSettings || !now.zooTycoon || !now.apps.game.here ? 'home' : 'first');
 })();

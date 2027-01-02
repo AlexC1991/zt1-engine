@@ -207,8 +207,8 @@ const day = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { 
 async function getNews() { const was = JSON.stringify(releases); releases = await launcher.news(); if (screen === 'news' && was !== JSON.stringify(releases)) show('news'); }
 screens.news = () => {
   if (!releases) getNews();
-  const id = place === 'lab' ? 'lab' : 'game', have = now.apps[id].version, all = releases || [], r = all.find((x) => x.version === reading) || all[0];
-  const versions = all.map((x, i) => attr(el('button.version', { onclick: () => { reading = x.version; show('news'); } }, el('b', {}, x.version), i ? null : el('i', {}, 'Latest'), x.version === have ? el('i.have', {}, 'You have this') : null), { 'aria-current': x === r }));
+  const id = place === 'lab' ? 'lab' : 'game', have = now.apps[id].version, all = releases || [], waits = now.updates.offers[id]?.waiting, r = all.find((x) => x.version === (reading || waits)) || all[0]; // (what's being offered, if something is)
+  const versions = all.map((x, i) => attr(el('button.version', { onclick: () => { reading = x.version; show('news'); } }, el('b', {}, x.version), i ? null : el('i', {}, 'Latest'), x.version === have ? el('i.have', {}, 'You have this') : x.version === now.version ? el('i.have', {}, 'Your launcher') : null), { 'aria-current': x === r }));
   const body = r && attr(el('div.scroll.notes', {}, ...markdown(r.notes)), { tabindex: 0 });
   if (body && id === 'lab') queueMicrotask(() => { const h = [...body.children].find((e) => /^H[1-3]$/.test(e.tagName) && /\bLab\b/.test(e.textContent)); if (h) body.scrollTop = h.offsetTop - 4; });
   return el(`section.place.news${id === 'lab' ? '.lab' : ''}`, {}, id === 'lab' ? split('lab_zoo', 'lab_plan') : split('home_day', 'home_night'),

@@ -75,8 +75,8 @@ class Packages {
   // library: where the programs go; sources/key: a test's own; fetch: the app's
   // settled(id): the launcher's own errands with the program are over;
   // takenOver(id, dir): an old installer's copy has become the launcher's
-  constructor({ library, sources = SOURCES, key = PUBLIC_KEY, fetch: get = fetch, tar, slow = 0, settled = () => {}, takenOver = () => {} }) {
-    Object.assign(this, { library, sources, key, get, slow, settled, takenOver, list: null, tar: tar || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') });
+  constructor({ library, sources = SOURCES, key = PUBLIC_KEY, fetch: get = fetch, tar, slow = 0, patience = 30000, settled = () => {}, takenOver = () => {} }) {
+    Object.assign(this, { library, sources, key, get, slow, patience, settled, takenOver, list: null, tar: tar || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') });
   }
   dir(id) { return path.join(this.library, APPS[id].folder); }
   temp() { return path.join(this.library, '.download'); }
@@ -174,37 +174,62 @@ class Packages {
     const need = p.size - Math.min(have, p.size) + p.unpacked + (64 << 20), s = fs.statfsSync(this.temp()), free = s.bavail * s.bsize;
     if (free < need) throw new Trouble(`It needs ${Math.ceil((need - free) / (1 << 20)).toLocaleString('en')} MB more space on the disk.`, 'space');
   }
+  // From where the list was, then the next place, carrying on from what has
+  // come: a site may still be checking a new file for viruses, or stop part of
+  // the way and call it done (measured: CodeRook, with the Lab's 743 MB). The
+  // list says what's in the file wherever it comes from. It goes round for as
+  // long as more keeps coming; a place that can only start again from nothing is
+  // used when nothing else gets any further
   async download(p, zip, say, signal) {
-    let done = 0;
+    const had = () => { try { return fs.statSync(zip).size; } catch { return 0; } };
+    if (had() > p.size) fs.rmSync(zip);
+    say({ step: 'downloading', done: had(), total: p.size, rate: 0 });
+    const places = [this.list.base, ...this.sources.filter((s) => s !== this.list.base)];
+    for (let round = 0, stuck = 0; round < 20 && stuck < 2; round++) {
+      const at = had();
+      for (const base of places) {
+        if (had() === p.size) return;
+        try { await this.pull(base, p, zip, say, signal, stuck > 0); } catch (e) { if (signal?.aborted || !(e instanceof Trouble) || e.kind !== 'offline') throw e; }
+      }
+      stuck = had() > at ? 0 : stuck + 1;
+    }
+    if (had() !== p.size) throw new Trouble(OFFLINE, 'offline');
+  }
+  async pull(base, p, zip, say, signal, again) {
+    let done = 0, r;
     try { done = fs.statSync(zip).size; } catch { /* from the start */ }
-    if (done > p.size) { fs.rmSync(zip); done = 0; }
-    say({ step: 'downloading', done, total: p.size, rate: 0 });
-    if (done === p.size) return;
-    const r = await this.open(this.list.base + encodeURIComponent(p.file), done ? { Range: `bytes=${done}-` } : {}, signal);
-    if (r.status === 200 && done) { done = 0; } else if (r.status !== (done ? 206 : 200)) throw new Trouble(OFFLINE, 'offline');
+    const lost = () => new Trouble(OFFLINE, 'offline');
+    // (one that takes the question and never answers is left after a while)
+    const quiet = new AbortController(), wait = setTimeout(() => quiet.abort(), this.patience);
+    try { r = await this.open(base + encodeURIComponent(p.file), done ? { Range: `bytes=${done}-` } : {}, signal ? AbortSignal.any([signal, quiet.signal]) : quiet.signal); } catch (e) { throw signal?.aborted ? e : lost(); } finally { clearTimeout(wait); }
+    if (!(r.status === 200 && (!done || again)) && !(done && r.status === 206)) { r.body?.cancel?.().catch(() => {}); throw lost(); }
+    if (r.status === 200) done = 0;
     const out = fs.createWriteStream(zip, { flags: done ? 'a' : 'w' });
-    let bad = null, last = Date.now(), before = done, rate = 0;
+    let bad = null, last = Date.now(), before = done, rate = 0, best = 0, mark = last, marked = done;
     out.on('error', (e) => { bad = e; });
     try {
       const reader = r.body.getReader();
       for (;;) {
         // (a line that has gone quiet is a lost one)
-        let timer;
-        const { value, done: end } = await Promise.race([reader.read(), new Promise((_, no) => { timer = setTimeout(() => no(new Trouble(OFFLINE, 'offline')), 30000); })]).finally(() => clearTimeout(timer));
+        let timer, got;
+        try { got = await Promise.race([reader.read(), new Promise((_, no) => { timer = setTimeout(() => no(lost()), this.patience); })]); } catch (e) { reader.cancel().catch(() => {}); throw signal?.aborted ? e : lost(); } finally { clearTimeout(timer); }
         if (bad) throw bad;
-        if (end) break;
-        if (signal.aborted) { reader.cancel().catch(() => {}); throw new Trouble('Paused.', 'paused'); }
-        done += value.length;
-        if (this.slow) await new Promise((ok) => setTimeout(ok, (value.length * 1000) / this.slow)); // (a test's)
+        if (got.done) break;
+        if (signal?.aborted) { reader.cancel().catch(() => {}); throw new Trouble('Paused.', 'paused'); }
+        done += got.value.length;
+        if (this.slow) await new Promise((ok) => setTimeout(ok, (got.value.length * 1000) / this.slow)); // (a test's)
         if (done > p.size) { reader.cancel().catch(() => {}); break; }
-        if (!out.write(value)) await once(out, 'drain');
+        if (!out.write(got.value)) await once(out, 'drain');
         const t = Date.now();
-        if (t - last > 400) { const n = ((done - before) * 1000) / (t - last); rate = rate ? rate * 0.7 + n * 0.3 : n; last = t; before = done; say({ step: 'downloading', done, total: p.size, rate }); }
+        // (and so is one that has slowed to next to nothing: GitHub's went from
+        // tens of MB a second to 16 KB and stayed there; asked again, it's quick)
+        if (t - mark > this.patience) { const n = ((done - marked) * 1000) / (t - mark); if (n < 100000 && n * 20 < best) { reader.cancel().catch(() => {}); throw lost(); } best = Math.max(best, n); mark = t; marked = done; }
+        if (t - last > 400) { const n = ((done - before) * 1000) / (t - last); rate = rate ? rate * 0.7 + n * 0.3 : n; best = Math.max(best, rate); last = t; before = done; say({ step: 'downloading', done, total: p.size, rate }); }
       }
     } finally { await new Promise((ok) => out.destroyed ? ok() : out.end(ok)); }
     if (bad) throw bad;
     if (done > p.size) { fs.rmSync(zip, { force: true }); throw new Trouble("The download wasn't right, so it wasn't used. Try again.", 'damaged'); }
-    if (done < p.size) throw new Trouble(OFFLINE, 'offline');
+    if (done < p.size) throw lost();
   }
   hash(file) {
     return new Promise((ok, no) => { const h = crypto.createHash('sha512'); fs.createReadStream(file, { highWaterMark: 1 << 20 }).on('data', (b) => h.update(b)).on('error', no).on('end', () => ok(h.digest('hex'))); });
